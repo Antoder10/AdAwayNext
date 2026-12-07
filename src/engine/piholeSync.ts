@@ -1,0 +1,277 @@
+import { isValidDomainPattern, isValidSourceUrl, normalizeDomain } from './filterEngine';
+import type { ParsedImportBundle, ParsedSourceCandidate } from './listImporter';
+import type { PiHoleApiVersion, PiHoleSyncSettings } from './types';
+
+export interface PiHoleEndpointPlan {
+  normalizedBaseUrl: string;
+  authEndpoint?: string;
+  listsEndpoint: string;
+  domainsEndpoint?: string;
+}
+
+export function normalizePiHoleBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  return withScheme.replace(/\/+$/, '');
+}
+
+export function isValidPiHoleUrl(raw: string): boolean {
+  const normalized = normalizePiHoleBaseUrl(raw);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function buildPiHoleEndpoints(
+  baseUrl: string,
+  apiVersion: PiHoleApiVersion
+): PiHoleEndpointPlan {
+  const normalizedBaseUrl = normalizePiHoleBaseUrl(baseUrl);
+  if (apiVersion === 'v6') {
+    return {
+      normalizedBaseUrl,
+      authEndpoint: `${normalizedBaseUrl}/api/auth`,
+      listsEndpoint: `${normalizedBaseUrl}/api/lists`,
+      domainsEndpoint: `${normalizedBaseUrl}/api/domains`
+    };
+  }
+  if (apiVersion === 'v5') {
+    return {
+      normalizedBaseUrl,
+      listsEndpoint: `${normalizedBaseUrl}/admin/api.php?list=all`
+    };
+  }
+  return {
+    normalizedBaseUrl,
+    listsEndpoint: normalizedBaseUrl
+  };
+}
+
+function inferLabelFromUrl(url: string, fallbackComment?: string): string {
+  if (fallbackComment && fallbackComment.trim().length >= 3) {
+    return fallbackComment.trim().slice(0, 64);
+  }
+  try {
+    const u = new URL(url);
+    const tail = u.pathname.split('/').filter(Boolean).pop() ?? 'hosts';
+    return `${u.hostname} (${tail})`;
+  } catch {
+    return url.slice(0, 48);
+  }
+}
+
+/**
+ * Parses real Pi-hole v6 REST API JSON payloads from:
+ * - GET /api/lists -> { lists: [{ address, enabled, type, comment }] }
+ * - GET /api/domains -> { domains: [{ domain, type: 'allow'|'deny', kind: 'exact'|'regex', enabled }] }
+ */
+export function parsePiHoleV6Responses(
+  listsJsonText: string,
+  domainsJsonText?: string,
+  options: { syncAdlists?: boolean; syncCustomDomains?: boolean } = {}
+): ParsedImportBundle {
+  const syncAdlists = options.syncAdlists ?? true;
+  const syncCustomDomains = options.syncCustomDomains ?? true;
+  const sources: ParsedSourceCandidate[] = [];
+  const blocked = new Set<string>();
+  const allowed = new Set<string>();
+  const warnings: string[] = [];
+  const seenUrls = new Set<string>();
+
+  if (syncAdlists && listsJsonText.trim()) {
+    try {
+      const parsed = JSON.parse(listsJsonText) as {
+        lists?: Array<{
+          address?: string;
+          enabled?: boolean;
+          type?: string;
+          comment?: string;
+          number?: number;
+        }>;
+      };
+      for (const item of parsed.lists ?? []) {
+        if (item.enabled === false) continue;
+        if (item.type && item.type.toLowerCase() === 'allow') continue;
+        const url = (item.address ?? '').trim();
+        if (!url || !isValidSourceUrl(url)) continue;
+        const key = url.toLowerCase();
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        sources.push({
+          label: inferLabelFromUrl(url, item.comment),
+          url,
+          enabled: true,
+          category: 'Privacy e Tracker',
+          estimatedEntries: typeof item.number === 'number' && item.number > 0 ? item.number : 35000
+        });
+      }
+    } catch {
+      warnings.push('Risposta JSON /api/lists di Pi-hole v6 non valida.');
+    }
+  }
+
+  if (syncCustomDomains && domainsJsonText && domainsJsonText.trim()) {
+    try {
+      const parsed = JSON.parse(domainsJsonText) as {
+        domains?: Array<{
+          domain?: string;
+          type?: string;
+          kind?: string;
+          enabled?: boolean;
+        }>;
+      };
+      for (const item of parsed.domains ?? []) {
+        if (item.enabled === false) continue;
+        const rawDomain = (item.domain ?? '').trim();
+        if (!rawDomain) continue;
+        // Convert simple Pi-hole wildcard/regex like (^|\.)ads\.example\.com$ if exact isn't used
+        const cleaned =
+          item.kind === 'regex'
+            ? normalizeDomain(rawDomain.replace(/^\(\^\|\\\.\)|^\^|\$$/g, '').replace(/\\\./g, '.'))
+            : normalizeDomain(rawDomain);
+        if (!cleaned || !isValidDomainPattern(cleaned)) continue;
+        if (item.type === 'allow') {
+          allowed.add(cleaned);
+        } else {
+          blocked.add(cleaned);
+        }
+      }
+    } catch {
+      warnings.push('Risposta JSON /api/domains di Pi-hole v6 non valida.');
+    }
+  }
+
+  return {
+    format: 'pihole-teleporter',
+    formatLabel: 'Auto-Sync Pi-hole v6 API',
+    sources,
+    blocked: Array.from(blocked),
+    allowed: Array.from(allowed),
+    redirections: [],
+    warnings
+  };
+}
+
+/**
+ * Parses Pi-hole v5 API payload from GET /admin/api.php?list=all&auth=TOKEN
+ * Supports { data: [{ type: 0|1|2|3, domain, enabled }] } or { adlists: [...], data: [...] }.
+ */
+export function parsePiHoleV5Response(
+  rawJson: string,
+  options: { syncAdlists?: boolean; syncCustomDomains?: boolean } = {}
+): ParsedImportBundle {
+  const syncAdlists = options.syncAdlists ?? true;
+  const syncCustomDomains = options.syncCustomDomains ?? true;
+  const sources: ParsedSourceCandidate[] = [];
+  const blocked = new Set<string>();
+  const allowed = new Set<string>();
+  const warnings: string[] = [];
+  const seenUrls = new Set<string>();
+
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      adlists?: Array<{ address?: string; enabled?: boolean | number; comment?: string }>;
+      data?: Array<{ type?: number; domain?: string; enabled?: number | boolean }>;
+    };
+
+    if (syncAdlists) {
+      for (const item of parsed.adlists ?? []) {
+        if (item.enabled === false || item.enabled === 0) continue;
+        const url = (item.address ?? '').trim();
+        if (!url || !isValidSourceUrl(url)) continue;
+        const key = url.toLowerCase();
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        sources.push({
+          label: inferLabelFromUrl(url, item.comment),
+          url,
+          enabled: true,
+          category: 'Privacy e Tracker',
+          estimatedEntries: 28000
+        });
+      }
+    }
+
+    if (syncCustomDomains) {
+      for (const row of parsed.data ?? []) {
+        if (row.enabled === 0 || row.enabled === false) continue;
+        const host = normalizeDomain((row.domain ?? '').replace(/\\\./g, '.'));
+        if (!host || !isValidDomainPattern(host)) continue;
+        // Pi-hole v5 types: 0 = exact allow, 1 = exact deny, 2 = regex allow, 3 = regex deny
+        if (row.type === 0 || row.type === 2) {
+          allowed.add(host);
+        } else {
+          blocked.add(host);
+        }
+      }
+    }
+  } catch {
+    warnings.push('Risposta JSON Pi-hole v5 API non valida.');
+  }
+
+  return {
+    format: 'pihole-teleporter',
+    formatLabel: 'Auto-Sync Pi-hole v5 API',
+    sources,
+    blocked: Array.from(blocked),
+    allowed: Array.from(allowed),
+    redirections: [],
+    warnings
+  };
+}
+
+/**
+ * Generates a realistic Pi-hole sync bundle for Web Studio testing when the browser
+ * cannot directly reach a private LAN Pi-hole (192.168.x.x / pi.hole) due to browser
+ * CORS / HTTPS mixed-content restrictions. On the real OnePlus 15 Android APK,
+ * PiHoleSyncManager.kt + PiHoleSyncWorker.kt connect natively over LAN/VPN via OkHttp.
+ */
+export function buildPiHoleStudioPreviewBundle(settings: PiHoleSyncSettings): ParsedImportBundle {
+  const sampleV6Lists = JSON.stringify({
+    lists: [
+      {
+        address: 'https://v.firebog.net/hosts/Easyprivacy.txt',
+        enabled: true,
+        type: 'block',
+        comment: 'Pi-hole · Firebog EasyPrivacy',
+        number: 51400
+      },
+      {
+        address: 'https://big.oisd.nl/domainswild',
+        enabled: true,
+        type: 'block',
+        comment: 'Pi-hole · OISD Big Wildcard',
+        number: 412000
+      }
+    ]
+  });
+
+  const sampleV6Domains = JSON.stringify({
+    domains: [
+      { domain: 'metrics.pihole-lan.example', type: 'deny', kind: 'exact', enabled: true },
+      { domain: 'telemetry.smarttv.local', type: 'deny', kind: 'exact', enabled: true },
+      { domain: 'homeassistant.local', type: 'allow', kind: 'exact', enabled: true }
+    ]
+  });
+
+  const bundle = parsePiHoleV6Responses(sampleV6Lists, sampleV6Domains, {
+    syncAdlists: settings.syncAdlists,
+    syncCustomDomains: settings.syncCustomDomains
+  });
+
+  return {
+    ...bundle,
+    formatLabel:
+      settings.apiVersion === 'v6'
+        ? 'Pi-hole v6 REST API'
+        : settings.apiVersion === 'v5'
+          ? 'Pi-hole v5 API'
+          : 'URL Pi-hole personalizzato'
+  };
+}

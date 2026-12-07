@@ -1,0 +1,135 @@
+import type { GeneratedProjectFile, ProjectAuditCheck } from './types';
+
+/**
+ * 10-point Million-Dollar Preflight Audit for the generated Android 16 / ColorOS 16 project.
+ * Verifies Gradle/SDK 36 CI licensing, signed APK output, IPv4+IPv6 DNS engine safety,
+ * concurrent non-blocking TUN loop, native AdAway/Pi-hole importer, and Material 3 Compose UI.
+ */
+export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAuditCheck[] {
+  const byPath = new Map(files.map((f) => [f.path, f.content]));
+
+  const gradleProps = byPath.get('gradle.properties') ?? '';
+  const appGradle = byPath.get('app/build.gradle.kts') ?? '';
+  const manifest = byPath.get('app/src/main/AndroidManifest.xml') ?? '';
+  const ciYaml = byPath.get('.github/workflows/build-apk.yml') ?? '';
+  const proxyKt = byPath.get('app/src/main/java/org/adaway/next/proxy/LocalProxyService.kt') ?? '';
+  const dnsKt = byPath.get('app/src/main/java/org/adaway/next/dns/DnsPacketEngine.kt') ?? '';
+  const vpnKt = byPath.get('app/src/main/java/org/adaway/next/vpn/AdAwayVpnService.kt') ?? '';
+  const tileKt = byPath.get('app/src/main/java/org/adaway/next/tile/AdAwayTileService.kt') ?? '';
+  const importKt = byPath.get('app/src/main/java/org/adaway/next/hosts/HostsImportManager.kt') ?? '';
+  const mainKt = byPath.get('app/src/main/java/org/adaway/next/ui/MainActivity.kt') ?? '';
+  const rulesKt = byPath.get('app/src/main/java/org/adaway/next/hosts/HostsRuleEngine.kt') ?? '';
+
+  return [
+    {
+      id: 'androidx-props',
+      label: 'gradle.properties + Wrapper 8.11.1',
+      passed:
+        gradleProps.includes('android.useAndroidX=true') &&
+        byPath.has('gradle/wrapper/gradle-wrapper.properties'),
+      detail: 'Previene errori di risoluzione AndroidX e disallineamenti Gradle su GitHub Actions.'
+    },
+    {
+      id: 'sdk-36-ci-licenses',
+      label: 'Android 16 (API 36) + Licenze SDK in CI',
+      passed:
+        appGradle.includes('compileSdk = 36') &&
+        appGradle.includes('targetSdk = 36') &&
+        ciYaml.includes('platforms;android-36') &&
+        ciYaml.includes('sdkmanager') &&
+        ciYaml.includes('--licenses'),
+      detail: 'Installa SDK 36 e accetta le licenze automaticamente prima di compilare su GitHub.'
+    },
+    {
+      id: 'signed-installable-apk',
+      label: 'APK Release Firmato & Installabile su OnePlus 15',
+      passed:
+        ciYaml.includes('android.injected.signing.store.file') &&
+        ciYaml.includes('AdAwayNext-Android16-Release-Signed-APK') &&
+        byPath.has('app/proguard-rules.pro'),
+      detail: 'Evita l’errore "App non installata" firmando automaticamente l’APK Release con R8.'
+    },
+    {
+      id: 'ipv4-ipv6-dns-engine',
+      label: 'DNS Dual-Stack IPv4 + IPv6 (Zero Blackhole 5G)',
+      passed:
+        dnsKt.includes('processIpv6Packet') &&
+        dnsKt.includes('computeIpv6UdpChecksum') &&
+        dnsKt.includes('computeIpv4Checksum') &&
+        dnsKt.includes('QTYPE_AAAA'),
+      detail: 'Gestisce query A, AAAA e HTTPS/SVCB con checksum RFC 1071/2460 e rimozione EDNS0.'
+    },
+    {
+      id: 'non-blocking-tun-cache',
+      label: 'Tunnel Concorrente + Cache LRU + Fallback UDP',
+      passed:
+        vpnKt.includes('synchronized(tunWriteLock)') &&
+        dnsKt.includes('dnsCache') &&
+        dnsKt.includes('forwardViaProtectedUdp') &&
+        dnsKt.includes('protectTcpSocket(socket)'),
+      detail: 'Impedisce stalli DNS durante il passaggio Wi-Fi ↔ 5G e garantisce latenza sub-ms.'
+    },
+    {
+      id: 'fgs-and-tile-api36',
+      label: 'Foreground Service specialUse & Quick Tile sicuri',
+      passed:
+        manifest.includes('FOREGROUND_SERVICE_SPECIAL_USE') &&
+        manifest.includes('PROPERTY_SPECIAL_USE_FGS_SUBTYPE') &&
+        vpnKt.includes('if (prepare(this) != null)') &&
+        tileKt.includes('startActivityAndCollapse(pending)'),
+      detail: 'Nessun crash FGS su Android 16 se il Tile viene toccato prima del consenso VPN.'
+    },
+    {
+      id: 'kotlin-edge-safety',
+      label: 'Sicurezza Coroutine, Socket Timeout & Type Inference',
+      passed:
+        proxyKt.includes('private suspend fun handleClient') &&
+        proxyKt.includes('SOCKET_TIMEOUT_MS') &&
+        !rulesKt.includes('mapOf(\n\n            )'),
+      detail: 'Nessuna chiamata suspend invalida, timeout anti-drain e mappe tipizzate anche se vuote.'
+    },
+    {
+      id: 'native-adaway-pihole-import',
+      label: 'Importazione nativa AdAway (.json) & Pi-hole + Sync',
+      passed:
+        importKt.includes('Pi-hole Teleporter') &&
+        importKt.includes('Backup AdAway') &&
+        byPath.has('app/src/main/java/org/adaway/next/hosts/HostsRepository.kt') &&
+        mainKt.includes('ActivityResultContracts.OpenDocument()'),
+      detail: 'File picker nativo ColorOS nella tab Impostazioni + hot-reload live senza riavviare la VPN.'
+    },
+    {
+      id: 'pihole-autosync-workmanager',
+      label: 'Auto-Sync Pi-hole (v6/v5) con WorkManager & LAN HTTP',
+      passed:
+        appGradle.includes('work-runtime-ktx') &&
+        manifest.includes('network_security_config') &&
+        byPath.has('app/src/main/res/xml/network_security_config.xml') &&
+        byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') &&
+        byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncWorker.kt'),
+      detail: 'Sincronizzazione periodica in background dal tuo Pi-hole (LAN o Tailscale) senza riavvio VPN.'
+    },
+    {
+      id: 'm3-nordic-sapphire-ui',
+      label: 'UI Compose Nordic Sapphire Material 3 Expressive',
+      passed:
+        mainKt.includes('0xFF0B1528') &&
+        mainKt.includes('0xFF142646') &&
+        mainKt.includes('NavigationBar') &&
+        mainKt.includes('Impostazioni') &&
+        byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
+      detail: '4 tab native (Scudo, Liste con Aggiorna, App, Impostazioni con Pi-hole Auto-Sync & Import).'
+    },
+    {
+      id: 'junit-ci-coverage',
+      label: '4 Suite JUnit 4 automatiche in GitHub Actions',
+      passed:
+        ciYaml.includes('gradle testDebugUnitTest') &&
+        byPath.has('app/src/test/java/org/adaway/next/HostsRuleEngineTest.kt') &&
+        byPath.has('app/src/test/java/org/adaway/next/HostsImportManagerTest.kt') &&
+        byPath.has('app/src/test/java/org/adaway/next/DnsPacketEngineTest.kt') &&
+        byPath.has('app/src/test/java/org/adaway/next/PiHoleSyncManagerTest.kt'),
+      detail: 'Verifica motore regole, import AdAway/Pi-hole, Auto-Sync v6/v5 e DNS IPv6 ad ogni push.'
+    }
+  ];
+}

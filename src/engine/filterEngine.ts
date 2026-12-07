@@ -1,0 +1,256 @@
+import { UPSTREAM_DNS_PROVIDERS } from './defaults';
+import type { AdAwayConfig, FilterEvaluation } from './types';
+
+const DOMAIN_REGEX = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const IPV4_REGEX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+export function normalizeDomain(input: string): string {
+  let cleaned = input.trim().toLowerCase();
+  cleaned = cleaned.replace(/^https?:\/\//, '');
+  cleaned = cleaned.split('/')[0] ?? '';
+  cleaned = cleaned.split('?')[0] ?? '';
+  cleaned = cleaned.split('#')[0] ?? '';
+  cleaned = cleaned.replace(/:\d+$/, '');
+  cleaned = cleaned.replace(/\.+$/, '');
+  return cleaned;
+}
+
+export function isValidDomainPattern(input: string): boolean {
+  const normalized = normalizeDomain(input);
+  if (!normalized || normalized.length > 253) return false;
+  return DOMAIN_REGEX.test(normalized);
+}
+
+export function isValidIpv4(input: string): boolean {
+  return IPV4_REGEX.test(input.trim());
+}
+
+export function isValidSourceUrl(input: string): boolean {
+  try {
+    const url = new URL(input.trim());
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Matches a queried domain against an AdAway host rule.
+ * Supports exact match, wildcard prefix (*.example.com), and subdomain inheritance for standard hosts.
+ */
+export function matchesHostPattern(domain: string, pattern: string): boolean {
+  const cleanDomain = normalizeDomain(domain);
+  const cleanPattern = normalizeDomain(pattern);
+  if (!cleanDomain || !cleanPattern) return false;
+
+  if (cleanPattern.startsWith('*.')) {
+    const base = cleanPattern.slice(2);
+    return cleanDomain === base || cleanDomain.endsWith(`.${base}`);
+  }
+
+  return cleanDomain === cleanPattern || cleanDomain.endsWith(`.${cleanPattern}`);
+}
+
+function deterministicLatency(domain: string, base: number): number {
+  let hash = 0;
+  for (let i = 0; i < domain.length; i += 1) {
+    hash = (hash * 31 + domain.charCodeAt(i)) % 1000;
+  }
+  return base + (hash % 14);
+}
+
+export function getActiveRuleCount(config: AdAwayConfig): number {
+  const sourceRules = config.sources
+    .filter((s) => s.enabled)
+    .reduce((acc, s) => acc + s.entryCount, 0);
+  return sourceRules + config.blacklist.length + config.redirections.length;
+}
+
+/**
+ * Evaluates a domain using AdAway's exact precedence hierarchy:
+ * 1. Engine disabled -> Allowed (direct)
+ * 2. Package in split-tunnel bypass -> Bypassed
+ * 3. Custom Whitelist -> Allowed (overrides blacklist & hosts sources)
+ * 4. Custom Redirections -> Redirected to target IP
+ * 5. Custom Blacklist -> Blocked (0.0.0.0 or NXDOMAIN)
+ * 6. Enabled Hosts Sources -> Blocked (0.0.0.0 or NXDOMAIN)
+ * 7. Default -> Allowed via configured upstream DoH resolver
+ */
+export function evaluateDomain(
+  rawDomain: string,
+  config: AdAwayConfig,
+  packageName?: string
+): FilterEvaluation {
+  const normalizedDomain = normalizeDomain(rawDomain);
+  const provider =
+    UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
+  const blockTarget = config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0';
+
+  if (!config.protectionEnabled) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'allowed',
+      reason: 'Protezione in pausa · risoluzione DNS di sistema',
+      resolvedIp: provider.ipv4,
+      latencyMs: deterministicLatency(normalizedDomain, 16)
+    };
+  }
+
+  if (packageName) {
+    const bypassedApp = config.apps.find((a) => a.packageName === packageName && a.bypassed);
+    if (bypassedApp) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'bypassed',
+        reason: `Split Tunnel attivo per ${bypassedApp.appName}`,
+        resolvedIp: 'Bypass diretto',
+        latencyMs: deterministicLatency(normalizedDomain, 12)
+      };
+    }
+  }
+
+  const allowedMatch = config.whitelist.find((rule) =>
+    matchesHostPattern(normalizedDomain, rule.host)
+  );
+  if (allowedMatch) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'allowed',
+      reason: `Lista Consentiti (${allowedMatch.host})`,
+      matchedSource: 'Lista Consentiti',
+      resolvedIp: provider.ipv4,
+      latencyMs: deterministicLatency(normalizedDomain, 11)
+    };
+  }
+
+  const redirectMatch = config.redirections.find((rule) =>
+    matchesHostPattern(normalizedDomain, rule.host)
+  );
+  if (redirectMatch) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'redirected',
+      reason: `Reindirizzamento locale (${redirectMatch.host})`,
+      matchedSource: 'Reindirizzamenti',
+      resolvedIp: redirectMatch.ip,
+      latencyMs: 1
+    };
+  }
+
+  const blacklistMatch = config.blacklist.find((rule) =>
+    matchesHostPattern(normalizedDomain, rule.host)
+  );
+  if (blacklistMatch) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'blocked',
+      reason: `Lista Bloccati (${blacklistMatch.host})`,
+      matchedSource: 'Lista Bloccati',
+      resolvedIp: blockTarget,
+      latencyMs: 1
+    };
+  }
+
+  for (const source of config.sources) {
+    if (!source.enabled) continue;
+    const matchedDomain = source.sampleDomains.find((d) =>
+      matchesHostPattern(normalizedDomain, d)
+    );
+    if (matchedDomain) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: `Sorgente: ${source.label}`,
+        matchedSource: source.label,
+        resolvedIp: blockTarget,
+        latencyMs: 2
+      };
+    }
+  }
+
+  return {
+    domain: rawDomain,
+    normalizedDomain,
+    verdict: 'allowed',
+    reason: `Upstream ${provider.name}`,
+    resolvedIp: provider.ipv4,
+    latencyMs: deterministicLatency(normalizedDomain, 14)
+  };
+}
+
+/**
+ * Parses standard AdAway / StevenBlack hosts text into unique valid domain names.
+ */
+export function parseHostsText(rawText: string): string[] {
+  const domains = new Set<string>();
+  const lines = rawText.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const noComment = rawLine.split('#')[0]?.trim() ?? '';
+    if (!noComment) continue;
+
+    const parts = noComment.split(/\s+/);
+    const candidate = parts.length >= 2 ? parts[1] : parts[0];
+    if (!candidate) continue;
+
+    const clean = normalizeDomain(candidate);
+    if (
+      clean &&
+      clean !== 'localhost' &&
+      clean !== 'localhost.localdomain' &&
+      clean !== 'broadcasthost' &&
+      clean !== 'local' &&
+      isValidDomainPattern(clean)
+    ) {
+      domains.add(clean);
+    }
+  }
+
+  return Array.from(domains);
+}
+
+/**
+ * Generates an Auto-Configuration PAC script for ColorOS 16 Wi-Fi Proxy mode
+ * so users can run AdAway Next alongside another commercial VPN (e.g. WireGuard/Proton).
+ */
+export function generatePacScript(config: AdAwayConfig): string {
+  const port = config.colorOs.proxyPort;
+  const whitelistDomains = config.whitelist.map((w) => normalizeDomain(w.host));
+
+  return `// AdAway Next (Android 16 / ColorOS 16) — Proxy Auto-Config (PAC)
+// Configurazione Wi-Fi ColorOS: Impostazioni > Wi-Fi > (i) > Proxy > Configurazione automatica
+function FindProxyForURL(url, host) {
+  var h = host.toLowerCase();
+
+  // Escludi indirizzi locali e LAN privata
+  if (
+    isPlainHostName(h) ||
+    shExpMatch(h, "*.local") ||
+    isInNet(dnsResolve(h), "10.0.0.0", "255.0.0.0") ||
+    isInNet(dnsResolve(h), "172.16.0.0", "255.240.0.0") ||
+    isInNet(dnsResolve(h), "192.168.0.0", "255.255.0.0") ||
+    isInNet(dnsResolve(h), "127.0.0.0", "255.0.0.0")
+  ) {
+    return "DIRECT";
+  }
+
+  // Lista Consentiti sincronizzata da AdAway Next
+  var allowed = ${JSON.stringify(whitelistDomains, null, 2)};
+  for (var i = 0; i < allowed.length; i++) {
+    var rule = allowed[i].replace(/^\\*\\./, "");
+    if (h === rule || dnsDomainIs(h, "." + rule)) {
+      return "DIRECT";
+    }
+  }
+
+  // Inoltra il resto al Proxy Locale AdAway Next con fallback DIRECT
+  return "PROXY 127.0.0.1:${port}; DIRECT";
+}
+`;
+}
