@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  KeyRound,
   RotateCcw,
   ShieldCheck,
   XCircle
@@ -12,6 +13,12 @@ import {
 import { auditAndroidProject } from '../engine/androidProjectAudit';
 import { generateAndroidProject } from '../engine/androidProjectGenerator';
 import type { AdAwayConfig, GeneratedProjectFile } from '../engine/types';
+
+const KEYTOOL_CMD =
+  'keytool -genkeypair -v -keystore adawaynext-release.jks -alias adawaynext -keyalg RSA -keysize 2048 -validity 10000';
+const BASE64_MAC_LINUX_CMD = 'base64 -i adawaynext-release.jks | tr -d "\\n"';
+const BASE64_WINDOWS_CMD =
+  '[Convert]::ToBase64String([IO.File]::ReadAllBytes("adawaynext-release.jks"))';
 
 interface AndroidProjectViewProps {
   config: AdAwayConfig;
@@ -36,9 +43,10 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
   );
 
   const [selectedPath, setSelectedPath] = useState<string>(
-    'app/src/main/java/org/adaway/next/vpn/AdAwayVpnService.kt'
+    '.github/workflows/build-apk.yml'
   );
   const [copiedFile, setCopiedFile] = useState(false);
+  const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
 
   const activeFile: GeneratedProjectFile =
     files.find((f) => f.path === selectedPath) ?? files[0];
@@ -64,6 +72,17 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
     }
   };
 
+  const handleCopyCommand = async (id: string, command: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedCmdId(id);
+      onNotify(`Copiato ${label} negli appunti.`);
+      window.setTimeout(() => setCopiedCmdId(null), 1800);
+    } catch {
+      onNotify('Copia non disponibile in questo browser.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
@@ -72,8 +91,8 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
             Progetto Android 16 (Kotlin · Gradle · GitHub CI)
           </h1>
           <p className="mt-1 text-sm text-[#4B6384] dark:text-[#A3BBE0]">
-            Pacchetto pronto per GitHub Actions e OnePlus 15: motore Dual-Stack IPv4+IPv6, import
-            nativo AdAway/Pi-hole, 3 suite JUnit 4 e APK Release firmato automaticamente.
+            Workflow già integrato nella root (.github/workflows/build-apk.yml) e nello ZIP: 4
+            suite JUnit 4, versionCode incrementale e APK Release V2/V3 aggiornabile su OnePlus 15.
           </p>
         </div>
 
@@ -106,6 +125,138 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Persistent APK Signing & In-Place Release Upgrade Guide */}
+      <section
+        aria-label="Firma persistente e aggiornamenti APK su GitHub"
+        className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-full bg-[#3B82F6] text-white inline-flex items-center justify-center shrink-0">
+              <KeyRound className="w-4.5 h-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                APK firmato aggiornabile ad ogni Release (senza disinstallare)
+              </h2>
+              <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
+                Imposta una sola volta il tuo keystore nei GitHub Secrets: ogni push o tag v*
+                incrementa versionCode e firma con la stessa chiave V2/V3.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSelectedPath('.github/workflows/build-apk.yml')}
+            className="px-3.5 py-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#1E3764] text-[#1D4ED8] dark:text-[#93C5FD] text-xs font-semibold hover:bg-[#D5E4FA] dark:hover:bg-[#27467C] transition-colors cursor-pointer"
+          >
+            Ispeziona build-apk.yml
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                1. Crea il tuo keystore personale (una volta sola)
+              </p>
+              <button
+                type="button"
+                onClick={() => handleCopyCommand('keytool', KEYTOOL_CMD, 'comando keytool')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 dark:bg-[#142646] text-[#1D4ED8] dark:text-[#93C5FD] font-semibold cursor-pointer"
+              >
+                {copiedCmdId === 'keytool' ? (
+                  <Check className="w-3 h-3 text-[#10B981]" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                )}
+                Copia
+              </button>
+            </div>
+            <pre className="p-2.5 rounded-[14px] bg-[#0B1528] text-[#DCEAFE] font-mono text-[11px] overflow-x-auto">
+              <code>{KEYTOOL_CMD}</code>
+            </pre>
+            <p className="text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
+              Conserva al sicuro <span className="font-mono">adawaynext-release.jks</span> e le
+              password (non committare mai il file .jks su GitHub).
+            </p>
+          </div>
+
+          <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                2. Converti il keystore in Base64
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyCommand('b64-unix', BASE64_MAC_LINUX_CMD, 'comando Base64 macOS/Linux')
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 dark:bg-[#142646] text-[#1D4ED8] dark:text-[#93C5FD] font-semibold cursor-pointer"
+                >
+                  {copiedCmdId === 'b64-unix' ? (
+                    <Check className="w-3 h-3 text-[#10B981]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  Mac/Linux
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyCommand('b64-win', BASE64_WINDOWS_CMD, 'comando Base64 PowerShell')
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 dark:bg-[#142646] text-[#1D4ED8] dark:text-[#93C5FD] font-semibold cursor-pointer"
+                >
+                  {copiedCmdId === 'b64-win' ? (
+                    <Check className="w-3 h-3 text-[#10B981]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  Win
+                </button>
+              </div>
+            </div>
+            <pre className="p-2.5 rounded-[14px] bg-[#0B1528] text-[#DCEAFE] font-mono text-[11px] overflow-x-auto">
+              <code>{BASE64_MAC_LINUX_CMD}</code>
+            </pre>
+            <p className="text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
+              Incolla la stringa risultante nei GitHub Secrets al passo 3.
+            </p>
+          </div>
+
+          <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-2">
+            <p className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+              3. Salva i 4 GitHub Secrets nel repository
+            </p>
+            <p className="text-[#4B6384] dark:text-[#A3BBE0]">
+              Su GitHub apri <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Settings → Secrets and variables → Actions → New repository secret</span>:
+            </p>
+            <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+              {['KEYSTORE_BASE64', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].map((sec) => (
+                <span
+                  key={sec}
+                  className="px-2.5 py-1 rounded-full bg-[#0B1528] text-[#93C5FD] font-semibold"
+                >
+                  {sec}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-2">
+            <p className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+              4. Genera e aggiorna l&apos;APK su OnePlus 15
+            </p>
+            <p className="text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
+              Dopo il push su GitHub, apri la tab <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Actions → Android 16 CI &amp; Signed Release APK → Run workflow</span> (oppure crea un tag <span className="font-mono">v7.1.1</span>). Troverai l&apos;APK firmato pronto nella pagina <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Releases</span> da installare sopra la versione precedente senza perdere dati.
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* GitHub CI & Kotlin Preflight Verification Card */}
       <section

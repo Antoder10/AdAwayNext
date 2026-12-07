@@ -33,19 +33,32 @@ export function generateAndroidProject(config: AdAwayConfig): GeneratedProjectFi
       language: 'yaml',
       category: 'Build, Risorse e CI',
       description:
-        'Workflow GitHub Actions blindato: accetta licenze SDK 36, esegue 3 suite JUnit e firma APK Debug + Release installabili su OnePlus 15.',
-      content: `name: Android 16 CI & Signed APK Build
+        'Workflow GitHub Actions blindato: SDK 36, 4 suite JUnit, versionCode automatico, firma persistente V2/V3 verificata con apksigner e GitHub Release automatica.',
+      content: `name: Android 16 CI & Signed Release APK
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Nome versione (es. 7.1.1 — lascia vuoto per versione automatica)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Pubblica una GitHub Release con APK firmato pronto al download'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Test, Lint & Build Signed APK (API 36)
+    name: Test, Sign & Release APK (API 36)
     runs-on: ubuntu-latest
 
     steps:
@@ -68,36 +81,84 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run All Unit Tests (Hosts, Import AdAway/Pi-hole, IPv4/IPv6 DNS)
+      - name: Compute Auto-Incrementing Version Code & Release Tag
+        run: |
+          VERSION_CODE=$((70000 + GITHUB_RUN_NUMBER))
+          if [ -n "\${{ inputs.version_name }}" ]; then
+            VERSION_NAME="\${{ inputs.version_name }}"
+          elif [[ "\${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="\${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION_NAME="7.1.\${GITHUB_RUN_NUMBER}"
+          fi
+          RELEASE_TAG="v\${VERSION_NAME#v}"
+          echo "APP_VERSION_CODE=\${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=\${VERSION_NAME#v}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=\${RELEASE_TAG}" >> "$GITHUB_ENV"
+
+      - name: Run All 4 Unit Test Suites (Hosts, Import, Pi-hole Sync, IPv4/IPv6 DNS)
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
-
-      - name: Prepare Release Keystore (Installable on OnePlus 15)
+      - name: Prepare Persistent Release Keystore (Updatable on OnePlus 15)
+        env:
+          KEYSTORE_BASE64: \${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "\${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "\${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release.keystore
-            echo "STORE_PASS=\${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
-            echo "KEY_ALIAS=\${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
-            echo "KEY_PASS=\${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\\r\\n ' | base64 --decode > release.keystore
+            keytool -list -keystore release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+            echo "STORE_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS_VALUE=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASS=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
+            echo "::warning::GitHub Secrets KEYSTORE_* non configurati: uso firma temporanea (aggiungi i 4 secret per aggiornare l'app senza disinstallare)."
             keytool -genkeypair -v -keystore release.keystore -alias adawaynext \\
               -keyalg RSA -keysize 2048 -validity 10000 \\
               -storepass adawaynext2026 -keypass adawaynext2026 \\
               -dname "CN=AdAway Next, OU=Mobile, O=AdAwayNext, L=Milan, C=IT"
-            echo "STORE_PASS=adawaynext2026" >> $GITHUB_ENV
-            echo "KEY_ALIAS=adawaynext" >> $GITHUB_ENV
-            echo "KEY_PASS=adawaynext2026" >> $GITHUB_ENV
+            echo "STORE_PASS=adawaynext2026" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS_VALUE=adawaynext" >> "$GITHUB_ENV"
+            echo "KEY_PASS=adawaynext2026" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK (API 36 + R8)
         run: |
           gradle assembleRelease --stacktrace \\
-            -Pandroid.injected.signing.store.file="$PWD/release.keystore" \\
-            -Pandroid.injected.signing.store.password="$STORE_PASS" \\
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \\
-            -Pandroid.injected.signing.key.password="$KEY_PASS"
+            -PappVersionCode="$APP_VERSION_CODE" \\
+            -PappVersionName="$APP_VERSION_NAME" \\
+            -PreleaseStoreFile="$PWD/release.keystore" \\
+            -PreleaseStorePassword="$STORE_PASS" \\
+            -PreleaseKeyAlias="$KEY_ALIAS_VALUE" \\
+            -PreleaseKeyPassword="$KEY_PASS"
+
+      - name: Build Debug APK
+        run: |
+          gradle assembleDebug --stacktrace \\
+            -PappVersionCode="$APP_VERSION_CODE" \\
+            -PappVersionName="$APP_VERSION_NAME"
+
+      - name: Verify APK V2/V3 Signature & Prepare Release Artifact
+        run: |
+          mkdir -p dist-apk
+          RELEASE_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          FINAL_APK="dist-apk/AdAwayNext-\${APP_VERSION_NAME}-signed.apk"
+          cp "$RELEASE_APK" "$FINAL_APK"
+          echo "FINAL_APK=\${FINAL_APK}" >> "$GITHUB_ENV"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$FINAL_APK")
+          echo "$CERT_INFO"
+          SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+
+          {
+            echo "## AdAway Next · Build APK Android 16"
+            echo "- **Versione**: \`\${APP_VERSION_NAME}\` (\`versionCode: \${APP_VERSION_CODE}\`)"
+            echo "- **Firma**: \`\${SIGNING_MODE}\` · SHA-256: \`\${SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -110,8 +171,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AdAwayNext-Android16-Release-Signed-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: dist-apk/AdAwayNext-*-signed.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release with Signed APK
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: \${{ env.RELEASE_TAG }}
+          name: AdAway Next \${{ env.RELEASE_TAG }} (Android 16 / ColorOS 16)
+          generate_release_notes: true
+          files: |
+            \${{ env.FINAL_APK }}
 `
     },
     {
@@ -191,6 +262,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseStoreFilePath = providers.gradleProperty("releaseStoreFile").orNull?.takeIf { it.isNotBlank() }
+val releaseStorePasswordProp = providers.gradleProperty("releaseStorePassword").orNull
+val releaseKeyAliasProp = providers.gradleProperty("releaseKeyAlias").orNull
+val releaseKeyPasswordProp = providers.gradleProperty("releaseKeyPassword").orNull
+val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 70003
+val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "7.1.0-coloros16"
+
 android {
     namespace = "org.adaway.next"
     compileSdk = 36
@@ -199,8 +277,8 @@ android {
         applicationId = "org.adaway.next"
         minSdk = 29
         targetSdk = 36
-        versionCode = 70003
-        versionName = "7.1.0-coloros16"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -222,10 +300,27 @@ android {
         buildConfigField("boolean", "PIHOLE_WIFI_ONLY", "${config.piHoleSync.wifiOnly}")
     }
 
+    signingConfigs {
+        if (releaseStoreFilePath != null) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePasswordProp
+                keyAlias = releaseKeyAliasProp
+                keyPassword = releaseKeyPasswordProp
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (releaseStoreFilePath != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -3358,14 +3453,15 @@ Progetto Android nativo **senza permessi di root** con UI **Nordic Sapphire · M
 - **Dual-Stack IPv4 + IPv6 DNS reale**: gestisce pacchetti IPv4 (checksum RFC 1071) e IPv6 (checksum UDP RFC 2460/8200), evitando blackhole DNS su 5G/Wi-Fi 7.
 - **Dispatch concorrente + Cache LRU 60s + Fallback UDP protetto**: una query lenta non blocca mai le altre app durante il passaggio Wi-Fi ↔ 5G.
 - **Risposte DNS conformi Android 16**: restituisce \`0.0.0.0\` (A), \`::\` (AAAA), risposta pulita su HTTPS/SVCB (rimuovendo record EDNS0 per evitare \`FORMERR\` in Chrome).
-- **Importazione nativa AdAway (.json) & Pi-hole**: nella scheda **Liste** puoi importare direttamente backup AdAway JSON, Pi-hole Teleporter / \`adlists.list\` / \`blacklist.txt\` e sincronizzare online le sorgenti senza riavviare la VPN.
-- **APK Release già firmato da GitHub Actions**: il workflow \`.github/workflows/build-apk.yml\` accetta le licenze Android SDK 36, esegue 3 suite di test JUnit 4 e genera APK firmati pronti da installare su OnePlus 15.
+- **Importazione nativa AdAway (.json) & Pi-hole + Auto-Sync**: nella scheda **Impostazioni** puoi configurare Auto-Sync periodico dal tuo Pi-hole (v6 REST API / v5 / URL) e importare backup AdAway JSON o Pi-hole Teleporter senza riavviare la VPN.
+- **APK Release firmato aggiornabile ad ogni release**: il workflow \`.github/workflows/build-apk.yml\` incrementa automaticamente \`versionCode\`, esegue 4 suite JUnit 4, firma con V2/V3 usando il tuo keystore persistente nei GitHub Secrets (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`), verifica la firma con \`apksigner\` e pubblica l'APK su **GitHub Releases**.
 
 ## Configurazione inclusa in questo export
 - **Modalità predefinita**: \`${config.engineMode === 'vpn' ? 'VPN Locale (VpnService API 36)' : `Proxy Locale (127.0.0.1:${config.colorOs.proxyPort})`}\`
 - **Upstream DNS-over-HTTPS**: \`${provider.name}\` (\`${provider.dohUrl}\`)
 - **Risposta blocco**: \`${config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0 / ::'}\`
 - **Dual-Stack IPv6**: \`${config.colorOs.ipv6DualStack ? 'Attivo' : 'Disattivato'}\`
+- **Auto-Sync Pi-hole**: \`${config.piHoleSync.enabled ? `Attivo (${config.piHoleSync.apiVersion} · ogni ${config.piHoleSync.intervalHours}h)` : 'Disattivato'}\`
 - **Sorgenti Hosts abilitate**: ${enabledSources.length}
 - **App escluse (Split Tunnel)**: ${bypassedPackages.length} (${bypassedPackages.join(', ') || 'Nessuna'})
 `

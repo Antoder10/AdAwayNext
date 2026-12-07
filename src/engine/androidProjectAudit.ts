@@ -42,12 +42,18 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'signed-installable-apk',
-      label: 'APK Release Firmato & Installabile su OnePlus 15',
+      label: 'APK Release Firmato V2/V3 + VersionCode & GitHub Release',
       passed:
-        ciYaml.includes('android.injected.signing.store.file') &&
+        appGradle.includes('signingConfigs') &&
+        appGradle.includes('enableV2Signing = true') &&
+        appGradle.includes('enableV3Signing = true') &&
+        appGradle.includes('appVersionCode') &&
+        ciYaml.includes('-PreleaseStoreFile=') &&
+        ciYaml.includes('apksigner') &&
+        ciYaml.includes('softprops/action-gh-release@v2') &&
         ciYaml.includes('AdAwayNext-Android16-Release-Signed-APK') &&
         byPath.has('app/proguard-rules.pro'),
-      detail: 'Evita l’errore "App non installata" firmando automaticamente l’APK Release con R8.'
+      detail: 'Firma persistente V2/V3 verificata con apksigner, versionCode incrementale e rilascio APK aggiornabile senza disinstallare.'
     },
     {
       id: 'ipv4-ipv6-dns-engine',

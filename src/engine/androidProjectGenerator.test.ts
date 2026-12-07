@@ -29,6 +29,12 @@ test('generateAndroidProject passes 10/10 Million-Dollar API 36 / ColorOS 16 / G
   assert.ok(appGradle?.content.includes('compileSdk = 36'));
   assert.ok(appGradle?.content.includes('LOCAL_PROXY_PORT", "9090"'));
   assert.ok(appGradle?.content.includes('RETURN_NXDOMAIN", "true"'));
+  assert.ok(appGradle?.content.includes('enableV2Signing = true'));
+  assert.ok(appGradle?.content.includes('providers.gradleProperty("appVersionCode")'));
+
+  const ciWorkflow = files.find((f) => f.path === '.github/workflows/build-apk.yml');
+  assert.ok(ciWorkflow?.content.includes('softprops/action-gh-release@v2'));
+  assert.ok(ciWorkflow?.content.includes('apksigner'));
 
   const manifest = files.find((f) => f.path === 'app/src/main/AndroidManifest.xml');
   assert.ok(manifest?.content.includes('FOREGROUND_SERVICE_SPECIAL_USE'));
