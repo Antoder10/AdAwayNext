@@ -112,6 +112,8 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         manifest.includes('network_security_config') &&
         byPath.has('app/src/main/res/xml/network_security_config.xml') &&
         byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') &&
+        !(byPath.get('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') ?? '').includes('blockedHosts = blocked.toList()') &&
+        !(byPath.get('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') ?? '').includes('allowedHosts = allowed.toList()') &&
         byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncWorker.kt'),
       detail: 'Sincronizzazione periodica in background dal tuo Pi-hole (LAN o Tailscale) senza riavvio VPN.'
     },

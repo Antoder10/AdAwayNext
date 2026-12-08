@@ -152,7 +152,7 @@ jobs:
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           CERT_INFO=$("$APKSIGNER" verify --print-certs "$FINAL_APK")
           echo "$CERT_INFO"
-          SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+          SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest" | awk '{print $NF}' || true)
 
           {
             echo "## AdAway Next · Build APK Android 16"
@@ -2184,8 +2184,8 @@ object PiHoleSyncManager {
         return ImportedRuleBundle(
             formatLabel = "Pi-hole v6 REST API",
             sourceUrls = sources.toList(),
-            blockedHosts = blocked.toList(),
-            allowedHosts = allowed.toList(),
+            blockedHosts = blocked.toSet(),
+            allowedHosts = allowed.toSet(),
             redirections = emptyMap()
         )
     }
@@ -2224,8 +2224,8 @@ object PiHoleSyncManager {
         return ImportedRuleBundle(
             formatLabel = "Pi-hole v5 API",
             sourceUrls = sources.toList(),
-            blockedHosts = blocked.toList(),
-            allowedHosts = allowed.toList(),
+            blockedHosts = blocked.toSet(),
+            allowedHosts = allowed.toSet(),
             redirections = emptyMap()
         )
     }
