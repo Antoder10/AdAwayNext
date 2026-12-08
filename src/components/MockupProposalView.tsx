@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Expand, Smartphone } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Expand, X } from 'lucide-react';
+import sapphireLayout01Img from '../assets/images/sapphire_layout_01_expressive_1796728217865.jpg';
+import sapphireLayout02Img from '../assets/images/sapphire_layout_02_thumbgrid_1796728222451.jpg';
+import sapphireLayout03Img from '../assets/images/sapphire_layout_03_chartsheet_1796728226110.jpg';
+import sapphireLayout04Img from '../assets/images/sapphire_layout_04_radialring_1796728231136.jpg';
+import sapphireLayout05Img from '../assets/images/sapphire_layout_05_floatingdock_1796728230762.jpg';
 
-export type MockupConceptId =
-  | 'linear'
-  | 'material3'
-  | 'swiss'
-  | 'hardware'
-  | 'fintech'
-  | 'monolith';
+export type MockupConceptId = 'layout01' | 'layout02' | 'layout03' | 'layout04' | 'layout05';
 
 export interface MockupProposalSpec {
   id: MockupConceptId;
@@ -19,98 +18,78 @@ export interface MockupProposalSpec {
   url: string;
 }
 
-export const NORDIC_SAPPHIRE_SWATCHES = [
-  { name: 'Canvas', hex: '#0B1528' },
-  { name: 'Superficie', hex: '#12213D' },
-  { name: 'Card', hex: '#192C50' },
-  { name: 'Bordo', hex: '#2A4370' },
-  { name: 'Accento', hex: '#3B82F6' }
-];
+export const NORDIC_SAPPHIRE_SWATCHES = ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#FB7185'];
 
 export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
-    id: 'linear',
+    id: 'layout01',
     code: '01',
-    name: 'Matte Linear Precision',
-    styleTag: 'Stile Linear / Stripe · Piatto Opaco 1px',
+    name: 'Material 3 Expressive Puro',
+    styleTag: 'Evoluzione fedele · Barra pausa 1 riga + Registro pulito',
     summary:
-      'Superfici opache solide, zero vetro o sfocature, bordi hairline 1px ultra-nitidi, titoli allineati a sinistra e angoli controllati (12px) per massima precisione.',
+      'Mantiene l’impostazione attuale di NextShield: card Scudo in alto con switch e 3 KPI, barra compatta Pausa protezione (5m / 15m / 30m / 1h / Altro) su una sola riga e tab Registro DNS pulito con ricerca, filtri e singola azione Consenti/Blocca.',
     highlights: [
-      'Zero glassmorphism, zero bagliori, leggibilità immediata',
-      'Separatori verticali 1px tra 353k Regole, 1.482 Bloccati e 11 ms',
-      'Coerente al 100% tra console web e app Android 16'
+      'Zero curva di apprendimento: stessa gerarchia attuale, più ordinata',
+      'Timer pausa istantaneo su una riga (5m, 15m, 30m, 1h, Altro)',
+      'Registro DNS con card ariose e singolo pulsante contestuale'
     ],
-    url: '/src/assets/images/l3_style01_linear_1796634470580.jpg'
+    url: sapphireLayout01Img
   },
   {
-    id: 'material3',
+    id: 'layout02',
     code: '02',
-    name: 'Material 3 Expressive',
-    styleTag: 'Stile Android 16 Nativo · Elevazione Tonale',
+    name: 'Griglia Pollice 2×3 + Registro Compatto',
+    styleTag: 'Ergonomico a una mano · Lista DNS ad alta densità',
     summary:
-      'Nessun bordo artificiale: la gerarchia nasce solo dagli step tonali blu zaffiro, contenitori morbidi (26px), chip interni per i KPI e bottom bar nativa Android 16.',
+      'Header Scudo compatto con KPI su una riga e grande card Timer di pausa 2×3 nella zona pollice (5 min – 2 ore + Personalizza) con barra countdown blu. Il Registro DNS mostra 6–7 domini contemporaneamente con tasto pausa flusso.',
     highlights: [
-      '100% nativo Android 16 & ColorOS 16 Material You',
-      'Chip tonali distinti per VPN/Proxy, KPI e stato Watchdog',
-      'Tocco morbido e ergonomico senza effetti lucidi'
+      'Bottoni pausa grandi 2×3 comodissimi da premere con il pollice',
+      'Barra di avanzamento blu integrata quando la pausa è attiva',
+      'Registro DNS compatto ad alta densità con tasto Pausa flusso'
     ],
-    url: '/src/assets/images/l3_style02_material3_1796634473834.jpg'
+    url: sapphireLayout02Img
   },
   {
-    id: 'swiss',
+    id: 'layout03',
     code: '03',
-    name: 'Swiss Editorial Minimal',
-    styleTag: 'Stile Dieter Rams / Things 3 · Zero Box',
+    name: 'Pannello Pausa + Grafico DNS Live',
+    styleTag: 'Home bilanciata · Grafico traffico ultimi 10 minuti',
     summary:
-      'Tela blu zaffiro completamente aperta senza card pesanti: solo linee orizzontali 1px, tab sottolineate per VPN/Proxy e numeri tabellari grandi e ariosi.',
+      'Abbina i 3 KPI classici a un pannello Sospendi protezione con 6 durate (incluso "Fino a riavvio" e ripresa automatica) e un riepilogo Liste & Pi-hole. Nella tab Registro DNS aggiunge un grafico live blu/corallo degli ultimi 10 minuti.',
     highlights: [
-      'Massima pulizia visiva e respiro tipografico',
-      'Tab VPN Locale / Proxy :8118 minimali con linea cobalto',
-      'Stile editoriale senza tempo, zero rumore'
+      'Include anche l’opzione "Fino a riavvio" oltre ai timer a minuti/ore',
+      'Riepilogo rapido Liste & Pi-hole direttamente in Home',
+      'Grafico a barre in tempo reale nella parte alta del Registro DNS'
     ],
-    url: '/src/assets/images/l3_style03_swiss_1796634477359.jpg'
+    url: sapphireLayout03Img
   },
   {
-    id: 'hardware',
+    id: 'layout04',
     code: '04',
-    name: 'Tactile Hardware Pro',
-    styleTag: 'Stile Braun / Strumento Tecnico · Mono + Sans',
+    name: 'Anello Scudo & Countdown + Registro per Orario',
+    styleTag: 'Focus visivo centrale · Query raggruppate per fascia',
     summary:
-      'Estetica da strumento di precisione: sezioni numerate in monospace (01 // MOTORE DNS, 02 // SORGENTI, 03 // SISTEMA), selettore tattile incassato e contatori tecnici.',
+      'Card centrale con anello circolare blu zaffiro (stato Protetto o countdown live) e 5 durate rapide integrate sotto l’anello. Il Registro DNS raggruppa le query ("Adesso", "Ultimi 5 min") mostrando anche il tipo record (A / AAAA / HTTPS).',
     highlights: [
-      'Forte carattere Pro / power-user su OnePlus 15',
-      'Etichette tecniche mono abbinate a titoli puliti',
-      'Contatori incassati ad altissima leggibilità'
+      'Anello centrale che si trasforma in timer circolare durante la pausa',
+      'KPI puliti a 3 colonne con percentuale di blocco in evidenza',
+      'Registro DNS raggruppato per orario con tipo query (A, AAAA, HTTPS)'
     ],
-    url: '/src/assets/images/l3_style04_hardware_1796634481608.jpg'
+    url: sapphireLayout04Img
   },
   {
-    id: 'fintech',
+    id: 'layout05',
     code: '05',
-    name: 'Fintech Executive',
-    styleTag: 'Stile Revolut Ultra / Mercury · Commerciale Flagship',
+    name: 'Bento Asimmetrico + Dock Fluttuante',
+    styleTag: 'ColorOS 16 Expressive · Barra inferiore a pillola',
     summary:
-      'Finitura da app finanziaria premium: icone incorniciate per ogni sezione, pillola "Attiva" in header, CTA blu reale piena e righe interattive con chevron e badge.',
+      'Layout Bento in alto (tile Scudo grande a sinistra, 2 KPI impilati a destra), selettore timer con conferma esplicita "Avvia pausa", barra % Consentiti/Bloccati in cima al Registro DNS e dock inferiore fluttuante a pillola.',
     highlights: [
-      'Look immediato da prodotto commerciale milionario',
-      'Icone di sezione che guidano l’occhio in 1 secondo',
-      'Righe ColorOS e Split Tunnel pronte al tap'
+      'Griglia Bento moderna con colpo d’occhio immediato sui milioni di domini',
+      'Tasto di conferma "Avvia pausa" per evitare tocchi accidentali',
+      'Barra % Consentiti/Bloccati + dock inferiore flottante stile ColorOS 16'
     ],
-    url: '/src/assets/images/l3_style05_fintech_1796634485041.jpg'
-  },
-  {
-    id: 'monolith',
-    code: '06',
-    name: 'Editorial Ice Contrast',
-    styleTag: 'Contrasto Architettonico · Card Ghiaccio Focale',
-    summary:
-      'Abbina la profondità Nordic Sapphire a una singola card ad alto contrasto blu ghiaccio (#EAF1FC) dedicata al Centro Importazione per guidare subito l’azione chiave.',
-    highlights: [
-      'Gerarchia focale immediata senza aggiungere clutter',
-      'Centro Importazione AdAway/Pi-hole impossibile da mancare',
-      'Contrasto editoriale pulito, zero sfocature'
-    ],
-    url: '/src/assets/images/l3_style06_monolith_clean_1796634504847.jpg'
+    url: sapphireLayout05Img
   }
 ];
 
@@ -139,117 +118,130 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
   };
 
   return (
-    <div className="space-y-5" data-testid="mockup-proposal-view">
-      {/* Header + Locked Architecture & Palette Bar */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#93B0D8]">
-              <span>Palette: Nordic Sapphire</span>
-              <span aria-hidden="true">·</span>
-              <span>Struttura bloccata: Layout 03</span>
-              <span aria-hidden="true">·</span>
-              <span>6 Stili Visivi Diversi (Zero Vetro)</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-              Stessa organizzazione della 3, in 6 stili visivi diversi
-            </h1>
-            <p className="text-xs sm:text-sm text-[#475D7C] dark:text-[#9FB4D1]">
-              Abbiamo mantenuto i 3 blocchi ordinati (Protezione DNS → Centro Importazione AdAway /
-              Pi-hole → Split Tunnel &amp; ColorOS 16) e rimosso lo stile vetro. Clicca uno stile
-              per provarlo subito su OnePlus 15 qui a destra.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onOpenLiveConsole}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C6D4E8] dark:border-[#243B61] bg-white dark:bg-[#12213D] text-[#0F1C2E] dark:text-[#F1F5F9] hover:bg-[#EDF3FB] dark:hover:bg-[#192C50] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span>Console Live</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Locked Palette Reference Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-white dark:bg-[#0E1B33] border border-[#D6E0EE] dark:border-[#22375C]">
-          <span className="text-xs font-medium text-[#334B6E] dark:text-[#CBD9EC]">
-            Bloccati: <strong className="text-[#0F1C2E] dark:text-white">Nordic Sapphire</strong> +{' '}
-            <strong className="text-[#0F1C2E] dark:text-white">Struttura Layout 03</strong>
-          </span>
-          <div className="flex flex-wrap items-center gap-3">
-            {NORDIC_SAPPHIRE_SWATCHES.map((swatch) => (
-              <div key={swatch.hex} className="flex items-center gap-1.5">
+    <div className="space-y-6" data-testid="mockup-proposal-view">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#93B0D8]">
+            <span>NextShield · Palette attuale Nordic Sapphire</span>
+            <span aria-hidden="true">·</span>
+            <span>5 Layout Diversi (Scudo + Registro DNS)</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              {NORDIC_SAPPHIRE_SWATCHES.map((hex) => (
                 <span
-                  style={{ backgroundColor: swatch.hex }}
-                  className="w-3.5 h-3.5 rounded border border-white/25 shrink-0"
+                  key={hex}
+                  title={hex}
+                  style={{ backgroundColor: hex }}
+                  className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block"
                 />
-                <span className="font-mono text-[11px] text-[#52698A] dark:text-[#9FB4D1] tabular-nums">
-                  {swatch.hex}
-                </span>
-              </div>
-            ))}
+              ))}
+            </span>
           </div>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
+            5 Layout NextShield con i colori attuali (Nordic Sapphire)
+          </h1>
+          <p className="text-xs sm:text-sm text-[#475D7C] dark:text-[#9FB4D1]">
+            Stessi colori blu notte e ghiaccio dell’app attuale, con 5 organizzazioni diverse per il{' '}
+            <strong>Timer di pausa multi-durata</strong> e la nuova tab dedicata{' '}
+            <strong>Registro DNS</strong> nella barra in basso.
+          </p>
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenLiveConsole}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C6D4E8] dark:border-[#243B61] bg-white dark:bg-[#12213D] text-[#0F1C2E] dark:text-[#F1F5F9] hover:bg-[#EDF3FB] dark:hover:bg-[#192C50] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <span>Console Live</span>
+          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
       </div>
 
-      {/* Selected Style Detail Strip */}
+      {/* Large Featured Preview of Selected Proposal */}
       <section
-        aria-label={`Stile selezionato ${activeProposal.name}`}
-        className="bg-[#0B1528] border border-[#3B82F6]/60 rounded-xl p-4 flex flex-col gap-3 text-[#F1F5F9]"
+        aria-label={`Layout selezionato ${activeProposal.name}`}
+        className="bg-[#0B1528] border border-[#3B82F6]/60 rounded-2xl overflow-hidden text-[#F1F5F9]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+        <div className="p-4 sm:p-5 border-b border-[#22375C] flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
             <p className="text-[11px] font-mono text-[#60A5FA]">
-              In anteprima su OnePlus 15 · Stile {activeProposal.code}
+              Layout {activeProposal.code} / 05 · {activeProposal.styleTag}
             </p>
-            <h2 className="text-base font-semibold text-white">
-              {activeProposal.name} — {activeProposal.styleTag}
-            </h2>
+            <h2 className="text-lg font-semibold text-white">{activeProposal.name}</h2>
           </div>
+
           <button
             type="button"
             onClick={() => setZoomedProposal(activeProposal)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#192C50] hover:bg-[#233D6E] border border-[#2A4370] text-white whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#192C50] hover:bg-[#233D6E] border border-[#2A4370] text-white whitespace-nowrap cursor-pointer"
           >
             <Expand className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Ingrandisci</span>
           </button>
         </div>
 
-        <p className="text-xs text-[#B8CCE8] leading-relaxed">{activeProposal.summary}</p>
+        <div className="p-4 sm:p-5 space-y-4">
+          <button
+            type="button"
+            onClick={() => setZoomedProposal(activeProposal)}
+            className="w-full block rounded-xl overflow-hidden border border-[#243B61] bg-[#070E1C] cursor-zoom-in"
+          >
+            {!failedUrls[activeProposal.url] ? (
+              <img
+                src={activeProposal.url}
+                alt={`Layout ${activeProposal.code} — ${activeProposal.name}: Scudo e Registro DNS`}
+                referrerPolicy="no-referrer"
+                onError={() =>
+                  setFailedUrls((prev) => ({ ...prev, [activeProposal.url]: true }))
+                }
+                className="w-full aspect-[4/3] object-cover"
+              />
+            ) : (
+              <div className="w-full aspect-[4/3] flex items-center justify-center text-sm text-[#93A9C8]">
+                {activeProposal.name}
+              </div>
+            )}
+          </button>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-          {activeProposal.highlights.map((item) => (
-            <div
-              key={item}
-              className="px-3 py-2 rounded-lg bg-[#12213D] border border-[#22375C] text-[11px] text-[#DCE8F8] flex items-start gap-2"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#60A5FA] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{item}</span>
-            </div>
-          ))}
+          <p className="text-xs sm:text-sm text-[#B8CCE8] leading-relaxed">
+            {activeProposal.summary}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {activeProposal.highlights.map((item) => (
+              <div
+                key={item}
+                className="px-3 py-2.5 rounded-xl bg-[#12213D] border border-[#22375C] text-xs text-[#DCE8F8] flex items-start gap-2"
+              >
+                <CheckCircle2
+                  className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{item}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
-      {/* 6 Visual Style Cards Grid */}
+      {/* All 5 Proposals Grid */}
       <div
         role="radiogroup"
-        aria-label="Scegli uno dei 6 stili visivi per il Layout 03"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
+        aria-label="Confronta tutti e 5 i layout Nordic Sapphire per NextShield"
+        className="grid grid-cols-1 lg:grid-cols-2 gap-4"
       >
         {SAPPHIRE_UI_PROPOSALS.map((proposal) => {
           const isSelected = proposal.id === activeProposal.id;
           return (
             <div
               key={proposal.id}
-              className={`rounded-xl border overflow-hidden flex flex-col bg-[#0B1528] ${
+              className={`rounded-2xl border overflow-hidden flex flex-col bg-[#0B1528] transition-colors ${
                 isSelected
                   ? 'border-[#3B82F6] ring-1 ring-[#3B82F6]/60'
                   : 'border-[#22375C] hover:border-[#3B82F6]/60'
               }`}
             >
-              {/* Clickable Preview + Header */}
               <button
                 type="button"
                 role="radio"
@@ -257,12 +249,12 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                 onClick={() => handleChoose(proposal)}
                 className="text-left flex-1 flex flex-col cursor-pointer"
               >
-                <div className="px-3.5 py-3 bg-[#12213D] border-b border-[#22375C] flex items-start justify-between gap-2 w-full">
+                <div className="px-4 py-3 bg-[#12213D] border-b border-[#22375C] flex items-start justify-between gap-2 w-full">
                   <div className="min-w-0">
-                    <p className="font-mono text-[11px] text-[#60A5FA]">
-                      Stile {proposal.code}
-                    </p>
-                    <h3 className="text-sm font-semibold text-white leading-snug">
+                    <span className="font-mono text-[11px] text-[#60A5FA]">
+                      Layout {proposal.code}
+                    </span>
+                    <h3 className="text-sm font-semibold text-white leading-snug mt-0.5">
                       {proposal.name}
                     </h3>
                     <p className="text-[11px] text-[#93A9C8] mt-0.5 leading-snug">
@@ -277,42 +269,40 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                   )}
                 </div>
 
-                <div className="p-3 bg-[#081020] flex items-center justify-center w-full">
+                <div className="p-3 bg-[#081020] w-full">
                   {!failedUrls[proposal.url] ? (
                     <img
                       src={proposal.url}
-                      alt={`Stile ${proposal.code} — ${proposal.name}`}
+                      alt={`Layout ${proposal.code} — ${proposal.name}`}
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedUrls((prev) => ({ ...prev, [proposal.url]: true }))
                       }
-                      className="w-full max-w-[230px] aspect-[9/16] object-cover rounded-xl border border-[#243B61]"
+                      className="w-full aspect-[4/3] object-cover rounded-xl border border-[#243B61]"
                     />
                   ) : (
-                    <div className="w-full aspect-[9/16] max-w-[230px] flex items-center justify-center text-xs text-[#93A9C8] bg-[#0B1528] rounded-xl">
+                    <div className="w-full aspect-[4/3] flex items-center justify-center text-xs text-[#93A9C8] bg-[#0B1528] rounded-xl">
                       {proposal.name}
                     </div>
                   )}
                 </div>
               </button>
 
-              {/* Card Action Footer */}
-              <div className="px-3.5 py-2.5 bg-[#12213D] border-t border-[#22375C] flex items-center justify-between gap-2">
+              <div className="px-4 py-2.5 bg-[#12213D] border-t border-[#22375C] flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => handleChoose(proposal)}
-                  className={`inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer ${
+                  className={`text-xs font-medium cursor-pointer ${
                     isSelected ? 'text-[#93C5FD]' : 'text-[#60A5FA] hover:text-white'
                   }`}
                 >
-                  <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{isSelected ? 'Su OnePlus 15' : 'Prova su OnePlus'}</span>
+                  {isSelected ? 'Selezionato in alto' : 'Seleziona layout'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoomedProposal(proposal)}
-                  aria-label={`Ingrandisci Stile ${proposal.code} ${proposal.name}`}
-                  className="inline-flex items-center gap-1 text-[11px] text-[#9FB4D1] hover:text-white cursor-pointer"
+                  aria-label={`Ingrandisci Layout ${proposal.code} ${proposal.name}`}
+                  className="inline-flex items-center gap-1 text-xs text-[#9FB4D1] hover:text-white cursor-pointer"
                 >
                   <Expand className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Zoom</span>
@@ -329,39 +319,41 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Anteprima ingrandita ${zoomedProposal.name}`}
-          className="fixed inset-0 z-50 bg-[#040914]/85 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#040914]/90 flex items-center justify-center p-4"
           onClick={() => setZoomedProposal(null)}
         >
           <div
-            className="max-w-2xl w-full bg-[#0B1528] border border-[#2A4370] rounded-xl overflow-hidden"
+            className="max-w-5xl w-full bg-[#0B1528] border border-[#2A4370] rounded-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[#22375C] flex items-center justify-between gap-3 text-xs text-white">
-              <div>
-                <span className="font-mono text-[#60A5FA] mr-2">
-                  Stile {zoomedProposal.code}
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono text-[#60A5FA] shrink-0">
+                  Layout {zoomedProposal.code}
                 </span>
-                <span className="font-semibold">{zoomedProposal.name}</span>
-                <span className="text-[#93A9C8] ml-2 hidden sm:inline">
+                <span className="font-semibold truncate">{zoomedProposal.name}</span>
+                <span className="text-[#93A9C8] hidden sm:inline truncate">
                   · {zoomedProposal.styleTag}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setZoomedProposal(null)}
-                className="px-2.5 py-1 rounded-md bg-[#192C50] hover:bg-[#243F70] cursor-pointer"
+                aria-label="Chiudi anteprima ingrandita"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#192C50] hover:bg-[#243F70] cursor-pointer shrink-0"
               >
-                Chiudi
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Chiudi</span>
               </button>
             </div>
-            <div className="p-4 flex flex-col items-center gap-3 max-h-[84vh] overflow-auto">
+            <div className="p-4 flex flex-col items-center gap-3 max-h-[86vh] overflow-auto">
               <img
                 src={zoomedProposal.url}
-                alt={`Stile ${zoomedProposal.code} — ${zoomedProposal.name}`}
+                alt={`Layout ${zoomedProposal.code} — ${zoomedProposal.name}`}
                 referrerPolicy="no-referrer"
-                className="max-h-[70vh] w-auto rounded-2xl border border-[#2A4370]"
+                className="max-h-[72vh] w-auto max-w-full rounded-xl border border-[#2A4370]"
               />
-              <p className="text-xs text-[#B8CCE8] text-center max-w-lg">
+              <p className="text-xs text-[#B8CCE8] text-center max-w-2xl">
                 {zoomedProposal.summary}
               </p>
             </div>

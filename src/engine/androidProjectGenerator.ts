@@ -81,22 +81,22 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Compute Auto-Incrementing Version Code & Release Tag
+      - name: Compute Auto-Incrementing Version Code & Official Release Tag
         run: |
-          VERSION_CODE=$((70000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
           if [ -n "\${{ inputs.version_name }}" ]; then
             VERSION_NAME="\${{ inputs.version_name }}"
           elif [[ "\${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="\${GITHUB_REF#refs/tags/v}"
           else
-            VERSION_NAME="7.1.\${GITHUB_RUN_NUMBER}"
+            VERSION_NAME="7.2.\${GITHUB_RUN_NUMBER}"
           fi
           RELEASE_TAG="v\${VERSION_NAME#v}"
           echo "APP_VERSION_CODE=\${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=\${VERSION_NAME#v}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=\${RELEASE_TAG}" >> "$GITHUB_ENV"
 
-      - name: Run All 4 Unit Test Suites (Hosts, Import, Pi-hole Sync, IPv4/IPv6 DNS)
+      - name: Run All 5 Unit Test Suites (6M Compact Index, Hosts, Import, Pi-hole Sync, IPv4/IPv6 DNS)
         run: gradle testDebugUnitTest --stacktrace
 
       - name: Prepare Persistent Release Keystore (Updatable on OnePlus 15)
@@ -115,17 +115,17 @@ jobs:
             echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
             echo "::warning::GitHub Secrets KEYSTORE_* non configurati: uso firma temporanea (aggiungi i 4 secret per aggiornare l'app senza disinstallare)."
-            keytool -genkeypair -v -keystore release.keystore -alias adawaynext \\
+            keytool -genkeypair -v -keystore release.keystore -alias nextshield \\
               -keyalg RSA -keysize 2048 -validity 10000 \\
-              -storepass adawaynext2026 -keypass adawaynext2026 \\
-              -dname "CN=AdAway Next, OU=Mobile, O=AdAwayNext, L=Milan, C=IT"
-            echo "STORE_PASS=adawaynext2026" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS_VALUE=adawaynext" >> "$GITHUB_ENV"
-            echo "KEY_PASS=adawaynext2026" >> "$GITHUB_ENV"
+              -storepass nextshield2026 -keypass nextshield2026 \\
+              -dname "CN=NextShield, OU=Mobile, O=NextShield, L=Milan, C=IT"
+            echo "STORE_PASS=nextshield2026" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS_VALUE=nextshield" >> "$GITHUB_ENV"
+            echo "KEY_PASS=nextshield2026" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Signed Release APK (API 36 + R8)
+      - name: Build Official Signed Release APK (API 36 + R8)
         run: |
           gradle assembleRelease --stacktrace \\
             -PappVersionCode="$APP_VERSION_CODE" \\
@@ -135,19 +135,24 @@ jobs:
             -PreleaseKeyAlias="$KEY_ALIAS_VALUE" \\
             -PreleaseKeyPassword="$KEY_PASS"
 
-      - name: Build Debug APK
-        run: |
-          gradle assembleDebug --stacktrace \\
-            -PappVersionCode="$APP_VERSION_CODE" \\
-            -PappVersionName="$APP_VERSION_NAME"
-
-      - name: Verify APK V2/V3 Signature & Prepare Release Artifact
+      - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
         run: |
           mkdir -p dist-apk
           RELEASE_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          FINAL_APK="dist-apk/AdAwayNext-\${APP_VERSION_NAME}-signed.apk"
+          FINAL_APK="dist-apk/NextShield-v\${APP_VERSION_NAME}-release.apk"
           cp "$RELEASE_APK" "$FINAL_APK"
           echo "FINAL_APK=\${FINAL_APK}" >> "$GITHUB_ENV"
+
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          BADGING=$("$AAPT2" dump badging "$FINAL_APK")
+          echo "$BADGING" | grep -q "package: name='com.nextshield.adblock'" || {
+            echo "::error::Package ID errato! Deve essere com.nextshield.adblock (mai org.adaway o .debug)."
+            exit 1
+          }
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::APK marcato debuggable! Deve essere una build Release ufficiale."
+            exit 1
+          fi
 
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           CERT_INFO=$("$APKSIGNER" verify --print-certs "$FINAL_APK")
@@ -155,31 +160,25 @@ jobs:
           SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest" | awk '{print $NF}' || true)
 
           {
-            echo "## AdAway Next · Build APK Android 16"
+            echo "## NextShield · Release Ufficiale APK Android 16"
+            echo "- **Package ID**: \`com.nextshield.adblock\` (indipendente da \`org.adaway\`)"
             echo "- **Versione**: \`\${APP_VERSION_NAME}\` (\`versionCode: \${APP_VERSION_CODE}\`)"
             echo "- **Firma**: \`\${SIGNING_MODE}\` · SHA-256: \`\${SHA256}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdAwayNext-Android16-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload Signed Release APK
+      - name: Upload Official Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: AdAwayNext-Android16-Release-Signed-APK
-          path: dist-apk/AdAwayNext-*-signed.apk
+          path: dist-apk/NextShield-*-release.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release with Signed APK
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+      - name: Publish Official GitHub Release
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: \${{ env.RELEASE_TAG }}
-          name: AdAway Next \${{ env.RELEASE_TAG }} (Android 16 / ColorOS 16)
+          name: NextShield \${{ env.RELEASE_TAG }} (Release Ufficiale Android 16)
           generate_release_notes: true
           files: |
             \${{ env.FINAL_APK }}
@@ -266,8 +265,8 @@ val releaseStoreFilePath = providers.gradleProperty("releaseStoreFile").orNull?.
 val releaseStorePasswordProp = providers.gradleProperty("releaseStorePassword").orNull
 val releaseKeyAliasProp = providers.gradleProperty("releaseKeyAlias").orNull
 val releaseKeyPasswordProp = providers.gradleProperty("releaseKeyPassword").orNull
-val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 70003
-val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "7.1.0-coloros16"
+val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 72000
+val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "7.2.0"
 
 android {
     namespace = "com.nextshield.adblock"
@@ -316,6 +315,7 @@ android {
 
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             if (releaseStoreFilePath != null) {
@@ -327,7 +327,6 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
         }
     }
@@ -418,8 +417,8 @@ dependencies {
       description: 'Stringhe localizzate in italiano per app, notifiche e Quick Tile ColorOS 16.',
       content: `<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AdAway Next</string>
-    <string name="qs_tile_label">AdAway Next</string>
+    <string name="app_name">NextShield</string>
+    <string name="qs_tile_label">NextShield</string>
     <string name="vpn_channel_name">Protezione VPN Locale</string>
     <string name="proxy_channel_name">Proxy Locale HTTP/DNS</string>
 </resources>
@@ -510,6 +509,22 @@ dependencies {
     <background android:drawable="@drawable/ic_launcher_bg" />
     <foreground android:drawable="@drawable/ic_launcher_fg" />
 </adaptive-icon>
+`
+    },
+    {
+      path: 'app/src/main/res/drawable/ic_nav_log.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Icona vettoriale dedicata alla sezione Registro DNS nella barra inferiore.',
+      content: `<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M14,2H6C4.9,2 4,2.9 4,4v16c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V8L14,2zM16,18H8v-2h8V18zM16,14H8v-2h8V14zM13,9V3.5L18.5,9H13z" />
+</vector>
 `
     },
     {
@@ -702,6 +717,7 @@ data class LiveProtectionSnapshot(
     val lastBlockedDomain: String? = null,
     val lastSyncMessage: String? = null,
     val pausedUntilEpochMs: Long = 0L,
+    val activePauseMinutes: Int = 0,
     val recentLogs: List<DnsLogEntry> = emptyList(),
     val upstreamId: String = "custom"
 )
@@ -709,7 +725,7 @@ data class LiveProtectionSnapshot(
 object ProtectionStateStore {
     private const val PREFS_NAME = "adaway_next_runtime_prefs"
     private const val KEY_UPSTREAM_ID = "upstream_provider_id"
-    private const val MAX_LOG_ENTRIES = 40
+    private const val MAX_LOG_ENTRIES = 200
 
     val UPSTREAM_OPTIONS: List<UpstreamDnsOption> = listOf(
         UpstreamDnsOption(
@@ -778,25 +794,31 @@ object ProtectionStateStore {
             it.copy(
                 active = active,
                 mode = mode,
-                pausedUntilEpochMs = if (active) it.pausedUntilEpochMs else 0L
+                pausedUntilEpochMs = if (active) it.pausedUntilEpochMs else 0L,
+                activePauseMinutes = if (active) it.activePauseMinutes else 0
             )
         }
     }
 
     fun pauseForMinutes(minutes: Int) {
-        val until = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
-        _state.update { it.copy(pausedUntilEpochMs = until) }
+        val clamped = minutes.coerceIn(1, 1440)
+        val until = System.currentTimeMillis() + clamped * 60_000L
+        _state.update { it.copy(pausedUntilEpochMs = until, activePauseMinutes = clamped) }
     }
 
     fun resumeNow() {
-        _state.update { it.copy(pausedUntilEpochMs = 0L) }
+        _state.update { it.copy(pausedUntilEpochMs = 0L, activePauseMinutes = 0) }
+    }
+
+    fun clearLogs() {
+        _state.update { it.copy(recentLogs = emptyList()) }
     }
 
     fun isPausedNow(): Boolean {
         val until = _state.value.pausedUntilEpochMs
         if (until <= 0L) return false
         if (System.currentTimeMillis() >= until) {
-            _state.update { it.copy(pausedUntilEpochMs = 0L) }
+            _state.update { it.copy(pausedUntilEpochMs = 0L, activePauseMinutes = 0) }
             return false
         }
         return true
@@ -964,7 +986,7 @@ class AdAwayVpnService : VpnService() {
         manager.createNotificationChannel(channel)
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("AdAway Next attivo (VPN Locale)")
+            .setContentTitle("NextShield attivo (VPN Locale)")
             .setContentText("Filtro DNS rootless IPv4/IPv6 · ${provider.name}")
             .setSmallIcon(R.drawable.ic_shield_status)
             .setOngoing(true)
@@ -981,7 +1003,7 @@ class AdAwayVpnService : VpnService() {
 
     private fun establishTunnel(): Boolean {
         val builder = Builder()
-            .setSession("AdAway Next (API 36)")
+            .setSession("NextShield (API 36)")
             .setMtu(1500)
             .addAddress(LOCAL_TUN_IPV4, 32)
             .addDnsServer(VIRTUAL_DNS_IPV4)
@@ -3965,6 +3987,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -3981,7 +4004,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -3989,6 +4014,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -4016,6 +4042,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -4059,6 +4086,7 @@ private val SapphireSuccessBg = Color(0xFF0E3335)
 private val SapphireSuccessText = Color(0xFF6EE7B7)
 private val SapphireErrorBg = Color(0xFF3A1B2E)
 private val SapphireErrorText = Color(0xFFFDA4AF)
+private val SapphireCoralAction = Color(0xFFFB7185)
 
 class MainActivity : ComponentActivity() {
 
@@ -4072,6 +4100,7 @@ class MainActivity : ComponentActivity() {
 
     private var selectedMode by mutableStateOf(BuildConfig.DEFAULT_ENGINE_MODE)
     private var selectedTab by mutableIntStateOf(0)
+    private var settingsSection by mutableStateOf("system")
     private var importMode by mutableStateOf(ImportMergeMode.MERGE)
     private var isSyncingPiHole by mutableStateOf(false)
     private var showPiHoleToken by mutableStateOf(false)
@@ -4081,6 +4110,12 @@ class MainActivity : ComponentActivity() {
     private var autoUpdateConfig by mutableStateOf(HostsAutoUpdateConfig())
     private var quickRuleInput by mutableStateOf("")
     private var snoozeRemainingSec by mutableLongStateOf(0L)
+    private var showCustomPauseDialog by mutableStateOf(false)
+    private var customPauseInput by mutableStateOf("45")
+    private var pauseHintMessage by mutableStateOf<String?>(null)
+    private var dnsLogSearch by mutableStateOf("")
+    private var dnsLogFilter by mutableStateOf("all")
+    private var dnsLogFeedback by mutableStateOf<String?>(null)
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -4178,8 +4213,8 @@ class MainActivity : ComponentActivity() {
                         ) {
                             val items = listOf(
                                 Triple(0, "Scudo", R.drawable.ic_shield_status),
-                                Triple(1, "Liste", R.drawable.ic_nav_lists),
-                                Triple(2, "App", R.drawable.ic_nav_apps),
+                                Triple(1, "Registro", R.drawable.ic_nav_log),
+                                Triple(2, "Liste", R.drawable.ic_nav_lists),
                                 Triple(3, "Impostazioni", R.drawable.ic_nav_settings)
                             )
                             items.forEach { (index, label, iconRes) ->
@@ -4243,14 +4278,14 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_shield_status),
-                                        contentDescription = "AdAway Next",
+                                        contentDescription = "NextShield",
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "AdAway Next",
+                                        text = "NextShield",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = SapphireOnSurface,
@@ -4282,7 +4317,7 @@ class MainActivity : ComponentActivity() {
 
                         when (selectedTab) {
                             0 -> {
-                                // Tab Scudo — Home pulita + Pausa 5 min + Registro DNS Live
+                                // Tab 0: Scudo — Layout 01 Material 3 Expressive Puro
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -4292,54 +4327,18 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = when {
-                                                    !liveState.active -> "Protezione Spenta"
-                                                    snoozeRemainingSec > 0L -> "Filtro in Pausa Temporanea"
-                                                    else -> "Protezione DNS Attiva"
-                                                },
-                                                style = MaterialTheme.typography.titleLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = SapphireOnSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (liveState.active) {
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Surface(
-                                                    onClick = {
-                                                        if (snoozeRemainingSec > 0L) {
-                                                            ProtectionStateStore.resumeNow()
-                                                        } else {
-                                                            ProtectionStateStore.pauseForMinutes(5)
-                                                        }
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (snoozeRemainingSec > 0L) SapphirePillActive else SapphireContainerHigh
-                                                ) {
-                                                    val min = snoozeRemainingSec / 60L
-                                                    val sec = snoozeRemainingSec % 60L
-                                                    val label = if (snoozeRemainingSec > 0L) {
-                                                        String.format(Locale.ITALY, "Riprendi %02d:%02d", min, sec)
-                                                    } else {
-                                                        "Pausa 5 min"
-                                                    }
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (snoozeRemainingSec > 0L) SapphireCanvas else SapphirePillActive,
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        Text(
+                                            text = when {
+                                                !liveState.active -> "Protezione Spenta"
+                                                snoozeRemainingSec > 0L -> "Protezione in Pausa"
+                                                else -> "Protezione DNS Attiva"
+                                            },
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
 
                                         ExpressivePillSelector(
                                             options = listOf(
@@ -4349,31 +4348,32 @@ class MainActivity : ComponentActivity() {
                                             selected = selectedMode,
                                             onSelect = { selectedMode = it }
                                         )
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            StatChip(
-                                                value = formatCompactNumber(rulesSummary.blockedCount),
-                                                label = "Domini",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            StatChip(
-                                                value = formatCompactNumber(liveState.blockedCount.toInt()),
-                                                label = "Bloccati",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            StatChip(
-                                                value = formatCompactNumber(liveState.allowedCount.toInt()),
-                                                label = "Consentiti",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
                                     }
                                 }
 
-                                // Registro DNS Live con Whitelist / Blacklist in 1 tap
+                                // 3 KPI Tonal Tiles (Layout 01)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StatChip(
+                                        value = formatCompactNumber(rulesSummary.blockedCount),
+                                        label = "Regole",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatChip(
+                                        value = formatCompactNumber(liveState.blockedCount.toInt()),
+                                        label = "Bloccati",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatChip(
+                                        value = formatCompactNumber(liveState.allowedCount.toInt()),
+                                        label = "Consentiti",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                // Card Pausa protezione — Timer multi-durata (5m / 15m / 30m / 1h / Altro)
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -4381,7 +4381,7 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -4389,84 +4389,161 @@ class MainActivity : ComponentActivity() {
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Registro DNS Live",
+                                                text = "Pausa protezione",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SapphireOnSurface
                                             )
-                                            Text(
-                                                text = "1-tap Consenti / Blocca",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SapphireMuted
-                                            )
-                                        }
-                                        if (liveState.recentLogs.isEmpty()) {
-                                            Text(
-                                                text = "Attiva la protezione per vedere le richieste DNS in tempo reale e sbloccare subito eventuali falsi positivi.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SapphireMuted
-                                            )
-                                        } else {
-                                            liveState.recentLogs.take(12).forEach { entry ->
+                                            if (snoozeRemainingSec > 0L) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(16.dp),
-                                                    color = SapphireContainerHigh,
-                                                    modifier = Modifier.fillMaxWidth()
+                                                    onClick = {
+                                                        ProtectionStateStore.resumeNow()
+                                                        pauseHintMessage = null
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = SapphirePillActive
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (entry.blocked) SapphireErrorText else SapphireSuccessText)
+                                                    Text(
+                                                        text = "Riprendi · \${formatCountdown(snoozeRemainingSec)}",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = SapphireCanvas,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        val presets = listOf(
+                                            5 to "5m",
+                                            15 to "15m",
+                                            30 to "30m",
+                                            60 to "1h"
+                                        )
+                                        val isCustomActive = snoozeRemainingSec > 0L &&
+                                            liveState.activePauseMinutes > 0 &&
+                                            presets.none { it.first == liveState.activePauseMinutes }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            presets.forEach { (minutes, label) ->
+                                                val isPresetActive = snoozeRemainingSec > 0L &&
+                                                    liveState.activePauseMinutes == minutes
+                                                Surface(
+                                                    onClick = {
+                                                        if (!liveState.active) {
+                                                            pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
+                                                        } else if (isPresetActive) {
+                                                            ProtectionStateStore.resumeNow()
+                                                            pauseHintMessage = null
+                                                        } else {
+                                                            ProtectionStateStore.pauseForMinutes(minutes)
+                                                            pauseHintMessage = null
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isPresetActive) SapphirePillActive else SapphireNavBar,
+                                                    border = if (isPresetActive) null else BorderStroke(1.dp, SapphireBorder),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(40.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = label,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isPresetActive) SapphireCanvas else SapphireOnSurface,
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = entry.domain,
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                fontWeight = FontWeight.Medium,
-                                                                color = SapphireOnSurface,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = if (entry.blocked) "Bloccato · \${entry.timeLabel}" else "Consentito · \${entry.timeLabel}",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = SapphireMuted,
-                                                                maxLines = 1
-                                                            )
-                                                        }
-                                                        Surface(
-                                                            onClick = {
-                                                                HostsRepository.addCustomRule(
-                                                                    rawDomain = entry.domain,
-                                                                    allow = entry.blocked
-                                                                )
-                                                            },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            color = SapphireContainer
-                                                        ) {
-                                                            Text(
-                                                                text = if (entry.blocked) "Consenti" else "Blocca",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = if (entry.blocked) SapphireSuccessText else SapphireErrorText,
-                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                            )
-                                                        }
                                                     }
                                                 }
                                             }
+
+                                            Surface(
+                                                onClick = {
+                                                    if (!liveState.active) {
+                                                        pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
+                                                    } else {
+                                                        pauseHintMessage = null
+                                                        showCustomPauseDialog = true
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isCustomActive) SapphirePillActive else SapphireNavBar,
+                                                border = if (isCustomActive) null else BorderStroke(1.dp, SapphireBorder),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = if (isCustomActive) "\${liveState.activePauseMinutes}m" else "Altro",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (isCustomActive) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isCustomActive) SapphireCanvas else SapphireOnSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (snoozeRemainingSec > 0L) {
+                                            val totalSec = (liveState.activePauseMinutes.coerceAtLeast(1) * 60L).toFloat()
+                                            val fraction = (snoozeRemainingSec.toFloat() / totalSec).coerceIn(0f, 1f)
+                                            LinearProgressIndicator(
+                                                progress = { fraction },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                                color = SapphirePrimary,
+                                                trackColor = SapphireNavBar
+                                            )
+                                            Text(
+                                                text = "Ripresa automatica tra \${formatCountdown(snoozeRemainingSec)} · la VPN resta attiva",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireMuted
+                                            )
+                                        } else if (!pauseHintMessage.isNullOrBlank()) {
+                                            Text(
+                                                text = pauseHintMessage!!,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireErrorText
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Sospende temporaneamente il blocco senza scollegare la VPN.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireMuted
+                                            )
                                         }
                                     }
                                 }
 
+                                // Riepilogo compatto stato Pi-hole / Auto-update (Layout 01)
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = SapphireContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Pi-hole \${if (piHoleConfig.enabled) "sincronizzato" else "manuale"} · Auto-update liste \${if (autoUpdateConfig.enabled) "attivo" else "spento"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SapphireMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+
+                                // Split Tunnel & ColorOS 16
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -4486,7 +4563,10 @@ class MainActivity : ComponentActivity() {
                                             title = "\${rulesSummary.bypassedPackages.size} app escluse dal tunnel",
                                             subtitle = "OTA ColorOS, Android Auto e app bancarie",
                                             trailing = "Gestisci",
-                                            onClick = { selectedTab = 2 }
+                                            onClick = {
+                                                settingsSection = "apps"
+                                                selectedTab = 3
+                                            }
                                         )
                                         TonalInfoRow(
                                             title = if (deviceStatus.isIgnoringBatteryOptimizations) {
@@ -4507,7 +4587,172 @@ class MainActivity : ComponentActivity() {
                             }
 
                             1 -> {
-                                // Tab Liste — Aggiorna liste (fino a 6M domini) + Auto-Update Background + Regola rapida + Sorgenti
+                                // Tab 1: Registro DNS Live dedicato (Layout 01)
+                                val queryNeedle = dnsLogSearch.trim().lowercase(Locale.ROOT)
+                                val filteredLogs = liveState.recentLogs.filter { entry ->
+                                    val matchesFilter = when (dnsLogFilter) {
+                                        "blocked" -> entry.blocked
+                                        "allowed" -> !entry.blocked
+                                        else -> true
+                                    }
+                                    val matchesQuery = queryNeedle.isEmpty() ||
+                                        entry.domain.lowercase(Locale.ROOT).contains(queryNeedle)
+                                    matchesFilter && matchesQuery
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Registro DNS",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
+                                        )
+                                        Text(
+                                            text = "\${filteredLogs.size} richieste · tocca Consenti o Blocca",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+                                    }
+                                    if (liveState.recentLogs.isNotEmpty()) {
+                                        Surface(
+                                            onClick = {
+                                                ProtectionStateStore.clearLogs()
+                                                dnsLogFeedback = null
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = SapphireContainer
+                                        ) {
+                                            Text(
+                                                text = "Svuota",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = SapphireMuted,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = dnsLogSearch,
+                                    onValueChange = { dnsLogSearch = it },
+                                    placeholder = { Text("Cerca dominio...", color = SapphireMuted) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(999.dp),
+                                    trailingIcon = if (dnsLogSearch.isNotEmpty()) {
+                                        {
+                                            TextButton(onClick = { dnsLogSearch = "" }) {
+                                                Text("×", color = SapphireMuted, fontSize = 16.sp)
+                                            }
+                                        }
+                                    } else null,
+                                    colors = sapphireTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                ExpressivePillSelector(
+                                    options = listOf(
+                                        "all" to "Tutti",
+                                        "blocked" to "Bloccati",
+                                        "allowed" to "Consentiti"
+                                    ),
+                                    selected = dnsLogFilter,
+                                    onSelect = { dnsLogFilter = it }
+                                )
+
+                                dnsLogFeedback?.let { msg ->
+                                    StatusBanner(
+                                        message = msg,
+                                        isSuccess = msg.startsWith("Consentito")
+                                    )
+                                }
+
+                                if (filteredLogs.isEmpty()) {
+                                    Card(
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (liveState.recentLogs.isEmpty()) {
+                                                "Nessuna richiesta registrata. Attiva la protezione VPN o Proxy per monitorare il traffico DNS in tempo reale."
+                                            } else {
+                                                "Nessun dominio corrisponde al filtro selezionato."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted,
+                                            modifier = Modifier.padding(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    filteredLogs.take(100).forEach { entry ->
+                                        Card(
+                                            shape = RoundedCornerShape(20.dp),
+                                            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = entry.domain,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SapphireOnSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "\${entry.timeLabel} · \${if (entry.blocked) "Bloccato" else "Consentito"}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (entry.blocked) SapphireErrorText else SapphireSuccessText,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                Surface(
+                                                    onClick = {
+                                                        val allowRule = entry.blocked
+                                                        HostsRepository.addCustomRule(
+                                                            rawDomain = entry.domain,
+                                                            allow = allowRule
+                                                        )
+                                                        dnsLogFeedback = if (allowRule) {
+                                                            "Consentito: \${entry.domain}"
+                                                        } else {
+                                                            "Bloccato: \${entry.domain}"
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (entry.blocked) SapphirePillActive else SapphireCoralAction
+                                                ) {
+                                                    Text(
+                                                        text = if (entry.blocked) "Consenti" else "Blocca",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = SapphireCanvas,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            2 -> {
+                                // Tab 2: Liste — Aggiorna liste (fino a 6M domini) + Auto-Update Background + Regola rapida + Sorgenti
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -4818,85 +5063,93 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            2 -> {
-                                // Tab App — Split Tunnel interattivo
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "App in Split Tunnel (\${rulesSummary.bypassedPackages.size})",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SapphireOnSurface
-                                        )
-                                        Text(
-                                            text = "Attiva lo switch per escludere un'app dalla VPN (OTA ColorOS, Android Auto, app bancarie).",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted
-                                        )
-                                        val allPackages = linkedMapOf<String, String>()
-                                        knownSplitTunnelApps.forEach { (pkg, name) -> allPackages[pkg] = name }
-                                        rulesSummary.bypassedPackages.forEach { pkg ->
-                                            if (!allPackages.containsKey(pkg)) allPackages[pkg] = pkg
-                                        }
+                            else -> {
+                                // Tab 3: Impostazioni — Selettore Sistema & Pi-hole / App (Split Tunnel)
+                                ExpressivePillSelector(
+                                    options = listOf(
+                                        "system" to "Sistema & Pi-hole",
+                                        "apps" to "App (\${rulesSummary.bypassedPackages.size})"
+                                    ),
+                                    selected = settingsSection,
+                                    onSelect = { settingsSection = it }
+                                )
 
-                                        allPackages.forEach { (pkg, label) ->
-                                            val bypassed = rulesSummary.bypassedPackages.contains(pkg)
-                                            Surface(
-                                                shape = RoundedCornerShape(18.dp),
-                                                color = SapphireContainerHigh,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                if (settingsSection == "apps") {
+                                    Card(
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "App in Split Tunnel (\${rulesSummary.bypassedPackages.size})",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface
+                                            )
+                                            Text(
+                                                text = "Attiva lo switch per escludere un'app dalla VPN (OTA ColorOS, Android Auto, app bancarie).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireMuted
+                                            )
+                                            val allPackages = linkedMapOf<String, String>()
+                                            knownSplitTunnelApps.forEach { (pkg, name) -> allPackages[pkg] = name }
+                                            rulesSummary.bypassedPackages.forEach { pkg ->
+                                                if (!allPackages.containsKey(pkg)) allPackages[pkg] = pkg
+                                            }
+
+                                            allPackages.forEach { (pkg, label) ->
+                                                val bypassed = rulesSummary.bypassedPackages.contains(pkg)
+                                                Surface(
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    color = SapphireContainerHigh,
+                                                    modifier = Modifier.fillMaxWidth()
                                                 ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = label,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = SapphireOnSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = pkg,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = SapphireMuted,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = label,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = SapphireOnSurface,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = pkg,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = SapphireMuted,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Switch(
+                                                            checked = bypassed,
+                                                            onCheckedChange = { HostsRepository.togglePackageBypass(pkg) },
+                                                            colors = SwitchDefaults.colors(
+                                                                checkedThumbColor = Color.White,
+                                                                checkedTrackColor = SapphirePrimary,
+                                                                uncheckedThumbColor = SapphireMuted,
+                                                                uncheckedTrackColor = SapphireContainer,
+                                                                uncheckedBorderColor = SapphireBorder
+                                                            )
                                                         )
                                                     }
-                                                    Switch(
-                                                        checked = bypassed,
-                                                        onCheckedChange = { HostsRepository.togglePackageBypass(pkg) },
-                                                        colors = SwitchDefaults.colors(
-                                                            checkedThumbColor = Color.White,
-                                                            checkedTrackColor = SapphirePrimary,
-                                                            uncheckedThumbColor = SapphireMuted,
-                                                            uncheckedTrackColor = SapphireContainer,
-                                                            uncheckedBorderColor = SapphireBorder
-                                                        )
-                                                    )
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            }
-
-                            else -> {
-                                // Tab Impostazioni — Auto-Sync Pi-hole + Centro Importazione + ColorOS 16
+                                } else {
+                                // Sezione Sistema & Pi-hole — Auto-Sync Pi-hole + Centro Importazione + DNS + ColorOS 16
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -5238,7 +5491,89 @@ class MainActivity : ComponentActivity() {
                                         ) { Text("Impostazioni VPN Always-On") }
                                     }
                                 }
+                                }
                             }
+                        }
+
+                        if (showCustomPauseDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showCustomPauseDialog = false },
+                                containerColor = SapphireContainer,
+                                titleContentColor = SapphireOnSurface,
+                                textContentColor = SapphireMuted,
+                                title = {
+                                    Text(
+                                        text = "Pausa personalizzata",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(
+                                            text = "Scegli una durata rapida o inserisci i minuti (da 1 a 1440).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(10 to "10m", 45 to "45m", 120 to "2h", 240 to "4h").forEach { (mins, lbl) ->
+                                                Surface(
+                                                    onClick = { customPauseInput = mins.toString() },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (customPauseInput == mins.toString()) SapphirePillActive else SapphireNavBar,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(36.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = lbl,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (customPauseInput == mins.toString()) SapphireCanvas else SapphireOnSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = customPauseInput,
+                                            onValueChange = { raw ->
+                                                customPauseInput = raw.filter { it.isDigit() }.take(4)
+                                            },
+                                            label = { Text("Minuti", maxLines = 1) },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = sapphireTextFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val mins = customPauseInput.trim().toIntOrNull()?.coerceIn(1, 1440) ?: 15
+                                            ProtectionStateStore.pauseForMinutes(mins)
+                                            showCustomPauseDialog = false
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = SapphirePillActive,
+                                            contentColor = SapphireCanvas
+                                        )
+                                    ) {
+                                        Text("Avvia pausa", fontWeight = FontWeight.SemiBold)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showCustomPauseDialog = false }) {
+                                        Text("Annulla", color = SapphireMuted)
+                                    }
+                                }
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -5327,15 +5662,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun formatCountdown(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val hours = safe / 3600L
+        val mins = (safe % 3600L) / 60L
+        val secs = safe % 60L
+        return if (hours > 0L) {
+            String.format(Locale.ITALY, "%d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.ITALY, "%02d:%02d", mins, secs)
+        }
+    }
+
     @Composable
     private fun StatChip(value: String, label: String, modifier: Modifier = Modifier) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = SapphireContainerHigh,
+            shape = RoundedCornerShape(20.dp),
+            color = SapphireContainer,
             modifier = modifier
         ) {
             Column(
-                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(

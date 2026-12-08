@@ -55,22 +55,22 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Compute Auto-Incrementing Version Code & Release Tag
+      - name: Compute Auto-Incrementing Version Code & Official Release Tag
         run: |
-          VERSION_CODE=$((70000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
           if [ -n "${{ inputs.version_name }}" ]; then
             VERSION_NAME="${{ inputs.version_name }}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF#refs/tags/v}"
           else
-            VERSION_NAME="7.1.${GITHUB_RUN_NUMBER}"
+            VERSION_NAME="7.2.${GITHUB_RUN_NUMBER}"
           fi
           RELEASE_TAG="v${VERSION_NAME#v}"
           echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VERSION_NAME#v}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
 
-      - name: Run All 4 Kotlin JUnit 4 Test Suites
+      - name: Run All 5 Kotlin JUnit 4 Test Suites
         run: gradle -p android-build testDebugUnitTest --stacktrace
 
       - name: Prepare Persistent Release Keystore
@@ -89,17 +89,17 @@ jobs:
             echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
             echo "::warning::GitHub Secrets KEYSTORE_* non configurati: uso firma temporanea (per aggiornare l'app senza disinstallare, imposta KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS e KEY_PASSWORD)."
-            keytool -genkeypair -v -keystore android-build/release.keystore -alias adawaynext \
+            keytool -genkeypair -v -keystore android-build/release.keystore -alias nextshield \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass adawaynext2026 -keypass adawaynext2026 \
-              -dname "CN=AdAway Next, OU=Mobile, O=AdAwayNext, L=Milan, C=IT"
-            echo "STORE_PASS=adawaynext2026" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS_VALUE=adawaynext" >> "$GITHUB_ENV"
-            echo "KEY_PASS=adawaynext2026" >> "$GITHUB_ENV"
+              -storepass nextshield2026 -keypass nextshield2026 \
+              -dname "CN=NextShield, OU=Mobile, O=NextShield, L=Milan, C=IT"
+            echo "STORE_PASS=nextshield2026" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS_VALUE=nextshield" >> "$GITHUB_ENV"
+            echo "KEY_PASS=nextshield2026" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Signed Release APK (API 36 + R8)
+      - name: Build Official Signed Release APK (API 36 + R8)
         run: |
           gradle -p android-build assembleRelease --stacktrace \
             -PappVersionCode="$APP_VERSION_CODE" \
@@ -109,19 +109,26 @@ jobs:
             -PreleaseKeyAlias="$KEY_ALIAS_VALUE" \
             -PreleaseKeyPassword="$KEY_PASS"
 
-      - name: Build Debug APK
-        run: |
-          gradle -p android-build assembleDebug --stacktrace \
-            -PappVersionCode="$APP_VERSION_CODE" \
-            -PappVersionName="$APP_VERSION_NAME"
-
-      - name: Verify APK V2/V3 Signature & Prepare Release Artifact
+      - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
         run: |
           mkdir -p dist-apk
           RELEASE_APK=$(ls android-build/app/build/outputs/apk/release/*.apk | head -n 1)
-          FINAL_APK="dist-apk/AdAwayNext-${APP_VERSION_NAME}-signed.apk"
+          FINAL_APK="dist-apk/NextShield-v${APP_VERSION_NAME}-release.apk"
           cp "$RELEASE_APK" "$FINAL_APK"
           echo "FINAL_APK=${FINAL_APK}" >> "$GITHUB_ENV"
+
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          BADGING=$("$AAPT2" dump badging "$FINAL_APK")
+          echo "$BADGING" | head -n 5
+
+          echo "$BADGING" | grep -q "package: name='com.nextshield.adblock'" || {
+            echo "::error::Package ID errato! Deve essere com.nextshield.adblock (mai org.adaway o .debug)."
+            exit 1
+          }
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::APK marcato debuggable! Deve essere una build Release ufficiale."
+            exit 1
+          fi
 
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           CERT_INFO=$("$APKSIGNER" verify --print-certs "$FINAL_APK")
@@ -129,42 +136,37 @@ jobs:
           SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest" | awk '{print $NF}' || true)
 
           {
-            echo "## AdAway Next · Build APK Android 16"
+            echo "## NextShield · Release Ufficiale APK Android 16"
             echo ""
             echo "| Parametro | Valore |"
             echo "| --- | --- |"
+            echo "| Package ID | \`com.nextshield.adblock\` (indipendente da \`org.adaway\`) |"
+            echo "| Tipo Build | **Release Ufficiale** (R8, \`debuggable=false\`, V2/V3) |"
             echo "| Versione | \`${APP_VERSION_NAME}\` (\`versionCode: ${APP_VERSION_CODE}\`) |"
-            echo "| File APK | \`AdAwayNext-${APP_VERSION_NAME}-signed.apk\` |"
+            echo "| File APK | \`NextShield-v${APP_VERSION_NAME}-release.apk\` |"
             echo "| Firma | \`${SIGNING_MODE}\` |"
             echo "| Certificato SHA-256 | \`${SHA256}\` |"
             echo ""
             if [ "$SIGNING_MODE" = "persistent" ]; then
-              echo "✅ **Firma persistente attiva**: questo APK aggiorna direttamente la versione precedente su OnePlus 15 mantenendo impostazioni, liste e configurazione Pi-hole."
+              echo "✅ **Firma ufficiale persistente attiva**: questo APK aggiorna direttamente la versione precedente su OnePlus 15 senza mai toccare l'app AdAway originale."
             else
-              echo "⚠️ **Firma temporanea**: aggiungi i 4 GitHub Secrets (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) in *Settings → Secrets and variables → Actions* per poter aggiornare le release future senza disinstallare l'app."
+              echo "⚠️ **Firma temporanea**: imposta i 4 GitHub Secrets (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) in *Settings → Secrets and variables → Actions* per poter aggiornare senza disinstallare."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Signed Release APK Artifact
+      - name: Upload Official Signed Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AdAwayNext-Android16-Release-Signed-APK
-          path: dist-apk/AdAwayNext-*-signed.apk
+          path: dist-apk/NextShield-*-release.apk
           if-no-files-found: error
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdAwayNext-Android16-Debug-APK
-          path: android-build/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Publish GitHub Release with Signed APK
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+      - name: Publish Official GitHub Release
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: AdAway Next ${{ env.RELEASE_TAG }} (Android 16 / ColorOS 16)
+          name: NextShield ${{ env.RELEASE_TAG }} (Release Ufficiale Android 16)
           generate_release_notes: true
           files: |
             ${{ env.FINAL_APK }}

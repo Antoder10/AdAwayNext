@@ -42,18 +42,24 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'signed-installable-apk',
-      label: 'APK Release Firmato V2/V3 + VersionCode & GitHub Release',
+      label: 'Release Ufficiale Firmato V2/V3 (Zero Debug, Package Indipendente)',
       passed:
         appGradle.includes('signingConfigs') &&
+        appGradle.includes('isDebuggable = false') &&
+        !appGradle.includes('applicationIdSuffix = ".debug"') &&
         appGradle.includes('enableV2Signing = true') &&
         appGradle.includes('enableV3Signing = true') &&
         appGradle.includes('appVersionCode') &&
         ciYaml.includes('-PreleaseStoreFile=') &&
+        ciYaml.includes('aapt2') &&
+        ciYaml.includes('application-debuggable') &&
+        !ciYaml.includes('assembleDebug') &&
+        !ciYaml.includes('AdAwayNext-Android16-Debug-APK') &&
         ciYaml.includes('apksigner') &&
         ciYaml.includes('softprops/action-gh-release@v2') &&
         ciYaml.includes('AdAwayNext-Android16-Release-Signed-APK') &&
         byPath.has('app/proguard-rules.pro'),
-      detail: 'Firma persistente V2/V3 verificata con apksigner, versionCode incrementale e rilascio APK aggiornabile senza disinstallare.'
+      detail: 'Build solo Release ufficiale (debuggable=false), package com.nextshield.adblock verificato via aapt2 (zero conflitti con org.adaway) e GitHub Release automatica.'
     },
     {
       id: 'ipv4-ipv6-dns-engine',
@@ -127,21 +133,24 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'm3-nordic-sapphire-ui',
-      label: 'UI Android 16 Expressive, Registro DNS Live & Pausa 5 min',
+      label: 'UI Layout 01 Expressive, Timer Pausa Multi-durata & Tab Registro DNS',
       passed:
         mainKt.includes('0xFF0B1528') &&
         mainKt.includes('0xFF142646') &&
         mainKt.includes('SystemBarStyle.dark') &&
         mainKt.includes('imePadding()') &&
         mainKt.includes('ExpressivePillSelector') &&
-        mainKt.includes('Registro DNS Live') &&
-        mainKt.includes('Pausa 5 min') &&
+        mainKt.includes('Pausa protezione') &&
+        mainKt.includes('showCustomPauseDialog') &&
+        mainKt.includes('Triple(1, "Registro", R.drawable.ic_nav_log)') &&
+        mainKt.includes('Registro DNS') &&
         mainKt.includes('NavigationBar') &&
         mainKt.includes('Impostazioni') &&
         manifest.includes('adjustResize') &&
         byPath.has('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml') &&
+        byPath.has('app/src/main/res/drawable/ic_nav_log.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
-      detail: 'Selettori pillola borderless, Registro DNS Live 1-tap, Pausa 5 min, DoH hot-switch e icona adattiva.'
+      detail: 'Layout 01 Nordic Sapphire: timer pausa multi-durata (5m/15m/30m/1h/Altro), tab Registro DNS dedicato nella bottom bar con ricerca/filtri e 1-tap Consenti/Blocca.'
     },
     {
       id: 'junit-ci-coverage',

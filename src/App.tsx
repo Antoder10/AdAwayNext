@@ -38,8 +38,7 @@ type NavSection = 'overview' | 'lists' | 'apps' | 'settings' | 'android' | 'mock
 const STORAGE_KEY = 'adaway-next-config-v1';
 const THEME_STORAGE_KEY = 'adaway-next-theme-v2';
 
-const MATERIAL3_MOCKUP_URL =
-  SAPPHIRE_UI_PROPOSALS.find((p) => p.id === 'material3')?.url ?? SAPPHIRE_UI_PROPOSALS[0].url;
+const DEFAULT_MOCKUP_URL = SAPPHIRE_UI_PROPOSALS[0].url;
 
 const PRIMARY_NAV_ITEMS: { id: Exclude<NavSection, 'mockup'>; label: string }[] = [
   { id: 'overview', label: 'Panoramica' },
@@ -109,8 +108,8 @@ export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
   const [activeNav, setActiveNav] = useState<NavSection>('overview');
   const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
-  const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('material3');
-  const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(MATERIAL3_MOCKUP_URL);
+  const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('layout01');
+  const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -156,7 +155,9 @@ export default function App() {
 
   const navigateTo = (section: NavSection, subTab?: SettingsSubTab) => {
     setActiveNav(section);
-    setPhonePreviewMode(section === 'mockup' ? 'mockup' : 'live');
+    if (section !== 'mockup') {
+      setPhonePreviewMode('live');
+    }
     if (section === 'settings' && subTab) {
       setSettingsSubTab(subTab);
       setSettingsViewKey((k) => k + 1);
@@ -450,7 +451,7 @@ export default function App() {
 
   const currentMockupLabel = (() => {
     const found = SAPPHIRE_UI_PROPOSALS.find((p) => p.id === selectedConcept);
-    return found ? `${found.code} · ${found.name}` : '02 · Material 3 Expressive';
+    return found ? `${found.code} · ${found.name}` : '01 · Nordic Sapphire';
   })();
 
   return (
@@ -563,7 +564,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0]'
                 }`}
               >
-                Riferimento Stili
+                Mockup UI (5)
               </button>
             </div>
           </aside>
@@ -602,7 +603,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Riferimento Stili
+                Mockup UI (5)
               </button>
             </div>
 
@@ -638,7 +639,6 @@ export default function App() {
               onSelectConcept={setSelectedConcept}
               onSelectPhoneScreen={(url) => {
                 setActiveMockupPhoneUrl(url);
-                setPhonePreviewMode('mockup');
               }}
               onOpenLiveConsole={() => navigateTo('overview')}
             />
@@ -737,6 +737,8 @@ export default function App() {
               handleUpdatePiHoleSync({ enabled: !config.piHoleSync.enabled })
             }
             onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+            onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+            onClearLogs={handleClearLogs}
             onOpenSettingsTab={(tab) => navigateTo('settings', tab)}
             onOpenSection={(section) => navigateTo(section)}
           />
@@ -781,6 +783,8 @@ export default function App() {
                 handleUpdatePiHoleSync({ enabled: !config.piHoleSync.enabled })
               }
               onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+              onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+              onClearLogs={handleClearLogs}
               onOpenSettingsTab={(tab) => {
                 setPhoneDrawerOpen(false);
                 navigateTo('settings', tab);
