@@ -3907,7 +3907,7 @@ object PiHoleSyncManager {
                     "Pi-hole letto (\${bundle.sourceUrls.size} adlist\$allowInfo, \${bundle.allowedHosts.size} whitelist, \${bundle.blockedHosts.size} bloccati). Scarico regole..."
                 )
 
-                val totalRules = runCatching { HostsRepository.syncEnabledSources().totalRules }
+                val totalRules = runCatching { HostsRepository.syncEnabledSources() }
                     .getOrElse { HostsRepository.currentEngine().totalRuleCount }
 
                 val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste\$allowInfo, \${bundle.allowedHosts.size} whitelist · \$totalRules regole attive"
