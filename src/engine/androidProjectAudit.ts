@@ -12,13 +12,13 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
   const appGradle = byPath.get('app/build.gradle.kts') ?? '';
   const manifest = byPath.get('app/src/main/AndroidManifest.xml') ?? '';
   const ciYaml = byPath.get('.github/workflows/build-apk.yml') ?? '';
-  const proxyKt = byPath.get('app/src/main/java/org/adaway/next/proxy/LocalProxyService.kt') ?? '';
-  const dnsKt = byPath.get('app/src/main/java/org/adaway/next/dns/DnsPacketEngine.kt') ?? '';
-  const vpnKt = byPath.get('app/src/main/java/org/adaway/next/vpn/AdAwayVpnService.kt') ?? '';
-  const tileKt = byPath.get('app/src/main/java/org/adaway/next/tile/AdAwayTileService.kt') ?? '';
-  const importKt = byPath.get('app/src/main/java/org/adaway/next/hosts/HostsImportManager.kt') ?? '';
-  const mainKt = byPath.get('app/src/main/java/org/adaway/next/ui/MainActivity.kt') ?? '';
-  const rulesKt = byPath.get('app/src/main/java/org/adaway/next/hosts/HostsRuleEngine.kt') ?? '';
+  const proxyKt = byPath.get('app/src/main/java/com/nextshield/adblock/proxy/LocalProxyService.kt') ?? '';
+  const dnsKt = byPath.get('app/src/main/java/com/nextshield/adblock/dns/DnsPacketEngine.kt') ?? '';
+  const vpnKt = byPath.get('app/src/main/java/com/nextshield/adblock/vpn/AdAwayVpnService.kt') ?? '';
+  const tileKt = byPath.get('app/src/main/java/com/nextshield/adblock/tile/AdAwayTileService.kt') ?? '';
+  const importKt = byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsImportManager.kt') ?? '';
+  const mainKt = byPath.get('app/src/main/java/com/nextshield/adblock/ui/MainActivity.kt') ?? '';
+  const rulesKt = byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRuleEngine.kt') ?? '';
 
   return [
     {
@@ -100,7 +100,7 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
       passed:
         importKt.includes('Pi-hole Teleporter') &&
         importKt.includes('Backup AdAway') &&
-        byPath.has('app/src/main/java/org/adaway/next/hosts/HostsRepository.kt') &&
+        byPath.has('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') &&
         mainKt.includes('ActivityResultContracts.OpenDocument()'),
       detail: 'File picker nativo ColorOS nella tab Impostazioni + hot-reload live senza riavviare la VPN.'
     },
@@ -111,10 +111,10 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         appGradle.includes('work-runtime-ktx') &&
         manifest.includes('network_security_config') &&
         byPath.has('app/src/main/res/xml/network_security_config.xml') &&
-        byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') &&
-        !(byPath.get('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') ?? '').includes('blockedHosts = blocked.toList()') &&
-        !(byPath.get('app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt') ?? '').includes('allowedHosts = allowed.toList()') &&
-        byPath.has('app/src/main/java/org/adaway/next/hosts/PiHoleSyncWorker.kt'),
+        byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') &&
+        !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('blockedHosts = blocked.toList()') &&
+        !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('allowedHosts = allowed.toList()') &&
+        byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncWorker.kt'),
       detail: 'Sincronizzazione periodica in background dal tuo Pi-hole (LAN o Tailscale) senza riavvio VPN.'
     },
     {
@@ -133,10 +133,10 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
       label: '4 Suite JUnit 4 automatiche in GitHub Actions',
       passed:
         ciYaml.includes('gradle testDebugUnitTest') &&
-        byPath.has('app/src/test/java/org/adaway/next/HostsRuleEngineTest.kt') &&
-        byPath.has('app/src/test/java/org/adaway/next/HostsImportManagerTest.kt') &&
-        byPath.has('app/src/test/java/org/adaway/next/DnsPacketEngineTest.kt') &&
-        byPath.has('app/src/test/java/org/adaway/next/PiHoleSyncManagerTest.kt'),
+        byPath.has('app/src/test/java/com/nextshield/adblock/HostsRuleEngineTest.kt') &&
+        byPath.has('app/src/test/java/com/nextshield/adblock/HostsImportManagerTest.kt') &&
+        byPath.has('app/src/test/java/com/nextshield/adblock/DnsPacketEngineTest.kt') &&
+        byPath.has('app/src/test/java/com/nextshield/adblock/PiHoleSyncManagerTest.kt'),
       detail: 'Verifica motore regole, import AdAway/Pi-hole, Auto-Sync v6/v5 e DNS IPv6 ad ogni push.'
     }
   ];

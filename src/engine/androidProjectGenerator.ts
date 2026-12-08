@@ -270,11 +270,11 @@ val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toI
 val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "7.1.0-coloros16"
 
 android {
-    namespace = "org.adaway.next"
+    namespace = "com.nextshield.adblock"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.adaway.next"
+        applicationId = "com.nextshield.adblock"
         minSdk = 29
         targetSdk = 36
         versionCode = resolvedVersionCode
@@ -383,14 +383,14 @@ dependencies {
       category: 'Build, Risorse e CI',
       description: 'Regole R8 / ProGuard verificate per build Release senza warning o classi rimosse.',
       content: `# Componenti AndroidManifest.xml
--keep class org.adaway.next.vpn.AdAwayVpnService { *; }
--keep class org.adaway.next.proxy.LocalProxyService { *; }
--keep class org.adaway.next.tile.AdAwayTileService { *; }
--keep class org.adaway.next.compat.VpnWatchdogReceiver { *; }
+-keep class com.nextshield.adblock.vpn.AdAwayVpnService { *; }
+-keep class com.nextshield.adblock.proxy.LocalProxyService { *; }
+-keep class com.nextshield.adblock.tile.AdAwayTileService { *; }
+-keep class com.nextshield.adblock.compat.VpnWatchdogReceiver { *; }
 
 # Motore regole e importazione AdAway / Pi-hole
--keep class org.adaway.next.hosts.** { *; }
--keep class org.adaway.next.state.** { *; }
+-keep class com.nextshield.adblock.hosts.** { *; }
+-keep class com.nextshield.adblock.state.** { *; }
 
 # OkHttp / Okio R8 strict mode
 -dontwarn okhttp3.**
@@ -595,17 +595,17 @@ dependencies {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/state/ProtectionStateStore.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/state/ProtectionStateStore.kt',
       language: 'kotlin',
       category: 'Motore VPN / Proxy',
       description: 'StateFlow condiviso thread-safe tra UI Compose, VpnService, ProxyService e Quick Settings Tile.',
-      content: `package org.adaway.next.state
+      content: `package com.nextshield.adblock.state
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import org.adaway.next.BuildConfig
+import com.nextshield.adblock.BuildConfig
 
 data class LiveProtectionSnapshot(
     val active: Boolean = false,
@@ -644,12 +644,12 @@ object ProtectionStateStore {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/vpn/AdAwayVpnService.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/vpn/AdAwayVpnService.kt',
       language: 'kotlin',
       category: 'Motore VPN / Proxy',
       description:
         'VpnService API 36 concorrente (non-blocking) con dual-stack IPv4+IPv6 reale, socket protection TCP/UDP, hot-reload regole e guardia permessi.',
-      content: `package org.adaway.next.vpn
+      content: `package com.nextshield.adblock.vpn
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -672,11 +672,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.adaway.next.BuildConfig
-import org.adaway.next.R
-import org.adaway.next.dns.DnsPacketEngine
-import org.adaway.next.hosts.HostsRepository
-import org.adaway.next.state.ProtectionStateStore
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.R
+import com.nextshield.adblock.dns.DnsPacketEngine
+import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.state.ProtectionStateStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramSocket
@@ -879,9 +879,9 @@ class AdAwayVpnService : VpnService() {
     }
 
     companion object {
-        const val ACTION_START = "org.adaway.next.action.START_VPN"
-        const val ACTION_STOP = "org.adaway.next.action.STOP_VPN"
-        const val ACTION_RECOVER_DEADLOCK = "org.adaway.next.action.RECOVER_API36"
+        const val ACTION_START = "com.nextshield.adblock.action.START_VPN"
+        const val ACTION_STOP = "com.nextshield.adblock.action.STOP_VPN"
+        const val ACTION_RECOVER_DEADLOCK = "com.nextshield.adblock.action.RECOVER_API36"
         private const val NOTIFICATION_ID = 1601
         private const val LOCAL_TUN_IPV4 = "10.120.0.1"
         private const val VIRTUAL_DNS_IPV4 = "10.120.0.2"
@@ -894,12 +894,12 @@ class AdAwayVpnService : VpnService() {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/proxy/LocalProxyService.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/proxy/LocalProxyService.kt',
       language: 'kotlin',
       category: 'Motore VPN / Proxy',
       description:
         'Proxy locale HTTP/HTTPS CONNECT su loopback 127.0.0.1 con timeout socket, hot-reload regole e structured concurrency.',
-      content: `package org.adaway.next.proxy
+      content: `package com.nextshield.adblock.proxy
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -917,10 +917,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.adaway.next.BuildConfig
-import org.adaway.next.R
-import org.adaway.next.hosts.HostsRepository
-import org.adaway.next.state.ProtectionStateStore
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.R
+import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.state.ProtectionStateStore
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetAddress
@@ -1080,8 +1080,8 @@ class LocalProxyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        const val ACTION_START = "org.adaway.next.action.START_PROXY"
-        const val ACTION_STOP = "org.adaway.next.action.STOP_PROXY"
+        const val ACTION_START = "com.nextshield.adblock.action.START_PROXY"
+        const val ACTION_STOP = "com.nextshield.adblock.action.STOP_PROXY"
         private const val NOTIFICATION_ID = 1602
         private const val SOCKET_TIMEOUT_MS = 15_000
     }
@@ -1089,19 +1089,19 @@ class LocalProxyService : Service() {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/dns/DnsPacketEngine.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/dns/DnsPacketEngine.kt',
       language: 'kotlin',
       category: 'Motore VPN / Proxy',
       description:
         'Motore DNS Dual-Stack IPv4 + IPv6 completo: checksum RFC 1071/2460, risposte A/AAAA/HTTPS/EDNS0, cache LRU sub-ms e fallback UDP protetto.',
-      content: `package org.adaway.next.dns
+      content: `package com.nextshield.adblock.dns
 
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.adaway.next.hosts.HostsRuleEngine
-import org.adaway.next.state.ProtectionStateStore
+import com.nextshield.adblock.hosts.HostsRuleEngine
+import com.nextshield.adblock.state.ProtectionStateStore
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -1494,12 +1494,12 @@ class DnsPacketEngine(
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/compat/ColorOsCompatManager.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/compat/ColorOsCompatManager.kt',
       language: 'kotlin',
       category: 'Compatibilità ColorOS 16',
       description:
         'Gestione dedicata OnePlus 15 / ColorOS 16: whitelist batteria, avvio automatico e diagnostica API 36.',
-      content: `package org.adaway.next.compat
+      content: `package com.nextshield.adblock.compat
 
 import android.content.ComponentName
 import android.content.Context
@@ -1580,21 +1580,21 @@ object ColorOsCompatManager {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/compat/VpnWatchdogReceiver.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/compat/VpnWatchdogReceiver.kt',
       language: 'kotlin',
       category: 'Compatibilità ColorOS 16',
       description:
         'Mitigazione sicura anti-deadlock Always-On VPN su Android 16 dopo aggiornamenti o riavvio.',
-      content: `package org.adaway.next.compat
+      content: `package com.nextshield.adblock.compat
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
-import org.adaway.next.BuildConfig
-import org.adaway.next.proxy.LocalProxyService
-import org.adaway.next.vpn.AdAwayVpnService
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.proxy.LocalProxyService
+import com.nextshield.adblock.vpn.AdAwayVpnService
 
 /**
  * Intercetta MY_PACKAGE_REPLACED e BOOT_COMPLETED per ripristinare in sicurezza
@@ -1635,12 +1635,12 @@ class VpnWatchdogReceiver : BroadcastReceiver() {
       content: generatePacScript(config)
     },
     {
-      path: 'app/src/main/java/org/adaway/next/hosts/HostsRuleEngine.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsRuleEngine.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'Motore regole in memoria con precedenza Whitelist > Redirect > Blacklist e supporto hot-reload senza riavvio VPN.',
-      content: `package org.adaway.next.hosts
+      content: `package com.nextshield.adblock.hosts
 
 /**
  * Motore di corrispondenza domini in memoria con precedenza AdAway:
@@ -1705,12 +1705,12 @@ class HostsRuleEngine(
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/hosts/HostsImportManager.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsImportManager.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'Parser nativo Android per backup AdAway (.json), Pi-hole Teleporter / adlists.list / custom.list, AdBlock ||domain^ e file hosts.',
-      content: `package org.adaway.next.hosts
+      content: `package com.nextshield.adblock.hosts
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1903,12 +1903,12 @@ object HostsImportManager {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/hosts/HostsRepository.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'Archivio persistente locale (filesDir) + sincronizzazione remota OkHttp delle liste hosts con hot-swap istantaneo.',
-      content: `package org.adaway.next.hosts
+      content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -1918,8 +1918,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.adaway.next.state.ProtectionStateStore
-import org.adaway.next.vpn.AdAwayVpnService
+import com.nextshield.adblock.state.ProtectionStateStore
+import com.nextshield.adblock.vpn.AdAwayVpnService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -2059,12 +2059,12 @@ object HostsRepository {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/hosts/PiHoleSyncManager.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'Client nativo OkHttp per Auto-Sync diretto dal tuo Pi-hole (v6 REST API /api/lists + /api/domains, v5 api.php e URL personalizzati).',
-      content: `package org.adaway.next.hosts
+      content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -2073,8 +2073,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.adaway.next.BuildConfig
-import org.adaway.next.state.ProtectionStateStore
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.state.ProtectionStateStore
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -2325,12 +2325,12 @@ object PiHoleSyncManager {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/hosts/PiHoleSyncWorker.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncWorker.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'WorkManager CoroutineWorker periodico Android 16 per sincronizzare automaticamente le liste dal Pi-hole in background.',
-      content: `package org.adaway.next.hosts
+      content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
 import androidx.work.Constraints
@@ -2386,13 +2386,13 @@ class PiHoleSyncWorker(
 `
     },
     {
-      path: 'app/src/test/java/org/adaway/next/PiHoleSyncManagerTest.kt',
+      path: 'app/src/test/java/com/nextshield/adblock/PiHoleSyncManagerTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description: 'Test JUnit 4 sul parser Auto-Sync Pi-hole v6 REST API (/api/lists, /api/domains) e v5.',
-      content: `package org.adaway.next
+      content: `package com.nextshield.adblock
 
-import org.adaway.next.hosts.PiHoleSyncManager
+import com.nextshield.adblock.hosts.PiHoleSyncManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -2449,13 +2449,13 @@ class PiHoleSyncManagerTest {
 `
     },
     {
-      path: 'app/src/test/java/org/adaway/next/HostsRuleEngineTest.kt',
+      path: 'app/src/test/java/com/nextshield/adblock/HostsRuleEngineTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description: 'Test JUnit 4 sulla precedenza Whitelist > Redirect > Blacklist/Wildcard.',
-      content: `package org.adaway.next
+      content: `package com.nextshield.adblock
 
-import org.adaway.next.hosts.HostsRuleEngine
+import com.nextshield.adblock.hosts.HostsRuleEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -2481,15 +2481,15 @@ class HostsRuleEngineTest {
 `
     },
     {
-      path: 'app/src/test/java/org/adaway/next/HostsImportManagerTest.kt',
+      path: 'app/src/test/java/com/nextshield/adblock/HostsImportManagerTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description: 'Test JUnit 4 su importazione nativa backup AdAway JSON e Pi-hole Teleporter / Adlists.',
-      content: `package org.adaway.next
+      content: `package com.nextshield.adblock
 
-import org.adaway.next.hosts.HostsImportManager
-import org.adaway.next.hosts.HostsRuleEngine
-import org.adaway.next.hosts.ImportMergeMode
+import com.nextshield.adblock.hosts.HostsImportManager
+import com.nextshield.adblock.hosts.HostsRuleEngine
+import com.nextshield.adblock.hosts.ImportMergeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -2544,14 +2544,14 @@ class HostsImportManagerTest {
 `
     },
     {
-      path: 'app/src/test/java/org/adaway/next/DnsPacketEngineTest.kt',
+      path: 'app/src/test/java/com/nextshield/adblock/DnsPacketEngineTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description: 'Test JUnit 4 sui pacchetti IPv4 + IPv6 UDP DNS, checksum e risposte bloccate A/AAAA.',
-      content: `package org.adaway.next
+      content: `package com.nextshield.adblock
 
-import org.adaway.next.dns.DnsPacketEngine
-import org.adaway.next.hosts.HostsRuleEngine
+import com.nextshield.adblock.dns.DnsPacketEngine
+import com.nextshield.adblock.hosts.HostsRuleEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -2618,11 +2618,11 @@ class DnsPacketEngineTest {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/tile/AdAwayTileService.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/tile/AdAwayTileService.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description: 'Quick Settings Tile API 36 sicuro: apre consenso VPN via PendingIntent se non ancora concesso.',
-      content: `package org.adaway.next.tile
+      content: `package com.nextshield.adblock.tile
 
 import android.app.PendingIntent
 import android.content.Intent
@@ -2631,11 +2631,11 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
-import org.adaway.next.BuildConfig
-import org.adaway.next.proxy.LocalProxyService
-import org.adaway.next.state.ProtectionStateStore
-import org.adaway.next.ui.MainActivity
-import org.adaway.next.vpn.AdAwayVpnService
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.proxy.LocalProxyService
+import com.nextshield.adblock.state.ProtectionStateStore
+import com.nextshield.adblock.ui.MainActivity
+import com.nextshield.adblock.vpn.AdAwayVpnService
 
 class AdAwayTileService : TileService() {
 
@@ -2705,12 +2705,12 @@ class AdAwayTileService : TileService() {
 `
     },
     {
-      path: 'app/src/main/java/org/adaway/next/ui/MainActivity.kt',
+      path: 'app/src/main/java/com/nextshield/adblock/ui/MainActivity.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
         'UI Jetpack Compose Material 3 Expressive (Nordic Sapphire Stile 02) a 4 schede: Scudo pulito, Liste + Import AdAway/Pi-hole nativo, App Split Tunnel e Sistema ColorOS 16.',
-      content: `package org.adaway.next.ui
+      content: `package com.nextshield.adblock.ui
 
 import android.Manifest
 import android.content.Intent
@@ -2769,17 +2769,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import org.adaway.next.BuildConfig
-import org.adaway.next.R
-import org.adaway.next.compat.ColorOsCompatManager
-import org.adaway.next.hosts.HostsRepository
-import org.adaway.next.hosts.ImportMergeMode
-import org.adaway.next.hosts.PiHoleSyncConfig
-import org.adaway.next.hosts.PiHoleSyncManager
-import org.adaway.next.hosts.PiHoleSyncWorker
-import org.adaway.next.proxy.LocalProxyService
-import org.adaway.next.state.ProtectionStateStore
-import org.adaway.next.vpn.AdAwayVpnService
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.R
+import com.nextshield.adblock.compat.ColorOsCompatManager
+import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.hosts.ImportMergeMode
+import com.nextshield.adblock.hosts.PiHoleSyncConfig
+import com.nextshield.adblock.hosts.PiHoleSyncManager
+import com.nextshield.adblock.hosts.PiHoleSyncWorker
+import com.nextshield.adblock.proxy.LocalProxyService
+import com.nextshield.adblock.state.ProtectionStateStore
+import com.nextshield.adblock.vpn.AdAwayVpnService
 
 private val SapphireCanvas = Color(0xFF0B1528)
 private val SapphireContainer = Color(0xFF142646)

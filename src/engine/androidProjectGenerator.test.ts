@@ -27,6 +27,9 @@ test('generateAndroidProject passes 10/10 Million-Dollar API 36 / ColorOS 16 / G
 
   const appGradle = files.find((f) => f.path === 'app/build.gradle.kts');
   assert.ok(appGradle?.content.includes('compileSdk = 36'));
+  assert.ok(appGradle?.content.includes('applicationId = "com.nextshield.adblock"'));
+  assert.ok(appGradle?.content.includes('namespace = "com.nextshield.adblock"'));
+  assert.ok(!appGradle?.content.includes('org.adaway'));
   assert.ok(appGradle?.content.includes('LOCAL_PROXY_PORT", "9090"'));
   assert.ok(appGradle?.content.includes('RETURN_NXDOMAIN", "true"'));
   assert.ok(appGradle?.content.includes('enableV2Signing = true'));
@@ -51,7 +54,7 @@ test('generateAndroidProject produces valid Kotlin syntax even when custom lists
   });
 
   const rulesKt = files.find(
-    (f) => f.path === 'app/src/main/java/org/adaway/next/hosts/HostsRuleEngine.kt'
+    (f) => f.path === 'app/src/main/java/com/nextshield/adblock/hosts/HostsRuleEngine.kt'
   );
   assert.ok(rulesKt, 'HostsRuleEngine.kt must exist');
   assert.ok(rulesKt.content.includes('val redirects: Map<String, String> = emptyMap<String, String>()'));
