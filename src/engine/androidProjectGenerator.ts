@@ -106,15 +106,31 @@ jobs:
           KEY_ALIAS: \${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+          CLEAN_STORE_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\\r\\n')
+          CLEAN_KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\\r\\n' | xargs)
+          CLEAN_KEY_PASS=$(printf '%s' "\${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" | tr -d '\\r\\n')
+
+          echo "Secret check -> KEYSTORE_BASE64:$([ -n "$KEYSTORE_BASE64" ] && echo OK || echo MANCANTE) | KEYSTORE_PASSWORD:$([ -n "$CLEAN_STORE_PASS" ] && echo OK || echo MANCANTE) | KEY_ALIAS:$([ -n "$CLEAN_KEY_ALIAS" ] && echo OK || echo MANCANTE) | KEY_PASSWORD:$([ -n "$KEY_PASSWORD" ] && echo OK || echo fallback-storepass)"
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$CLEAN_STORE_PASS" ] && [ -n "$CLEAN_KEY_ALIAS" ] && [ -n "$CLEAN_KEY_PASS" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\\r\\n ' | base64 --decode > release.keystore
-            keytool -list -keystore release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
-            echo "STORE_PASS=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS_VALUE=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASS=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
+            keytool -list -keystore release.keystore -storepass "$CLEAN_STORE_PASS" -alias "$CLEAN_KEY_ALIAS" > /dev/null
+            {
+              echo "STORE_PASS<<EOF_STORE_PASS"
+              echo "$CLEAN_STORE_PASS"
+              echo "EOF_STORE_PASS"
+              echo "KEY_ALIAS_VALUE=$CLEAN_KEY_ALIAS"
+              echo "KEY_PASS<<EOF_KEY_PASS"
+              echo "$CLEAN_KEY_PASS"
+              echo "EOF_KEY_PASS"
+              echo "SIGNING_MODE=persistent"
+            } >> "$GITHUB_ENV"
           else
-            echo "::warning::GitHub Secrets KEYSTORE_* non configurati: uso firma temporanea (aggiungi i 4 secret per aggiornare l'app senza disinstallare)."
+            MISSING=""
+            [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
+            [ -z "$CLEAN_STORE_PASS" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
+            [ -z "$CLEAN_KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
+            echo "::warning::Secret GitHub mancanti ($MISSING): uso firma temporanea! Verifica che siano in Repository secrets (non Environment secrets o Variables)."
             keytool -genkeypair -v -keystore release.keystore -alias nextshield \\
               -keyalg RSA -keysize 2048 -validity 10000 \\
               -storepass nextshield2026 -keypass nextshield2026 \\
