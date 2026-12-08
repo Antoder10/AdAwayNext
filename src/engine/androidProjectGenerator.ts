@@ -390,6 +390,8 @@ dependencies {
 
 # Motore regole, Pi-hole Sync e WorkManager
 -keep class com.nextshield.adblock.hosts.** { *; }
+-keep class com.nextshield.adblock.hosts.HostsAutoUpdateWorker { *; }
+-keep class com.nextshield.adblock.hosts.PiHoleSyncWorker { *; }
 -keep class com.nextshield.adblock.state.** { *; }
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
@@ -595,6 +597,7 @@ dependencies {
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.AdAwayNext">
@@ -667,11 +670,29 @@ dependencies {
       description: 'StateFlow condiviso thread-safe tra UI Compose, VpnService, ProxyService e Quick Settings Tile.',
       content: `package com.nextshield.adblock.state
 
+import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.nextshield.adblock.BuildConfig
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class DnsLogEntry(
+    val domain: String,
+    val blocked: Boolean,
+    val timeLabel: String
+)
+
+data class UpstreamDnsOption(
+    val id: String,
+    val shortLabel: String,
+    val name: String,
+    val dohUrl: String,
+    val ipv4: String
+)
 
 data class LiveProtectionSnapshot(
     val active: Boolean = false,
@@ -679,32 +700,148 @@ data class LiveProtectionSnapshot(
     val blockedCount: Long = 0L,
     val allowedCount: Long = 0L,
     val lastBlockedDomain: String? = null,
-    val lastSyncMessage: String? = null
+    val lastSyncMessage: String? = null,
+    val pausedUntilEpochMs: Long = 0L,
+    val recentLogs: List<DnsLogEntry> = emptyList(),
+    val upstreamId: String = "custom"
 )
 
 object ProtectionStateStore {
+    private const val PREFS_NAME = "adaway_next_runtime_prefs"
+    private const val KEY_UPSTREAM_ID = "upstream_provider_id"
+    private const val MAX_LOG_ENTRIES = 40
+
+    val UPSTREAM_OPTIONS: List<UpstreamDnsOption> = listOf(
+        UpstreamDnsOption(
+            id = "cloudflare",
+            shortLabel = "Cloudflare",
+            name = "Cloudflare Security (1.1.1.2)",
+            dohUrl = "https://security.cloudflare-dns.com/dns-query",
+            ipv4 = "1.1.1.2"
+        ),
+        UpstreamDnsOption(
+            id = "quad9",
+            shortLabel = "Quad9",
+            name = "Quad9 No-Log (9.9.9.9)",
+            dohUrl = "https://dns.quad9.net/dns-query",
+            ipv4 = "9.9.9.9"
+        ),
+        UpstreamDnsOption(
+            id = "adguard",
+            shortLabel = "AdGuard",
+            name = "AdGuard DNS (94.140.14.14)",
+            dohUrl = "https://dns.adguard-dns.com/dns-query",
+            ipv4 = "94.140.14.14"
+        ),
+        UpstreamDnsOption(
+            id = "google",
+            shortLabel = "Google",
+            name = "Google Public DNS (8.8.8.8)",
+            dohUrl = "https://dns.google/dns-query",
+            ipv4 = "8.8.8.8"
+        )
+    )
+
+    @Volatile
+    private var activeUpstreamOption: UpstreamDnsOption? = null
+
     private val _state = MutableStateFlow(LiveProtectionSnapshot())
     val state: StateFlow<LiveProtectionSnapshot> = _state.asStateFlow()
 
-    fun setRunning(active: Boolean, mode: String) {
-        _state.update { it.copy(active = active, mode = mode) }
+    fun initializeUpstream(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedId = prefs.getString(KEY_UPSTREAM_ID, null)
+        val matched = UPSTREAM_OPTIONS.firstOrNull { it.id == savedId }
+            ?: UPSTREAM_OPTIONS.firstOrNull { it.dohUrl.equals(BuildConfig.UPSTREAM_DOH_URL, ignoreCase = true) }
+            ?: UPSTREAM_OPTIONS.first()
+        activeUpstreamOption = matched
+        _state.update { it.copy(upstreamId = matched.id) }
     }
 
-    fun recordBlocked(domain: String) {
+    fun setUpstreamProvider(context: Context, providerId: String) {
+        val matched = UPSTREAM_OPTIONS.firstOrNull { it.id == providerId } ?: return
+        activeUpstreamOption = matched
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_UPSTREAM_ID, matched.id)
+            .apply()
+        _state.update { it.copy(upstreamId = matched.id) }
+    }
+
+    fun activeDohUrl(defaultUrl: String): String = activeUpstreamOption?.dohUrl ?: defaultUrl
+
+    fun activeFallbackDnsV4(defaultIp: String): String = activeUpstreamOption?.ipv4 ?: defaultIp
+
+    fun setRunning(active: Boolean, mode: String) {
         _state.update {
             it.copy(
-                blockedCount = it.blockedCount + 1L,
-                lastBlockedDomain = domain
+                active = active,
+                mode = mode,
+                pausedUntilEpochMs = if (active) it.pausedUntilEpochMs else 0L
             )
         }
     }
 
-    fun recordAllowed() {
-        _state.update { it.copy(allowedCount = it.allowedCount + 1L) }
+    fun pauseForMinutes(minutes: Int) {
+        val until = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
+        _state.update { it.copy(pausedUntilEpochMs = until) }
+    }
+
+    fun resumeNow() {
+        _state.update { it.copy(pausedUntilEpochMs = 0L) }
+    }
+
+    fun isPausedNow(): Boolean {
+        val until = _state.value.pausedUntilEpochMs
+        if (until <= 0L) return false
+        if (System.currentTimeMillis() >= until) {
+            _state.update { it.copy(pausedUntilEpochMs = 0L) }
+            return false
+        }
+        return true
+    }
+
+    fun recordBlocked(domain: String) {
+        val entry = DnsLogEntry(domain = domain, blocked = true, timeLabel = nowClock())
+        _state.update { current ->
+            current.copy(
+                blockedCount = current.blockedCount + 1L,
+                lastBlockedDomain = domain,
+                recentLogs = prependLog(current.recentLogs, entry)
+            )
+        }
+    }
+
+    fun recordAllowed(domain: String? = null) {
+        val entry = domain?.takeIf { it.isNotBlank() }?.let {
+            DnsLogEntry(domain = it, blocked = false, timeLabel = nowClock())
+        }
+        _state.update { current ->
+            current.copy(
+                allowedCount = current.allowedCount + 1L,
+                recentLogs = if (entry != null) prependLog(current.recentLogs, entry) else current.recentLogs
+            )
+        }
     }
 
     fun setSyncMessage(message: String) {
         _state.update { it.copy(lastSyncMessage = message) }
+    }
+
+    private fun prependLog(existing: List<DnsLogEntry>, entry: DnsLogEntry): List<DnsLogEntry> {
+        val next = ArrayList<DnsLogEntry>(minOf(existing.size + 1, MAX_LOG_ENTRIES))
+        next.add(entry)
+        for (item in existing) {
+            if (next.size >= MAX_LOG_ENTRIES) break
+            if (item.domain == entry.domain && item.blocked == entry.blocked) continue
+            next.add(item)
+        }
+        return next
+    }
+
+    private fun nowClock(): String {
+        return SimpleDateFormat("HH:mm:ss", Locale.ITALY).format(Date())
     }
 }
 `
@@ -765,6 +902,7 @@ class AdAwayVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         HostsRepository.initialize(applicationContext)
+        ProtectionStateStore.initializeUpstream(applicationContext)
         dnsEngine = DnsPacketEngine(
             ruleEngineProvider = { HostsRepository.currentEngine() },
             dohUrl = BuildConfig.UPSTREAM_DOH_URL,
@@ -1073,7 +1211,7 @@ class LocalProxyService : Service() {
             val port = extractPort(method, target)
             val ruleEngine = HostsRepository.currentEngine()
 
-            if (ruleEngine.shouldBlock(host)) {
+            if (!ProtectionStateStore.isPausedNow() && ruleEngine.shouldBlock(host)) {
                 ProtectionStateStore.recordBlocked(host)
                 val blockedResp =
                     "HTTP/1.1 403 Forbidden\\r\\nX-AdAway-Next: Blocked\\r\\nConnection: close\\r\\n\\r\\n"
@@ -1082,7 +1220,7 @@ class LocalProxyService : Service() {
                 return
             }
 
-            ProtectionStateStore.recordAllowed()
+            ProtectionStateStore.recordAllowed(host)
             val resolvedHost = ruleEngine.resolveRedirect(host) ?: host
             runCatching {
                 Socket(resolvedHost, port).use { upstream ->
@@ -1269,7 +1407,7 @@ class DnsPacketEngine(
         val question = parseQuestion(dnsQuery) ?: return null
         val engine = ruleEngineProvider()
 
-        if (engine.shouldBlock(question.domain)) {
+        if (!ProtectionStateStore.isPausedNow() && engine.shouldBlock(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain)
             return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
         }
@@ -1278,7 +1416,7 @@ class DnsPacketEngine(
         if (redirectIp != null && question.qType == QTYPE_A) {
             val ipv4Bytes = parseIpv4Bytes(redirectIp)
             if (ipv4Bytes != null) {
-                ProtectionStateStore.recordAllowed()
+                ProtectionStateStore.recordAllowed(question.domain)
                 return buildDirectAResponse(dnsQuery, question, ipv4Bytes)
             }
         }
@@ -1291,13 +1429,13 @@ class DnsPacketEngine(
                 val reply = cached.payload.copyOf()
                 reply[0] = dnsQuery[0]
                 reply[1] = dnsQuery[1]
-                ProtectionStateStore.recordAllowed()
+                ProtectionStateStore.recordAllowed(question.domain)
                 return reply
             }
         }
 
         val upstreamReply = forwardViaDoH(dnsQuery) ?: forwardViaProtectedUdp(dnsQuery) ?: return null
-        ProtectionStateStore.recordAllowed()
+        ProtectionStateStore.recordAllowed(question.domain)
         synchronized(cacheLock) {
             dnsCache[cacheKey] = CachedDnsEntry(upstreamReply.copyOf(), now + CACHE_TTL_MS)
         }
@@ -1415,8 +1553,9 @@ class DnsPacketEngine(
     }
 
     private fun forwardViaDoH(dnsQuery: ByteArray): ByteArray? {
+        val targetUrl = ProtectionStateStore.activeDohUrl(dohUrl)
         val req = Request.Builder()
-            .url(dohUrl)
+            .url(targetUrl)
             .header("Accept", "application/dns-message")
             .post(dnsQuery.toRequestBody("application/dns-message".toMediaType()))
             .build()
@@ -1433,7 +1572,7 @@ class DnsPacketEngine(
             DatagramSocket().use { socket ->
                 protectUdpSocket(socket)
                 socket.soTimeout = 2500
-                val addr = InetAddress.getByName(fallbackDnsV4)
+                val addr = InetAddress.getByName(ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4))
                 socket.send(DatagramPacket(dnsQuery, dnsQuery.size, addr, 53))
                 val recvBuf = ByteArray(4096)
                 val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
@@ -1659,24 +1798,36 @@ import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
 import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.hosts.HostsAutoUpdateWorker
+import com.nextshield.adblock.hosts.PiHoleSyncManager
+import com.nextshield.adblock.hosts.PiHoleSyncWorker
 import com.nextshield.adblock.proxy.LocalProxyService
 import com.nextshield.adblock.vpn.AdAwayVpnService
 
 /**
  * Intercetta MY_PACKAGE_REPLACED e BOOT_COMPLETED per ripristinare in sicurezza
- * il descrittore TUN su Android 16 (API 36) senza eccezioni FGS se il permesso non è attivo.
+ * il descrittore TUN su Android 16 (API 36) e riarmare i worker automatici in background.
  */
 class VpnWatchdogReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (!BuildConfig.WATCHDOG_API36) return
 
         val isUpdateOrBoot = action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED
 
         if (!isUpdateOrBoot) return
+
+        // Riarma sempre l'aggiornamento automatico delle liste e del Pi-hole in background
+        runCatching {
+            val autoCfg = HostsAutoUpdateWorker.loadConfig(context.applicationContext)
+            HostsAutoUpdateWorker.scheduleOrCancel(context.applicationContext, autoCfg)
+            val piCfg = PiHoleSyncManager.loadConfig(context.applicationContext)
+            PiHoleSyncWorker.scheduleOrCancel(context.applicationContext, piCfg)
+        }
+
+        if (!BuildConfig.WATCHDOG_API36) return
 
         if (BuildConfig.DEFAULT_ENGINE_MODE == "proxy") {
             val proxyIntent = Intent(context, LocalProxyService::class.java).apply {
@@ -1701,32 +1852,258 @@ class VpnWatchdogReceiver : BroadcastReceiver() {
       content: generatePacScript(config)
     },
     {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/CompactDomainSet.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Indice compatto a 64-bit (LongArray ordinato, 8 byte/dominio): gestisce oltre 5 milioni di domini Pi-hole in ~40 MB di RAM con ricerca sub-microsecondo zero-allocazione.',
+      content: `package com.nextshield.adblock.hosts
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.util.Arrays
+
+/**
+ * Struttura dati ad alta densità per milioni di domini bloccati (es. 3M-6M liste Pi-hole).
+ * Usa hash FNV-1a 64-bit + finalizzatore SplitMix64 in un singolo LongArray ordinato:
+ * - 3.500.000 domini occupano solo ~28 MB (vs ~420 MB di un HashSet<String>)
+ * - Zero pause GC (un unico array primitivo)
+ * - Persistenza binaria su disco < 50 ms
+ */
+class CompactDomainSet private constructor(
+    private val sortedHashes: LongArray
+) {
+    val size: Int
+        get() = sortedHashes.size
+
+    fun isEmpty(): Boolean = sortedHashes.isEmpty()
+
+    fun containsExact(normalizedDomain: String): Boolean {
+        if (sortedHashes.isEmpty() || normalizedDomain.isEmpty()) return false
+        val h = hashSlice(normalizedDomain, 0, normalizedDomain.length)
+        return Arrays.binarySearch(sortedHashes, h) >= 0
+    }
+
+    /**
+     * Verifica sia il dominio esatto che ogni dominio padre (sub.ads.example.com -> ads.example.com)
+     * con ZERO allocazioni String sul percorso critico DNS.
+     */
+    fun containsOrParent(normalizedDomain: String): Boolean {
+        if (sortedHashes.isEmpty()) return false
+        val len = normalizedDomain.length
+        if (len == 0) return false
+        if (Arrays.binarySearch(sortedHashes, hashSlice(normalizedDomain, 0, len)) >= 0) {
+            return true
+        }
+        var dot = normalizedDomain.indexOf('.')
+        while (dot != -1 && dot + 1 < len) {
+            val nextStart = dot + 1
+            if (normalizedDomain.indexOf('.', nextStart) != -1) {
+                if (Arrays.binarySearch(sortedHashes, hashSlice(normalizedDomain, nextStart, len)) >= 0) {
+                    return true
+                }
+            }
+            dot = normalizedDomain.indexOf('.', nextStart)
+        }
+        return false
+    }
+
+    fun writeToFile(target: File) {
+        val tmp = File(target.parentFile, "\${target.name}.tmp")
+        DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 65_536)).use { out ->
+            out.writeInt(BINARY_MAGIC)
+            out.writeInt(BINARY_VERSION)
+            out.writeInt(sortedHashes.size)
+            val chunk = ByteBuffer.allocate(65_536)
+            var idx = 0
+            while (idx < sortedHashes.size) {
+                chunk.clear()
+                val batchEnd = minOf(sortedHashes.size, idx + 8_192)
+                while (idx < batchEnd) {
+                    chunk.putLong(sortedHashes[idx++])
+                }
+                out.write(chunk.array(), 0, chunk.position())
+            }
+            out.flush()
+        }
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    class Builder(
+        private val maxUnique: Int = MAX_DOMAINS
+    ) {
+        private var buffer = LongArray(65_536)
+        private var count = 0
+
+        @Synchronized
+        fun addDomain(normalizedDomain: String): Boolean {
+            if (normalizedDomain.isEmpty()) return false
+            return addHashInternal(hashSlice(normalizedDomain, 0, normalizedDomain.length))
+        }
+
+        @Synchronized
+        fun addBatch(hashes: LongArray, length: Int): Int {
+            var added = 0
+            for (i in 0 until length) {
+                if (addHashInternal(hashes[i])) {
+                    added++
+                }
+            }
+            return added
+        }
+
+        @Synchronized
+        fun approxSize(): Int = count
+
+        @Synchronized
+        fun build(): CompactDomainSet {
+            compactInPlace()
+            if (count == 0) return EMPTY
+            val finalArray = if (count == buffer.size) buffer else buffer.copyOf(count)
+            return CompactDomainSet(finalArray)
+        }
+
+        private fun addHashInternal(hash: Long): Boolean {
+            if (count >= buffer.size) {
+                compactInPlace()
+                if (count >= (buffer.size * 4) / 5) {
+                    val grown = minOf(maxUnique, maxOf(buffer.size + 65_536, buffer.size + (buffer.size ushr 1)))
+                    if (grown > buffer.size) {
+                        buffer = buffer.copyOf(grown)
+                    }
+                }
+                if (count >= buffer.size) return false
+            }
+            buffer[count++] = hash
+            return true
+        }
+
+        private fun compactInPlace() {
+            if (count <= 1) return
+            Arrays.sort(buffer, 0, count)
+            var writeIdx = 1
+            var prev = buffer[0]
+            for (readIdx in 1 until count) {
+                val cur = buffer[readIdx]
+                if (cur != prev) {
+                    buffer[writeIdx++] = cur
+                    prev = cur
+                }
+            }
+            count = writeIdx
+        }
+    }
+
+    companion object {
+        const val MAX_DOMAINS: Int = 6_000_000
+        private const val BINARY_MAGIC: Int = 0x41444E32 // "ADN2"
+        private const val BINARY_VERSION: Int = 1
+
+        // FNV-1a 64-bit + SplitMix64 (signed Long two's complement)
+        private const val FNV_OFFSET_BASIS: Long = -3750763034362895579L
+        private const val FNV_PRIME: Long = 1099511628211L
+        private const val MIX_1: Long = -4658895280553007687L
+        private const val MIX_2: Long = -7723592293110705685L
+
+        val EMPTY = CompactDomainSet(LongArray(0))
+
+        fun fromDomains(domains: Iterable<String>): CompactDomainSet {
+            val builder = Builder()
+            for (d in domains) {
+                val clean = d.trim().lowercase().removePrefix("*.").trimEnd('.')
+                if (clean.isNotEmpty()) builder.addDomain(clean)
+            }
+            return builder.build()
+        }
+
+        fun hashDomain(domain: String): Long = hashSlice(domain, 0, domain.length)
+
+        fun hashSlice(text: String, start: Int, end: Int): Long {
+            var h = FNV_OFFSET_BASIS
+            for (i in start until end) {
+                var c = text[i].code
+                if (c in 65..90) c += 32
+                h = (h xor c.toLong()) * FNV_PRIME
+            }
+            h = (h xor (h ushr 30)) * MIX_1
+            h = (h xor (h ushr 27)) * MIX_2
+            return h xor (h ushr 31)
+        }
+
+        fun readFromFile(file: File): CompactDomainSet {
+            if (!file.exists() || file.length() < 12L) return EMPTY
+            return runCatching {
+                DataInputStream(BufferedInputStream(FileInputStream(file), 65_536)).use { input ->
+                    val magic = input.readInt()
+                    val version = input.readInt()
+                    val count = input.readInt()
+                    if (magic != BINARY_MAGIC || version != BINARY_VERSION || count <= 0 || count > MAX_DOMAINS) {
+                        return@use EMPTY
+                    }
+                    val result = LongArray(count)
+                    val raw = ByteArray(65_536)
+                    val bb = ByteBuffer.wrap(raw)
+                    var offset = 0
+                    while (offset < count) {
+                        val toReadLongs = minOf(8_192, count - offset)
+                        val bytesNeeded = toReadLongs * 8
+                        input.readFully(raw, 0, bytesNeeded)
+                        bb.position(0)
+                        for (i in 0 until toReadLongs) {
+                            result[offset + i] = bb.long
+                        }
+                        offset += toReadLongs
+                    }
+                    CompactDomainSet(result)
+                }
+            }.getOrDefault(EMPTY)
+        }
+    }
+}
+`
+    },
+    {
       path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsRuleEngine.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Motore regole in memoria con precedenza Whitelist > Redirect > Blacklist e supporto hot-reload senza riavvio VPN.',
+        'Motore regole ibrido ad alta densità (Whitelist > Redirect > Blacklist + CompactDomainSet fino a 6M domini) con hot-reload senza riavvio VPN.',
       content: `package com.nextshield.adblock.hosts
 
 /**
  * Motore di corrispondenza domini in memoria con precedenza AdAway:
- * 1. Whitelist (vince sempre) -> 2. Reindirizzamenti -> 3. Blacklist e Sorgenti Hosts.
+ * 1. Whitelist (vince sempre) -> 2. Reindirizzamenti -> 3. Blacklist personalizzata + Indice compatto (fino a 6M domini).
  */
 class HostsRuleEngine(
     val blockedHosts: Set<String>,
     val allowedHosts: Set<String>,
     val redirections: Map<String, String>,
-    val sourceUrls: List<String> = CONFIGURED_SOURCES
+    val sourceUrls: List<String> = CONFIGURED_SOURCES,
+    val syncedDomainHashes: CompactDomainSet = CompactDomainSet.EMPTY
 ) {
     val totalRuleCount: Int
-        get() = blockedHosts.size + allowedHosts.size + redirections.size
+        get() = blockedHosts.size + syncedDomainHashes.size + allowedHosts.size + redirections.size
+
+    val totalBlockedCount: Int
+        get() = blockedHosts.size + syncedDomainHashes.size
 
     fun shouldBlock(rawDomain: String): Boolean {
         val domain = normalize(rawDomain)
         if (domain.isEmpty()) return false
         if (matchesSet(domain, allowedHosts)) return false
         if (redirections.containsKey(domain)) return false
-        return matchesSet(domain, blockedHosts)
+        if (matchesSet(domain, blockedHosts)) return true
+        return syncedDomainHashes.containsOrParent(domain)
     }
 
     fun resolveRedirect(rawDomain: String): String? {
@@ -1739,6 +2116,7 @@ class HostsRuleEngine(
     }
 
     private fun matchesSet(domain: String, rules: Set<String>): Boolean {
+        if (rules.isEmpty()) return false
         if (rules.contains(domain) || rules.contains("*.$domain")) return true
         var dot = domain.indexOf('.')
         while (dot != -1) {
@@ -1764,7 +2142,7 @@ class HostsRuleEngine(
             }
             val allowed: Set<String> = ${kotlinStringList(whitelistHosts, '                ')}.toSet()
             val redirects: Map<String, String> = ${kotlinStringMap(config.redirections, '                ')}
-            return HostsRuleEngine(blocked, allowed, redirects, CONFIGURED_SOURCES)
+            return HostsRuleEngine(blocked, allowed, redirects, CONFIGURED_SOURCES, CompactDomainSet.EMPTY)
         }
     }
 }
@@ -1775,7 +2153,7 @@ class HostsRuleEngine(
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Parser nativo Android per backup AdAway (.json), Pi-hole Teleporter / adlists.list / custom.list, AdBlock ||domain^ e file hosts.',
+        'Parser nativo Android zero-Regex ad alte prestazioni per AdAway (.json), Pi-hole Teleporter, OISD domainswild, AdBlock ||domain^, dnsmasq e file hosts multi-colonna.',
       content: `package com.nextshield.adblock.hosts
 
 import org.json.JSONArray
@@ -1794,7 +2172,22 @@ enum class ImportMergeMode { MERGE, REPLACE }
 object HostsImportManager {
 
     private val ipv4Regex = Regex("^(25[0-5]|2[0-4]\\\\d|1\\\\d\\\\d|[1-9]?\\\\d)(\\\\.(25[0-5]|2[0-4]\\\\d|1\\\\d\\\\d|[1-9]?\\\\d)){3}$")
-    private val whitespaceRegex = Regex("\\\\s+")
+
+    private val ignoredLocalHosts = setOf(
+        "localhost",
+        "localhost.localdomain",
+        "local",
+        "broadcasthost",
+        "ip6-localhost",
+        "ip6-loopback",
+        "ip6-localnet",
+        "ip6-mcastprefix",
+        "ip6-allnodes",
+        "ip6-allrouters",
+        "ip6-allhosts",
+        "0.0.0.0",
+        "127.0.0.1"
+    )
 
     fun parsePayload(rawContent: String): ImportedRuleBundle {
         val trimmed = rawContent.trim()
@@ -1890,6 +2283,88 @@ object HostsImportManager {
         )
     }
 
+    /**
+     * Parser streaming ultra-rapido (zero Regex per riga) per scaricare liste da milioni di righe:
+     * supporta Hosts (0.0.0.0 / 127.0.0.1 / :: anche multi-host), Plain domains,
+     * OISD domainswild (*.domain.com), AdBlock (||domain^ / @@||domain^) e Dnsmasq (address=/domain/).
+     */
+    fun parseHostsLineFast(
+        rawLine: String,
+        onBlocked: (String) -> Unit,
+        onAllowed: (String) -> Unit = {},
+        onRedirect: (String, String) -> Unit = { _, _ -> }
+    ) {
+        val hashIdx = rawLine.indexOf('#')
+        val effectiveEnd = if (hashIdx >= 0) hashIdx else rawLine.length
+        var start = 0
+        while (start < effectiveEnd && rawLine[start] <= ' ') start++
+        var end = effectiveEnd
+        while (end > start && rawLine[end - 1] <= ' ') end--
+        if (start >= end) return
+
+        val firstChar = rawLine[start]
+        if (firstChar == '!' || firstChar == '[') return
+
+        val line = if (start == 0 && end == rawLine.length) rawLine else rawLine.substring(start, end)
+        if (line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true)) {
+            return
+        }
+
+        if (line.startsWith("@@||")) {
+            val candidate = line.substring(4).substringBefore('^').substringBefore('$').substringBefore('/')
+            normalizeHost(candidate)?.let(onAllowed)
+            return
+        }
+
+        if (line.startsWith("||")) {
+            val candidate = line.substring(2).substringBefore('^').substringBefore('$').substringBefore('/')
+            normalizeHost(candidate)?.let(onBlocked)
+            return
+        }
+
+        if (line.startsWith("address=/") || line.startsWith("local=/") || line.startsWith("server=/")) {
+            val firstSlash = line.indexOf('/')
+            val secondSlash = line.indexOf('/', firstSlash + 1)
+            if (firstSlash >= 0 && secondSlash > firstSlash + 1) {
+                normalizeHost(line.substring(firstSlash + 1, secondSlash))?.let(onBlocked)
+            }
+            return
+        }
+
+        var sep = -1
+        for (i in line.indices) {
+            if (line[i] <= ' ') {
+                sep = i
+                break
+            }
+        }
+
+        if (sep == -1) {
+            normalizeHost(line)?.let(onBlocked)
+            return
+        }
+
+        val firstToken = line.substring(0, sep)
+        val isBlockSink = firstToken == "0.0.0.0" || firstToken == "127.0.0.1" || firstToken == "::" || firstToken == "::1"
+        val isCustomIpv4 = !isBlockSink && isSimpleIpv4(firstToken)
+        if (!isBlockSink && !isCustomIpv4) return
+
+        var idx = sep + 1
+        val n = line.length
+        while (idx < n) {
+            while (idx < n && line[idx] <= ' ') idx++
+            if (idx >= n) break
+            var tokEnd = idx
+            while (tokEnd < n && line[tokEnd] > ' ') tokEnd++
+            val token = line.substring(idx, tokEnd)
+            val clean = normalizeHost(token)
+            if (clean != null) {
+                if (isBlockSink) onBlocked(clean) else onRedirect(clean, firstToken)
+            }
+            idx = tokEnd + 1
+        }
+    }
+
     fun parseLineInto(
         rawLine: String,
         sources: MutableSet<String>,
@@ -1897,30 +2372,18 @@ object HostsImportManager {
         allowed: MutableSet<String>,
         redirects: MutableMap<String, String>
     ) {
-        val line = rawLine.substringBefore('#').trim()
-        if (line.isEmpty() || line.startsWith("!")) return
-
-        if (isHttpUrl(line)) {
-            sources += line
+        val trimmed = rawLine.substringBefore('#').trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("!")) return
+        if (isHttpUrl(trimmed)) {
+            sources += trimmed
             return
         }
-        if (line.startsWith("@@||")) {
-            normalizeHost(line.removePrefix("@@||").substringBefore('^').substringBefore('$'))?.let { allowed += it }
-            return
-        }
-        if (line.startsWith("||")) {
-            normalizeHost(line.removePrefix("||").substringBefore('^').substringBefore('$'))?.let { blocked += it }
-            return
-        }
-
-        val parts = line.split(whitespaceRegex)
-        if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::")) {
-            normalizeHost(parts[1])?.let { blocked += it }
-        } else if (parts.size >= 2 && ipv4Regex.matches(parts[0])) {
-            normalizeHost(parts[1])?.let { redirects[it] = parts[0] }
-        } else if (parts.size == 1) {
-            normalizeHost(parts[0])?.let { blocked += it }
-        }
+        parseHostsLineFast(
+            rawLine = trimmed,
+            onBlocked = { blocked += it },
+            onAllowed = { allowed += it },
+            onRedirect = { host, ip -> redirects[host] = ip }
+        )
     }
 
     private fun parseTextLines(raw: String): ImportedRuleBundle {
@@ -1962,19 +2425,56 @@ object HostsImportManager {
         } else {
             current.redirections + bundle.redirections
         }
-        return HostsRuleEngine(nextBlocked, nextAllowed, nextRedirects, nextSources)
+        val nextSynced = if (mode == ImportMergeMode.REPLACE && bundle.sourceUrls.isNotEmpty()) {
+            CompactDomainSet.EMPTY
+        } else {
+            current.syncedDomainHashes
+        }
+        return HostsRuleEngine(nextBlocked, nextAllowed, nextRedirects, nextSources, nextSynced)
     }
 
-    private fun isHttpUrl(value: String): Boolean {
+    fun isHttpUrl(value: String): Boolean {
         val v = value.trim().lowercase()
         return v.startsWith("https://") || v.startsWith("http://")
     }
 
-    private fun normalizeHost(raw: String): String? {
-        val clean = raw.trim().lowercase().trimEnd('.')
-        if (clean.isEmpty() || clean == "localhost" || !clean.contains('.')) return null
-        if (clean.contains(' ') || clean.contains('/')) return null
+    fun normalizeHost(raw: String): String? {
+        var clean = raw.trim().lowercase()
+        if (clean.startsWith("*.")) clean = clean.substring(2)
+        if (clean.startsWith(".")) clean = clean.substring(1)
+        clean = clean.trimEnd('.')
+        if (clean.length < 3 || clean.length > 253) return null
+        if (!clean.contains('.') || clean in ignoredLocalHosts) return null
+        if (isSimpleIpv4(clean)) return null
+        for (i in clean.indices) {
+            val ch = clean[i]
+            val valid = (ch in 'a'..'z') || (ch in '0'..'9') || ch == '.' || ch == '-' || ch == '_'
+            if (!valid) return null
+        }
         return clean
+    }
+
+    private fun isSimpleIpv4(token: String): Boolean {
+        if (token.length < 7 || token.length > 15) return false
+        var dots = 0
+        var part = 0
+        var digits = 0
+        for (i in token.indices) {
+            val ch = token[i]
+            if (ch == '.') {
+                if (digits == 0 || part > 255) return false
+                dots++
+                part = 0
+                digits = 0
+            } else if (ch in '0'..'9') {
+                part = part * 10 + (ch - '0')
+                digits++
+                if (digits > 3 || part > 255) return false
+            } else {
+                return false
+            }
+        }
+        return dots == 3 && digits > 0 && part <= 255
     }
 }
 `
@@ -1984,14 +2484,23 @@ object HostsImportManager {
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Archivio persistente locale (filesDir) + sincronizzazione remota OkHttp delle liste hosts con hot-swap istantaneo.',
+        'Repository ad alta capacità (fino a 6 milioni di domini con CompactDomainSet binario), download concorrente OkHttp con stato live e hot-swap immediato.',
       content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -2000,35 +2509,83 @@ import com.nextshield.adblock.vpn.AdAwayVpnService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 data class RulesUiSummary(
     val totalRules: Int,
+    val blockedCount: Int,
     val sourceUrls: List<String>,
     val bypassedPackages: List<String>
 )
 
+data class SourceSyncStat(
+    val url: String,
+    val domainCount: Int,
+    val success: Boolean,
+    val detail: String
+)
+
+data class HostsSyncState(
+    val isSyncing: Boolean = false,
+    val completedSources: Int = 0,
+    val totalSources: Int = 0,
+    val loadedDomains: Int = 0,
+    val lastMessage: String? = null,
+    val lastSucceeded: Boolean = true,
+    val lastUpdatedLabel: String? = null,
+    val sourceStats: Map<String, SourceSyncStat> = emptyMap()
+)
+
+data class HostsSyncResult(
+    val succeededSources: Int,
+    val totalSources: Int,
+    val totalRules: Int,
+    val message: String
+)
+
 object HostsRepository {
 
-    private const val STORE_FILE = "adaway_next_rules_v1.json"
+    private const val LEGACY_STORE_FILE_V1 = "adaway_next_rules_v1.json"
+    private const val META_STORE_FILE_V2 = "adaway_next_meta_v2.json"
+    private const val HASHES_STORE_FILE_V2 = "adaway_next_hashes_v2.bin"
 
     private val engineRef = AtomicReference(HostsRuleEngine.defaultInstance())
     private val bypassRef = AtomicReference(AdAwayVpnService.DEFAULT_BYPASSED_PACKAGES)
+    private val syncInProgress = AtomicBoolean(false)
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
     private var appContext: Context? = null
 
     private val _summary = MutableStateFlow(buildSummary())
     val summary: StateFlow<RulesUiSummary> = _summary.asStateFlow()
 
+    private val _syncState = MutableStateFlow(HostsSyncState())
+    val syncState: StateFlow<HostsSyncState> = _syncState.asStateFlow()
+
     private val syncClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     fun initialize(context: Context) {
         if (appContext != null) return
-        appContext = context.applicationContext
-        loadPersistedRules(context.applicationContext)
+        synchronized(this) {
+            if (appContext != null) return
+            appContext = context.applicationContext
+            loadPersistedRules(context.applicationContext)
+        }
     }
 
     fun currentEngine(): HostsRuleEngine = engineRef.get()
@@ -2040,6 +2597,57 @@ object HostsRepository {
         if (current.contains(pkg)) current.remove(pkg) else current.add(pkg)
         bypassRef.set(current)
         _summary.value = buildSummary()
+        persistMetadata(engineRef.get())
+    }
+
+    fun addCustomRule(rawDomain: String, allow: Boolean): Boolean {
+        val clean = HostsImportManager.normalizeHost(rawDomain) ?: return false
+        val current = engineRef.get()
+        val nextBlocked = current.blockedHosts.toMutableSet()
+        val nextAllowed = current.allowedHosts.toMutableSet()
+        if (allow) {
+            nextAllowed += clean
+            nextBlocked -= clean
+        } else {
+            nextBlocked += clean
+            nextAllowed -= clean
+        }
+        val updated = HostsRuleEngine(
+            blockedHosts = nextBlocked,
+            allowedHosts = nextAllowed,
+            redirections = current.redirections,
+            sourceUrls = current.sourceUrls,
+            syncedDomainHashes = current.syncedDomainHashes
+        )
+        engineRef.set(updated)
+        _summary.value = buildSummary()
+        persistMetadata(updated)
+        val label = if (allow) "Consentito (Whitelist)" else "Bloccato (Blacklist)"
+        val msg = "\$label: \$clean"
+        ProtectionStateStore.setSyncMessage(msg)
+        _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
+        return true
+    }
+
+    fun addSourceUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        if (!HostsImportManager.isHttpUrl(clean)) return false
+        val current = engineRef.get()
+        if (current.sourceUrls.contains(clean)) return false
+        val updated = HostsRuleEngine(
+            blockedHosts = current.blockedHosts,
+            allowedHosts = current.allowedHosts,
+            redirections = current.redirections,
+            sourceUrls = current.sourceUrls + clean,
+            syncedDomainHashes = current.syncedDomainHashes
+        )
+        engineRef.set(updated)
+        _summary.value = buildSummary()
+        persistMetadata(updated)
+        val msg = "Sorgente aggiunta (\${updated.sourceUrls.size} totali). Tocca Aggiorna liste."
+        ProtectionStateStore.setSyncMessage(msg)
+        _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
+        return true
     }
 
     fun importFromPayload(rawContent: String, mode: ImportMergeMode): ImportedRuleBundle {
@@ -2052,101 +2660,325 @@ object HostsRepository {
         val updated = HostsImportManager.applyImport(engineRef.get(), bundle, mode)
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistRules(updated)
-        ProtectionStateStore.setSyncMessage(
-            "Importati \${bundle.sourceUrls.size} sorgenti e \${bundle.blockedHosts.size} regole (\${bundle.formatLabel})"
-        )
+        persistAll(updated)
+        val msg = "Importate \${bundle.sourceUrls.size} sorgenti e \${bundle.blockedHosts.size} regole (\${bundle.formatLabel})"
+        ProtectionStateStore.setSyncMessage(msg)
+        _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
     }
 
-    suspend fun syncEnabledSources(): Int = withContext(Dispatchers.IO) {
-        val current = engineRef.get()
-        val downloaded = linkedSetOf<String>()
-        downloaded.addAll(current.blockedHosts)
-        val extraSources = linkedSetOf<String>()
-        val extraAllowed = linkedSetOf<String>()
-        val extraRedirects = linkedMapOf<String, String>()
-        var okSources = 0
-        val maxBlockedHosts = 250_000
+    /**
+     * Avvia la sincronizzazione in uno scope applicativo resistente a cambio tab o blocco schermo.
+     */
+    fun triggerBackgroundSync(context: Context) {
+        initialize(context.applicationContext)
+        repoScope.launch {
+            syncEnabledSourcesDetailed()
+        }
+    }
 
-        for (url in current.sourceUrls) {
-            if (downloaded.size >= maxBlockedHosts) break
-            runCatching {
-                val req = Request.Builder().url(url).build()
-                syncClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val reader = resp.body?.charStream()?.buffered() ?: return@use
-                    reader.useLines { lines ->
-                        for (line in lines) {
-                            if (downloaded.size >= maxBlockedHosts) break
-                            HostsImportManager.parseLineInto(
-                                rawLine = line,
-                                sources = extraSources,
-                                blocked = downloaded,
-                                allowed = extraAllowed,
-                                redirects = extraRedirects
-                            )
-                        }
-                    }
-                    okSources++
-                }
-            }
+    suspend fun syncEnabledSources(): Int = syncEnabledSourcesDetailed().totalRules
+
+    suspend fun syncEnabledSourcesDetailed(): HostsSyncResult = withContext(Dispatchers.IO) {
+        if (!syncInProgress.compareAndSet(false, true)) {
+            val eng = engineRef.get()
+            return@withContext HostsSyncResult(
+                succeededSources = 0,
+                totalSources = eng.sourceUrls.size,
+                totalRules = eng.totalRuleCount,
+                message = "Aggiornamento già in corso..."
+            )
         }
 
-        val updated = HostsRuleEngine(
-            blockedHosts = downloaded,
-            allowedHosts = current.allowedHosts + extraAllowed,
-            redirections = current.redirections + extraRedirects,
-            sourceUrls = current.sourceUrls
-        )
-        engineRef.set(updated)
-        _summary.value = buildSummary()
-        persistRules(updated)
-        ProtectionStateStore.setSyncMessage(
-            "Aggiornate \$okSources/\${updated.sourceUrls.size} sorgenti · \${updated.totalRuleCount} regole attive"
-        )
-        updated.totalRuleCount
+        try {
+            val current = engineRef.get()
+            val sources = current.sourceUrls.distinct()
+            if (sources.isEmpty()) {
+                val msg = "Nessuna sorgente hosts attiva configurata."
+                _syncState.update { it.copy(isSyncing = false, lastMessage = msg, lastSucceeded = false) }
+                ProtectionStateStore.setSyncMessage(msg)
+                return@withContext HostsSyncResult(0, 0, current.totalRuleCount, msg)
+            }
+
+            _syncState.update {
+                it.copy(
+                    isSyncing = true,
+                    completedSources = 0,
+                    totalSources = sources.size,
+                    loadedDomains = 0,
+                    lastMessage = "Avvio scaricamento \${sources.size} sorgenti..."
+                )
+            }
+
+            val builder = CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS)
+            val extraAllowed = ConcurrentHashMap.newKeySet<String>()
+            val extraRedirects = ConcurrentHashMap<String, String>()
+            val statsMap = ConcurrentHashMap<String, SourceSyncStat>()
+            val completedCounter = AtomicInteger(0)
+            val okCounter = AtomicInteger(0)
+            val semaphore = Semaphore(3)
+
+            coroutineScope {
+                sources.map { url ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val stat = downloadSourceIntoBuilder(url, builder, extraAllowed, extraRedirects)
+                            statsMap[url] = stat
+                            if (stat.success) okCounter.incrementAndGet()
+                            val done = completedCounter.incrementAndGet()
+                            val approx = builder.approxSize()
+                            _syncState.update {
+                                it.copy(
+                                    completedSources = done,
+                                    loadedDomains = approx,
+                                    sourceStats = statsMap.toMap()
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            val okSources = okCounter.get()
+            val timestamp = SimpleDateFormat("dd/MM HH:mm", Locale.ITALY).format(Date())
+            val nf = NumberFormat.getIntegerInstance(Locale.ITALY)
+
+            if (okSources == 0) {
+                val firstErr = statsMap.values.firstOrNull { !it.success }?.detail ?: "controlla la rete"
+                val errMsg = "Errore aggiornamento (0/\${sources.size}): \$firstErr"
+                _syncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        lastMessage = errMsg,
+                        lastSucceeded = false,
+                        sourceStats = statsMap.toMap()
+                    )
+                }
+                ProtectionStateStore.setSyncMessage(errMsg)
+                return@withContext HostsSyncResult(0, sources.size, current.totalRuleCount, errMsg)
+            }
+
+            val compiledSet = builder.build()
+            val updated = HostsRuleEngine(
+                blockedHosts = current.blockedHosts,
+                allowedHosts = current.allowedHosts + extraAllowed,
+                redirections = current.redirections + extraRedirects,
+                sourceUrls = sources,
+                syncedDomainHashes = compiledSet
+            )
+            engineRef.set(updated)
+            _summary.value = buildSummary()
+            persistAll(updated, timestamp)
+
+            val failedCount = sources.size - okSources
+            val finalMsg = if (failedCount == 0) {
+                "Aggiornate \$okSources/\${sources.size} sorgenti · \${nf.format(updated.totalBlockedCount)} domini bloccati (\$timestamp)"
+            } else {
+                val sampleErr = statsMap.values.firstOrNull { !it.success }?.detail ?: "errore rete"
+                "Aggiornate \$okSources/\${sources.size} sorgenti (\$failedCount fallite: \$sampleErr) · \${nf.format(updated.totalBlockedCount)} domini"
+            }
+
+            _syncState.update {
+                it.copy(
+                    isSyncing = false,
+                    completedSources = sources.size,
+                    totalSources = sources.size,
+                    loadedDomains = updated.totalBlockedCount,
+                    lastMessage = finalMsg,
+                    lastSucceeded = true,
+                    lastUpdatedLabel = timestamp,
+                    sourceStats = statsMap.toMap()
+                )
+            }
+            ProtectionStateStore.setSyncMessage(finalMsg)
+            HostsSyncResult(okSources, sources.size, updated.totalRuleCount, finalMsg)
+        } catch (t: Throwable) {
+            val errMsg = "Errore aggiornamento liste: \${t.message ?: t.javaClass.simpleName}"
+            _syncState.update {
+                it.copy(isSyncing = false, lastMessage = errMsg, lastSucceeded = false)
+            }
+            ProtectionStateStore.setSyncMessage(errMsg)
+            HostsSyncResult(0, engineRef.get().sourceUrls.size, engineRef.get().totalRuleCount, errMsg)
+        } finally {
+            syncInProgress.set(false)
+        }
+    }
+
+    private fun downloadSourceIntoBuilder(
+        url: String,
+        builder: CompactDomainSet.Builder,
+        extraAllowed: MutableSet<String>,
+        extraRedirects: MutableMap<String, String>
+    ): SourceSyncStat {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "AdAwayNext/7.1 (Android 16; Mobile)")
+                .header("Accept", "text/plain, */*;q=0.8")
+                .build()
+
+            syncClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return SourceSyncStat(url, 0, false, "HTTP \${resp.code}")
+                }
+                val reader = resp.body?.charStream()?.buffered(32_768)
+                    ?: return SourceSyncStat(url, 0, false, "Risposta vuota")
+
+                val localBatch = LongArray(4_096)
+                var batchLen = 0
+                var parsedCount = 0
+
+                reader.useLines { lines ->
+                    for (line in lines) {
+                        HostsImportManager.parseHostsLineFast(
+                            rawLine = line,
+                            onBlocked = { domain ->
+                                localBatch[batchLen++] = CompactDomainSet.hashDomain(domain)
+                                parsedCount++
+                                if (batchLen == localBatch.size) {
+                                    builder.addBatch(localBatch, batchLen)
+                                    batchLen = 0
+                                }
+                            },
+                            onAllowed = { allowed -> extraAllowed.add(allowed) },
+                            onRedirect = { host, ip -> extraRedirects[host] = ip }
+                        )
+                    }
+                }
+                if (batchLen > 0) {
+                    builder.addBatch(localBatch, batchLen)
+                }
+                SourceSyncStat(url, parsedCount, true, "OK")
+            }
+        } catch (t: Throwable) {
+            SourceSyncStat(url, 0, false, t.javaClass.simpleName)
+        }
     }
 
     private fun buildSummary(): RulesUiSummary {
         val eng = engineRef.get()
         return RulesUiSummary(
             totalRules = eng.totalRuleCount,
+            blockedCount = eng.totalBlockedCount,
             sourceUrls = eng.sourceUrls,
             bypassedPackages = bypassRef.get()
         )
     }
 
     private fun loadPersistedRules(context: Context) {
-        val file = File(context.filesDir, STORE_FILE)
-        if (!file.exists()) return
-        runCatching {
-            val bundle = HostsImportManager.parsePayload(file.readText())
-            if (bundle.blockedHosts.isNotEmpty() || bundle.sourceUrls.isNotEmpty()) {
-                val merged = HostsImportManager.applyImport(
-                    HostsRuleEngine.defaultInstance(),
-                    bundle,
-                    ImportMergeMode.MERGE
+        val metaFile = File(context.filesDir, META_STORE_FILE_V2)
+        val hashesFile = File(context.filesDir, HASHES_STORE_FILE_V2)
+
+        if (metaFile.exists()) {
+            runCatching {
+                val root = JSONObject(metaFile.readText())
+                val sources = jsonArrayToStrings(root.optJSONArray("sources"))
+                val blocked = jsonArrayToStrings(root.optJSONArray("blocked")).toSet()
+                val allowed = jsonArrayToStrings(root.optJSONArray("allowed")).toSet()
+                val bypass = jsonArrayToStrings(root.optJSONArray("bypassed"))
+                val redirs = linkedMapOf<String, String>()
+                val redirArr = root.optJSONArray("redirected")
+                if (redirArr != null) {
+                    for (i in 0 until redirArr.length()) {
+                        val obj = redirArr.optJSONObject(i) ?: continue
+                        val h = obj.optString("host")
+                        val ip = obj.optString("redirection")
+                        if (h.isNotBlank() && ip.isNotBlank()) redirs[h] = ip
+                    }
+                }
+                val loadedHashes = CompactDomainSet.readFromFile(hashesFile)
+                val defaults = HostsRuleEngine.defaultInstance()
+                val merged = HostsRuleEngine(
+                    blockedHosts = if (blocked.isNotEmpty()) blocked else defaults.blockedHosts,
+                    allowedHosts = if (allowed.isNotEmpty()) allowed else defaults.allowedHosts,
+                    redirections = if (redirs.isNotEmpty()) redirs else defaults.redirections,
+                    sourceUrls = if (sources.isNotEmpty()) sources else defaults.sourceUrls,
+                    syncedDomainHashes = loadedHashes
                 )
+                if (bypass.isNotEmpty()) bypassRef.set(bypass)
                 engineRef.set(merged)
                 _summary.value = buildSummary()
+
+                val lastUpdated = root.optString("lastUpdatedLabel", "").ifBlank { null }
+                val lastMsg = root.optString("lastSyncMessage", "").ifBlank { null }
+                if (lastUpdated != null || lastMsg != null) {
+                    _syncState.update {
+                        it.copy(
+                            loadedDomains = merged.totalBlockedCount,
+                            lastUpdatedLabel = lastUpdated,
+                            lastMessage = lastMsg
+                        )
+                    }
+                }
+                return
+            }
+        }
+
+        // Migrazione automatica trasparente dal formato v1 (preserva liste Pi-hole già importate)
+        val legacyFile = File(context.filesDir, LEGACY_STORE_FILE_V1)
+        if (legacyFile.exists()) {
+            runCatching {
+                val bundle = HostsImportManager.parsePayload(legacyFile.readText())
+                if (bundle.blockedHosts.isNotEmpty() || bundle.sourceUrls.isNotEmpty()) {
+                    val defaults = HostsRuleEngine.defaultInstance()
+                    val synced = CompactDomainSet.fromDomains(bundle.blockedHosts)
+                    val migrated = HostsRuleEngine(
+                        blockedHosts = defaults.blockedHosts,
+                        allowedHosts = defaults.allowedHosts + bundle.allowedHosts,
+                        redirections = defaults.redirections + bundle.redirections,
+                        sourceUrls = (defaults.sourceUrls + bundle.sourceUrls).distinct(),
+                        syncedDomainHashes = synced
+                    )
+                    engineRef.set(migrated)
+                    _summary.value = buildSummary()
+                    persistAll(migrated)
+                }
             }
         }
     }
 
-    private fun persistRules(engine: HostsRuleEngine) {
+    private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i).trim()
+            if (s.isNotEmpty()) out.add(s)
+        }
+        return out
+    }
+
+    private fun persistAll(engine: HostsRuleEngine, lastUpdatedLabel: String? = _syncState.value.lastUpdatedLabel) {
+        val ctx = appContext ?: return
+        runCatching {
+            engine.syncedDomainHashes.writeToFile(File(ctx.filesDir, HASHES_STORE_FILE_V2))
+        }
+        persistMetadata(engine, lastUpdatedLabel)
+    }
+
+    private fun persistMetadata(engine: HostsRuleEngine, lastUpdatedLabel: String? = _syncState.value.lastUpdatedLabel) {
         val ctx = appContext ?: return
         runCatching {
             val json = JSONObject().apply {
                 put("sources", JSONArray(engine.sourceUrls))
-                put("blocked", JSONArray(engine.blockedHosts.take(50_000)))
+                put("blocked", JSONArray(engine.blockedHosts.take(10_000)))
                 put("allowed", JSONArray(engine.allowedHosts.toList()))
+                put("bypassed", JSONArray(bypassRef.get()))
                 val redirs = JSONArray()
                 engine.redirections.forEach { (h, ip) ->
                     redirs.put(JSONObject().put("host", h).put("redirection", ip))
                 }
                 put("redirected", redirs)
+                if (!lastUpdatedLabel.isNullOrBlank()) put("lastUpdatedLabel", lastUpdatedLabel)
+                val msg = _syncState.value.lastMessage
+                if (!msg.isNullOrBlank()) put("lastSyncMessage", msg)
             }
-            File(ctx.filesDir, STORE_FILE).writeText(json.toString())
+            val target = File(ctx.filesDir, META_STORE_FILE_V2)
+            val tmp = File(ctx.filesDir, "\$META_STORE_FILE_V2.tmp")
+            tmp.writeText(json.toString())
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
     }
 }
@@ -2593,6 +3425,110 @@ class PiHoleSyncWorker(
 `
     },
     {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsAutoUpdateWorker.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'WorkManager CoroutineWorker attivo di default per aggiornare automaticamente tutte le liste hosts in background (Wi-Fi + batteria non scarica + retry esponenziale).',
+      content: `package com.nextshield.adblock.hosts
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+
+data class HostsAutoUpdateConfig(
+    val enabled: Boolean = true,
+    val intervalHours: Int = 24,
+    val wifiOnly: Boolean = true
+)
+
+class HostsAutoUpdateWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            val config = loadConfig(applicationContext)
+            if (!config.enabled) return Result.success()
+            HostsRepository.initialize(applicationContext)
+            val syncResult = HostsRepository.syncEnabledSourcesDetailed()
+            if (syncResult.succeededSources > 0 || syncResult.totalSources == 0) {
+                Result.success()
+            } else {
+                Result.retry()
+            }
+        } catch (_: Throwable) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val WORK_NAME = "adaway_hosts_autoupdate"
+        private const val PREFS_NAME = "adaway_hosts_autoupdate_prefs"
+        private const val KEY_ENABLED = "enabled"
+        private const val KEY_INTERVAL_HOURS = "interval_hours"
+        private const val KEY_WIFI_ONLY = "wifi_only"
+
+        fun loadConfig(context: Context): HostsAutoUpdateConfig {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return HostsAutoUpdateConfig(
+                enabled = prefs.getBoolean(KEY_ENABLED, true),
+                intervalHours = prefs.getInt(KEY_INTERVAL_HOURS, 24).coerceIn(6, 168),
+                wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true)
+            )
+        }
+
+        fun saveConfig(context: Context, config: HostsAutoUpdateConfig) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ENABLED, config.enabled)
+                .putInt(KEY_INTERVAL_HOURS, config.intervalHours.coerceIn(6, 168))
+                .putBoolean(KEY_WIFI_ONLY, config.wifiOnly)
+                .apply()
+        }
+
+        fun scheduleOrCancel(context: Context, config: HostsAutoUpdateConfig) {
+            runCatching {
+                val workManager = WorkManager.getInstance(context.applicationContext)
+                if (!config.enabled) {
+                    workManager.cancelUniqueWork(WORK_NAME)
+                    return
+                }
+
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(
+                        if (config.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+                    )
+                    .setRequiresBatteryNotLow(true)
+                    .build()
+
+                val interval = config.intervalHours.coerceAtLeast(6).toLong()
+                val request = PeriodicWorkRequestBuilder<HostsAutoUpdateWorker>(interval, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build()
+
+                workManager.enqueueUniquePeriodicWork(
+                    WORK_NAME,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    request
+                )
+            }
+        }
+    }
+}
+`
+    },
+    {
       path: 'app/src/test/java/com/nextshield/adblock/PiHoleSyncManagerTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
@@ -2746,6 +3682,105 @@ class HostsImportManagerTest {
         assertTrue(bundle.blockedHosts.contains("telemetry.sdk.qiyi.com"))
         assertTrue(bundle.blockedHosts.contains("metrics.vendor.com"))
         assertEquals("192.168.1.10", bundle.redirections["pihole.home.arpa"])
+    }
+}
+`
+    },
+    {
+      path: 'app/src/test/java/com/nextshield/adblock/CompactDomainSetTest.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description: 'Test JUnit 4 ad alta scala su CompactDomainSet (dedup 120k domini, roundtrip binario su disco, sottodomini e parser OISD/Dnsmasq/multi-host).',
+      content: `package com.nextshield.adblock
+
+import com.nextshield.adblock.hosts.CompactDomainSet
+import com.nextshield.adblock.hosts.HostsImportManager
+import com.nextshield.adblock.hosts.HostsRuleEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class CompactDomainSetTest {
+
+    @Test
+    fun deduplicatesLargeDomainSetAndRoundTripsBinaryFile() {
+        val builder = CompactDomainSet.Builder(maxUnique = 500_000)
+        for (i in 0 until 120_000) {
+            builder.addDomain("tracker-\$i.ads-network.example")
+        }
+        // Duplicati intenzionali per verificare compattazione in-place
+        for (i in 0 until 20_000) {
+            builder.addDomain("tracker-\$i.ads-network.example")
+        }
+        builder.addDomain("doubleclick.net")
+
+        val compiled = builder.build()
+        assertEquals(120_001, compiled.size)
+        assertTrue(compiled.containsExact("tracker-0.ads-network.example"))
+        assertTrue(compiled.containsExact("tracker-119999.ads-network.example"))
+        assertTrue(compiled.containsOrParent("sub.pixel.doubleclick.net"))
+        assertFalse(compiled.containsOrParent("safe.example.org"))
+
+        val tmp = File.createTempFile("compact_domains_test_", ".bin")
+        try {
+            compiled.writeToFile(tmp)
+            val restored = CompactDomainSet.readFromFile(tmp)
+            assertEquals(compiled.size, restored.size)
+            assertTrue(restored.containsOrParent("a.b.doubleclick.net"))
+            assertTrue(restored.containsExact("tracker-99999.ads-network.example"))
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun whitelistOverridesCompactDomainSetAndFastParserHandlesAllFormats() {
+        val blocked = mutableListOf<String>()
+        val allowed = mutableListOf<String>()
+        val redirects = mutableMapOf<String, String>()
+
+        val sampleLines = listOf(
+            "0.0.0.0 0.0.0.0",
+            "127.0.0.1 localhost.localdomain",
+            "0.0.0.0 ads1.example.com ads2.example.com # multi-host",
+            "*.oisd-tracker.net",
+            "address=/dnsmasq-ad.org/0.0.0.0",
+            "||adblock-banner.io^",
+            "@@||safe-partner.io^",
+            "192.168.1.50 nas.home.lan"
+        )
+        for (line in sampleLines) {
+            HostsImportManager.parseHostsLineFast(
+                rawLine = line,
+                onBlocked = { blocked.add(it) },
+                onAllowed = { allowed.add(it) },
+                onRedirect = { host, ip -> redirects[host] = ip }
+            )
+        }
+
+        assertTrue(blocked.contains("ads1.example.com"))
+        assertTrue(blocked.contains("ads2.example.com"))
+        assertTrue(blocked.contains("oisd-tracker.net"))
+        assertTrue(blocked.contains("dnsmasq-ad.org"))
+        assertTrue(blocked.contains("adblock-banner.io"))
+        assertFalse(blocked.contains("0.0.0.0"))
+        assertFalse(blocked.contains("localhost.localdomain"))
+        assertTrue(allowed.contains("safe-partner.io"))
+        assertEquals("192.168.1.50", redirects["nas.home.lan"])
+
+        val compact = CompactDomainSet.fromDomains(blocked)
+        val engine = HostsRuleEngine(
+            blockedHosts = emptySet(),
+            allowedHosts = setOf("ok.oisd-tracker.net"),
+            redirections = redirects,
+            sourceUrls = emptyList(),
+            syncedDomainHashes = compact
+        )
+        assertTrue(engine.shouldBlock("sub.oisd-tracker.net"))
+        assertFalse(engine.shouldBlock("ok.oisd-tracker.net"))
+        assertEquals(5, engine.totalBlockedCount)
     }
 }
 `
@@ -2971,6 +4006,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -2989,10 +4025,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
 import com.nextshield.adblock.compat.ColorOsCompatManager
+import com.nextshield.adblock.hosts.HostsAutoUpdateConfig
+import com.nextshield.adblock.hosts.HostsAutoUpdateWorker
+import com.nextshield.adblock.hosts.HostsImportManager
 import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.ImportMergeMode
 import com.nextshield.adblock.hosts.PiHoleSyncConfig
@@ -3033,12 +4073,14 @@ class MainActivity : ComponentActivity() {
     private var selectedMode by mutableStateOf(BuildConfig.DEFAULT_ENGINE_MODE)
     private var selectedTab by mutableIntStateOf(0)
     private var importMode by mutableStateOf(ImportMergeMode.MERGE)
-    private var isSyncingLists by mutableStateOf(false)
     private var isSyncingPiHole by mutableStateOf(false)
     private var showPiHoleToken by mutableStateOf(false)
     private var piHoleStatusText by mutableStateOf<String?>(null)
     private var piHoleStatusOk by mutableStateOf(true)
     private var piHoleConfig by mutableStateOf(PiHoleSyncConfig())
+    private var autoUpdateConfig by mutableStateOf(HostsAutoUpdateConfig())
+    private var quickRuleInput by mutableStateOf("")
+    private var snoozeRemainingSec by mutableLongStateOf(0L)
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -3079,6 +4121,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         HostsRepository.initialize(applicationContext)
+        ProtectionStateStore.initializeUpstream(applicationContext)
+        autoUpdateConfig = HostsAutoUpdateWorker.loadConfig(applicationContext)
+        HostsAutoUpdateWorker.scheduleOrCancel(applicationContext, autoUpdateConfig)
         piHoleConfig = PiHoleSyncManager.loadConfig(applicationContext)
         PiHoleSyncWorker.scheduleOrCancel(applicationContext, piHoleConfig)
         requestNotificationsIfNeeded()
@@ -3101,11 +4146,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             val liveState by ProtectionStateStore.state.collectAsStateWithLifecycle()
             val rulesSummary by HostsRepository.summary.collectAsStateWithLifecycle()
+            val syncState by HostsRepository.syncState.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
             val scrollState = rememberScrollState()
 
             LaunchedEffect(selectedTab) {
                 scrollState.scrollTo(0)
+            }
+
+            LaunchedEffect(liveState.pausedUntilEpochMs) {
+                while (liveState.pausedUntilEpochMs > 0L) {
+                    val rem = ((liveState.pausedUntilEpochMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                    snoozeRemainingSec = rem
+                    if (rem <= 0L) {
+                        ProtectionStateStore.resumeNow()
+                        break
+                    }
+                    delay(1000L)
+                }
+                if (liveState.pausedUntilEpochMs <= 0L) snoozeRemainingSec = 0L
             }
 
             MaterialTheme(colorScheme = nordicSapphireScheme) {
@@ -3223,7 +4282,7 @@ class MainActivity : ComponentActivity() {
 
                         when (selectedTab) {
                             0 -> {
-                                // Tab Scudo — Home pulita
+                                // Tab Scudo — Home pulita + Pausa 5 min + Registro DNS Live
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -3233,12 +4292,54 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        Text(
-                                            text = if (liveState.active) "Protezione DNS Attiva" else "Protezione in Pausa",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SapphireOnSurface
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    !liveState.active -> "Protezione Spenta"
+                                                    snoozeRemainingSec > 0L -> "Filtro in Pausa Temporanea"
+                                                    else -> "Protezione DNS Attiva"
+                                                },
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (liveState.active) {
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Surface(
+                                                    onClick = {
+                                                        if (snoozeRemainingSec > 0L) {
+                                                            ProtectionStateStore.resumeNow()
+                                                        } else {
+                                                            ProtectionStateStore.pauseForMinutes(5)
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (snoozeRemainingSec > 0L) SapphirePillActive else SapphireContainerHigh
+                                                ) {
+                                                    val min = snoozeRemainingSec / 60L
+                                                    val sec = snoozeRemainingSec % 60L
+                                                    val label = if (snoozeRemainingSec > 0L) {
+                                                        String.format(Locale.ITALY, "Riprendi %02d:%02d", min, sec)
+                                                    } else {
+                                                        "Pausa 5 min"
+                                                    }
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (snoozeRemainingSec > 0L) SapphireCanvas else SapphirePillActive,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
 
                                         ExpressivePillSelector(
                                             options = listOf(
@@ -3254,8 +4355,8 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             StatChip(
-                                                value = formatCompactNumber(rulesSummary.totalRules),
-                                                label = "Regole",
+                                                value = formatCompactNumber(rulesSummary.blockedCount),
+                                                label = "Domini",
                                                 modifier = Modifier.weight(1f)
                                             )
                                             StatChip(
@@ -3268,6 +4369,100 @@ class MainActivity : ComponentActivity() {
                                                 label = "Consentiti",
                                                 modifier = Modifier.weight(1f)
                                             )
+                                        }
+                                    }
+                                }
+
+                                // Registro DNS Live con Whitelist / Blacklist in 1 tap
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Registro DNS Live",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface
+                                            )
+                                            Text(
+                                                text = "1-tap Consenti / Blocca",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SapphireMuted
+                                            )
+                                        }
+                                        if (liveState.recentLogs.isEmpty()) {
+                                            Text(
+                                                text = "Attiva la protezione per vedere le richieste DNS in tempo reale e sbloccare subito eventuali falsi positivi.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireMuted
+                                            )
+                                        } else {
+                                            liveState.recentLogs.take(12).forEach { entry ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = SapphireContainerHigh,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (entry.blocked) SapphireErrorText else SapphireSuccessText)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = entry.domain,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = SapphireOnSurface,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = if (entry.blocked) "Bloccato · \${entry.timeLabel}" else "Consentito · \${entry.timeLabel}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = SapphireMuted,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            onClick = {
+                                                                HostsRepository.addCustomRule(
+                                                                    rawDomain = entry.domain,
+                                                                    allow = entry.blocked
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = SapphireContainer
+                                                        ) {
+                                                            Text(
+                                                                text = if (entry.blocked) "Consenti" else "Blocca",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (entry.blocked) SapphireSuccessText else SapphireErrorText,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3307,19 +4502,12 @@ class MainActivity : ComponentActivity() {
                                             trailing = if (deviceStatus.isIgnoringBatteryOptimizations) "OK" else "Apri",
                                             onClick = { ColorOsCompatManager.openBatteryWhitelistSettings(this@MainActivity) }
                                         )
-                                        liveState.lastBlockedDomain?.let { lastHost ->
-                                            TonalInfoRow(
-                                                title = lastHost,
-                                                subtitle = "Ultimo dominio bloccato",
-                                                trailing = "DNS"
-                                            )
-                                        }
                                     }
                                 }
                             }
 
                             1 -> {
-                                // Tab Liste — Aggiorna liste + Sorgenti attive
+                                // Tab Liste — Aggiorna liste (fino a 6M domini) + Auto-Update Background + Regola rapida + Sorgenti
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -3336,29 +4524,16 @@ class MainActivity : ComponentActivity() {
                                             color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "Scarica in streaming le \${rulesSummary.sourceUrls.size} liste hosts attive senza interrompere la VPN.",
+                                            text = "\${formatFullNumber(rulesSummary.blockedCount)} domini bloccati da \${rulesSummary.sourceUrls.size} sorgenti (supporto fino a 6M domini con indice compatto).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
 
                                         Button(
                                             onClick = {
-                                                if (!isSyncingLists) {
-                                                    isSyncingLists = true
-                                                    coroutineScope.launch {
-                                                        try {
-                                                            HostsRepository.syncEnabledSources()
-                                                        } catch (t: Throwable) {
-                                                            ProtectionStateStore.setSyncMessage(
-                                                                "Errore aggiornamento liste: \${t.message ?: "controlla la rete"}"
-                                                            )
-                                                        } finally {
-                                                            isSyncingLists = false
-                                                        }
-                                                    }
-                                                }
+                                                HostsRepository.triggerBackgroundSync(this@MainActivity)
                                             },
-                                            enabled = !isSyncingLists,
+                                            enabled = !syncState.isSyncing,
                                             shape = RoundedCornerShape(999.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = SapphirePrimary,
@@ -3370,21 +4545,243 @@ class MainActivity : ComponentActivity() {
                                                 .fillMaxWidth()
                                                 .height(50.dp)
                                         ) {
-                                            if (isSyncingLists) {
+                                            if (syncState.isSyncing) {
                                                 CircularProgressIndicator(
                                                     modifier = Modifier.size(18.dp),
                                                     strokeWidth = 2.dp,
                                                     color = Color.White
                                                 )
                                                 Spacer(modifier = Modifier.width(10.dp))
-                                                Text("Aggiornamento liste...", fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    text = "Scaricamento \${syncState.completedSources}/\${syncState.totalSources} (\${formatCompactNumber(syncState.loadedDomains)})...",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             } else {
                                                 Text("Aggiorna liste ora", fontWeight = FontWeight.SemiBold)
                                             }
                                         }
 
-                                        liveState.lastSyncMessage?.let { msg ->
-                                            StatusBanner(message = msg, isSuccess = !msg.startsWith("Errore"))
+                                        val bannerMsg = syncState.lastMessage ?: liveState.lastSyncMessage
+                                        if (!bannerMsg.isNullOrBlank()) {
+                                            StatusBanner(
+                                                message = bannerMsg,
+                                                isSuccess = syncState.lastSucceeded && !bannerMsg.startsWith("Errore")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Card Aggiornamento Automatico in Background (WorkManager, ON di default)
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Aggiornamento in background",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                val lastSuffix = syncState.lastUpdatedLabel?.let { " · Ultimo: \$it" }.orEmpty()
+                                                Text(
+                                                    text = if (autoUpdateConfig.enabled) {
+                                                        "Attivo ogni \${autoUpdateConfig.intervalHours}h tramite WorkManager\$lastSuffix"
+                                                    } else {
+                                                        "Disattivato (aggiornamento solo manuale)"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            }
+                                            Switch(
+                                                checked = autoUpdateConfig.enabled,
+                                                onCheckedChange = { enabled ->
+                                                    val updated = autoUpdateConfig.copy(enabled = enabled)
+                                                    autoUpdateConfig = updated
+                                                    HostsAutoUpdateWorker.saveConfig(this@MainActivity, updated)
+                                                    HostsAutoUpdateWorker.scheduleOrCancel(this@MainActivity, updated)
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = SapphireCanvas,
+                                                    checkedTrackColor = SapphirePillActive,
+                                                    uncheckedThumbColor = SapphireMuted,
+                                                    uncheckedTrackColor = SapphireContainerHigh
+                                                )
+                                            )
+                                        }
+
+                                        ExpressivePillSelector(
+                                            options = listOf(6 to "6h", 12 to "12h", 24 to "24h", 72 to "72h"),
+                                            selected = autoUpdateConfig.intervalHours,
+                                            onSelect = { hours ->
+                                                val updated = autoUpdateConfig.copy(intervalHours = hours)
+                                                autoUpdateConfig = updated
+                                                HostsAutoUpdateWorker.saveConfig(this@MainActivity, updated)
+                                                HostsAutoUpdateWorker.scheduleOrCancel(this@MainActivity, updated)
+                                            }
+                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Solo su Wi-Fi",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SapphireOnSurface
+                                                    )
+                                                    Text(
+                                                        text = "Consigliato per liste da milioni di domini",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SapphireMuted
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = autoUpdateConfig.wifiOnly,
+                                                    onCheckedChange = { wifi ->
+                                                        val updated = autoUpdateConfig.copy(wifiOnly = wifi)
+                                                        autoUpdateConfig = updated
+                                                        HostsAutoUpdateWorker.saveConfig(this@MainActivity, updated)
+                                                        HostsAutoUpdateWorker.scheduleOrCancel(this@MainActivity, updated)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = SapphireCanvas,
+                                                        checkedTrackColor = SapphirePillActive,
+                                                        uncheckedThumbColor = SapphireMuted,
+                                                        uncheckedTrackColor = SapphireContainer
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Card Verifica / Aggiungi Dominio o Sorgente rapida
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Verifica o aggiungi regola",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
+                                        )
+                                        OutlinedTextField(
+                                            value = quickRuleInput,
+                                            onValueChange = { quickRuleInput = it },
+                                            singleLine = true,
+                                            label = { Text("Dominio o URL lista https://...") },
+                                            placeholder = { Text("es. ads.esempio.com oppure https://...") },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = sapphireTextFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+
+                                        val trimmedInput = quickRuleInput.trim()
+                                        val isUrlInput = HostsImportManager.isHttpUrl(trimmedInput)
+                                        val normalizedDomain = if (!isUrlInput) HostsImportManager.normalizeHost(trimmedInput) else null
+
+                                        if (normalizedDomain != null) {
+                                            val currentlyBlocked = HostsRepository.currentEngine().shouldBlock(normalizedDomain)
+                                            StatusBanner(
+                                                message = if (currentlyBlocked) {
+                                                    "\$normalizedDomain → ATTUALMENTE BLOCCATO"
+                                                } else {
+                                                    "\$normalizedDomain → ATTUALMENTE CONSENTITO"
+                                                },
+                                                isSuccess = !currentlyBlocked
+                                            )
+                                        }
+
+                                        if (isUrlInput) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (HostsRepository.addSourceUrl(trimmedInput)) {
+                                                        quickRuleInput = ""
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = SapphirePrimary,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(46.dp)
+                                            ) {
+                                                Text("Aggiungi sorgente hosts", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        if (HostsRepository.addCustomRule(trimmedInput, allow = true)) {
+                                                            quickRuleInput = ""
+                                                        }
+                                                    },
+                                                    enabled = normalizedDomain != null,
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = SapphireSuccessBg,
+                                                        contentColor = SapphireSuccessText
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(44.dp)
+                                                ) {
+                                                    Text("Consenti", fontWeight = FontWeight.SemiBold)
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        if (HostsRepository.addCustomRule(trimmedInput, allow = false)) {
+                                                            quickRuleInput = ""
+                                                        }
+                                                    },
+                                                    enabled = normalizedDomain != null,
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = SapphireErrorBg,
+                                                        contentColor = SapphireErrorText
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(44.dp)
+                                                ) {
+                                                    Text("Blocca", fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3405,10 +4802,16 @@ class MainActivity : ComponentActivity() {
                                             color = SapphireOnSurface
                                         )
                                         rulesSummary.sourceUrls.forEach { url ->
+                                            val stat = syncState.sourceStats[url]
+                                            val badge = when {
+                                                stat == null -> "Attiva"
+                                                stat.success -> formatCompactNumber(stat.domainCount)
+                                                else -> stat.detail
+                                            }
                                             TonalInfoRow(
                                                 title = friendlySourceName(url),
                                                 subtitle = url,
-                                                trailing = "Attiva"
+                                                trailing = badge
                                             )
                                         }
                                     }
@@ -3759,6 +5162,43 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "DNS Upstream (DoH)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
+                                        )
+                                        Text(
+                                            text = "Cambia resolver crittografato in tempo reale senza riavviare la VPN.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+                                        ExpressivePillSelector(
+                                            options = ProtectionStateStore.UPSTREAM_OPTIONS.map { it.id to it.shortLabel },
+                                            selected = liveState.upstreamId,
+                                            onSelect = { providerId ->
+                                                ProtectionStateStore.setUpstreamProvider(this@MainActivity, providerId)
+                                            }
+                                        )
+                                        Text(
+                                            text = "Attivo: \${ProtectionStateStore.activeDohUrl(BuildConfig.UPSTREAM_DOH_URL)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
@@ -3796,15 +5236,6 @@ class MainActivity : ComponentActivity() {
                                             ),
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text("Impostazioni VPN Always-On") }
-
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "Upstream DoH: \${BuildConfig.UPSTREAM_DOH_URL}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
@@ -3993,8 +5424,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun formatCompactNumber(value: Int): String {
+    private fun formatFullNumber(value: Int): String {
         return NumberFormat.getIntegerInstance(Locale.ITALY).format(value)
+    }
+
+    private fun formatCompactNumber(value: Int): String {
+        return when {
+            value >= 1_000_000 -> String.format(Locale.ITALY, "%.2fM", value / 1_000_000.0)
+            value >= 100_000 -> String.format(Locale.ITALY, "%.0fk", value / 1_000.0)
+            value >= 10_000 -> String.format(Locale.ITALY, "%.1fk", value / 1_000.0)
+            else -> NumberFormat.getIntegerInstance(Locale.ITALY).format(value)
+        }
     }
 
     private fun friendlySourceName(url: String): String {

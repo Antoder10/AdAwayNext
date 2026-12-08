@@ -106,45 +106,54 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'pihole-autosync-workmanager',
-      label: 'Auto-Sync Pi-hole Crash-Safe (v6/v5, LAN TLS, Streaming)',
+      label: 'Motore 6M Domini + Auto-Update Background + Pi-hole Sync',
       passed:
         appGradle.includes('work-runtime-ktx') &&
         manifest.includes('network_security_config') &&
+        manifest.includes('android:largeHeap="true"') &&
         byPath.has('app/src/main/res/xml/network_security_config.xml') &&
+        byPath.has('app/src/main/java/com/nextshield/adblock/hosts/CompactDomainSet.kt') &&
+        byPath.has('app/src/main/java/com/nextshield/adblock/hosts/HostsAutoUpdateWorker.kt') &&
         byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') &&
         (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('data class PiHoleSyncResult') &&
         (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') ?? '').includes('useLines') &&
+        !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') ?? '').includes('maxBlockedHosts = 250_000') &&
         !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('blockedHosts = blocked.toList()') &&
         !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('allowedHosts = allowed.toList()') &&
+        (byPath.get('app/proguard-rules.pro') ?? '').includes('HostsAutoUpdateWorker') &&
         (byPath.get('app/proguard-rules.pro') ?? '').includes('CoroutineWorker') &&
         byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncWorker.kt'),
-      detail: 'Streaming anti-OOM, diagnostica errori Pi-hole senza crash, TLS LAN e regole R8 WorkManager.'
+      detail: 'Indice compatto 64-bit fino a 6M domini, WorkManager automatico in background attivo di default e Pi-hole Sync crash-safe.'
     },
     {
       id: 'm3-nordic-sapphire-ui',
-      label: 'UI Android 16 Edge-to-Edge, IME Padding & Adaptive Icon',
+      label: 'UI Android 16 Expressive, Registro DNS Live & Pausa 5 min',
       passed:
         mainKt.includes('0xFF0B1528') &&
         mainKt.includes('0xFF142646') &&
         mainKt.includes('SystemBarStyle.dark') &&
         mainKt.includes('imePadding()') &&
+        mainKt.includes('ExpressivePillSelector') &&
+        mainKt.includes('Registro DNS Live') &&
+        mainKt.includes('Pausa 5 min') &&
         mainKt.includes('NavigationBar') &&
         mainKt.includes('Impostazioni') &&
         manifest.includes('adjustResize') &&
         byPath.has('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
-      detail: 'Barre scure edge-to-edge, tastiera IME sicura, zero troncamenti, Split Tunnel interattivo e icona adattiva.'
+      detail: 'Selettori pillola borderless, Registro DNS Live 1-tap, Pausa 5 min, DoH hot-switch e icona adattiva.'
     },
     {
       id: 'junit-ci-coverage',
-      label: '4 Suite JUnit 4 automatiche in GitHub Actions',
+      label: '5 Suite JUnit 4 automatiche in GitHub Actions',
       passed:
         ciYaml.includes('gradle testDebugUnitTest') &&
         byPath.has('app/src/test/java/com/nextshield/adblock/HostsRuleEngineTest.kt') &&
         byPath.has('app/src/test/java/com/nextshield/adblock/HostsImportManagerTest.kt') &&
+        byPath.has('app/src/test/java/com/nextshield/adblock/CompactDomainSetTest.kt') &&
         byPath.has('app/src/test/java/com/nextshield/adblock/DnsPacketEngineTest.kt') &&
         byPath.has('app/src/test/java/com/nextshield/adblock/PiHoleSyncManagerTest.kt'),
-      detail: 'Verifica motore regole, import AdAway/Pi-hole, Auto-Sync v6/v5 e DNS IPv6 ad ogni push.'
+      detail: 'Verifica indice 6M domini, parser multi-formato, import AdAway/Pi-hole, Auto-Sync v6/v5 e DNS IPv6 ad ogni push.'
     }
   ];
 }

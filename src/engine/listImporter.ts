@@ -52,7 +52,7 @@ export const CURATED_IMPORT_CATALOG: CatalogPreset[] = [
     id: 'cat-hagezi-pro',
     label: 'HaGeZi Multi PRO (Pi-hole / AdAway)',
     ecosystem: 'Pi-hole',
-    url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt',
+    url: 'https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/hosts/pro.txt',
     category: 'Privacy e Tracker',
     entryCount: 248000,
     description: 'Bilanciamento ideale anti-tracker, pubblicità mobile e telemetria senza falsi positivi.',
@@ -105,7 +105,7 @@ export const SAMPLE_ADAWAY_JSON = JSON.stringify(
     sources: [
       {
         label: 'HaGeZi Multi PRO',
-        url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt',
+        url: 'https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/hosts/pro.txt',
         enabled: true,
         redirectEnabled: false
       },
@@ -133,7 +133,7 @@ export const SAMPLE_ADAWAY_JSON = JSON.stringify(
 
 export const SAMPLE_PIHOLE_TEXT = `# Esportazione Pi-hole (adlists.list + blacklist + custom.list)
 https://v.firebog.net/hosts/Easyprivacy.txt
-https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt
+https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/hosts/pro.txt
 ||telemetry.sdk.qiyi.com^
 ||ads.snapchat.com^
 0.0.0.0 metrics.data.hicloud.com

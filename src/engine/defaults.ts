@@ -90,7 +90,7 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     {
       id: 'hagezi-multi-pro',
       label: 'HaGeZi Multi PRO (Mobile Tuned)',
-      url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro.txt',
+      url: 'https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/hosts/pro.txt',
       category: 'Privacy e Tracker',
       enabled: true,
       entryCount: 194320,
@@ -109,7 +109,7 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     {
       id: 'coloros-oneplus-shield',
       label: 'ColorOS 16 / OnePlus Telemetry Shield',
-      url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/native.oppo-realme.txt',
+      url: 'https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/hosts/native.oppo-realme.txt',
       category: 'ColorOS / OnePlus',
       enabled: true,
       entryCount: 1640,
@@ -130,10 +130,10 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     {
       id: 'oisd-small',
       label: 'OISD Small (Zero False Positives)',
-      url: 'https://small.oisd.nl/hosts',
+      url: 'https://small.oisd.nl/domainswild',
       category: 'Privacy e Tracker',
       enabled: false,
-      entryCount: 52890,
+      entryCount: 65194,
       lastUpdated: '2026-12-05 21:00',
       sampleDomains: [
         'telemetry.sdk.qcloud.com',
