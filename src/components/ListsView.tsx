@@ -238,7 +238,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       {src.label}
                     </h2>
                     <span className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
-                      · {src.category}
+                      · {src.listType === 'allow' ? 'Allowlist (Consentiti)' : src.category}
                     </span>
                   </div>
                   <p className="font-mono text-xs text-[#3B5578] dark:text-[#8FB0DE] truncate">

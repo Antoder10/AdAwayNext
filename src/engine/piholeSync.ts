@@ -97,18 +97,24 @@ export function parsePiHoleV6Responses(
       };
       for (const item of parsed.lists ?? []) {
         if (item.enabled === false) continue;
-        if (item.type && item.type.toLowerCase() === 'allow') continue;
+        const isAllowlist = Boolean(item.type && item.type.toLowerCase() === 'allow');
         const url = (item.address ?? '').trim();
         if (!url || !isValidSourceUrl(url)) continue;
-        const key = url.toLowerCase();
+        const key = `${isAllowlist ? 'allow' : 'block'}:${url.toLowerCase()}`;
         if (seenUrls.has(key)) continue;
         seenUrls.add(key);
         sources.push({
           label: inferLabelFromUrl(url, item.comment),
           url,
           enabled: true,
-          category: 'Privacy e Tracker',
-          estimatedEntries: typeof item.number === 'number' && item.number > 0 ? item.number : 35000
+          category: isAllowlist ? 'Personalizzata' : 'Privacy e Tracker',
+          listType: isAllowlist ? 'allow' : 'block',
+          estimatedEntries:
+            typeof item.number === 'number' && item.number > 0
+              ? item.number
+              : isAllowlist
+                ? 2500
+                : 35000
         });
       }
     } catch {

@@ -15,6 +15,7 @@ export interface ParsedSourceCandidate {
   url: string;
   enabled: boolean;
   category: HostsSource['category'];
+  listType?: 'block' | 'allow';
   estimatedEntries: number;
 }
 
@@ -213,11 +214,14 @@ function parseJsonPayload(raw: string): ParsedImportBundle | null {
       if (!isValidSourceUrl(url)) continue;
       const enabled = rec.enabled === undefined ? true : Boolean(rec.enabled);
       const label = String(rec.label ?? rec.comment ?? '').trim() || deriveLabelFromUrl(url);
+      const rawType = String(rec.type ?? rec.listType ?? 'block').toLowerCase();
+      const listType: 'block' | 'allow' = rawType === 'allow' ? 'allow' : 'block';
       sources.push({
         label,
         url,
         enabled,
         category: 'Personalizzata',
+        listType,
         estimatedEntries:
           typeof rec.entryCount === 'number' && rec.entryCount > 0 ? rec.entryCount : 24000
       });
@@ -483,6 +487,7 @@ export function applyImportBundle(
       label: s.label,
       url: s.url,
       category: s.category,
+      listType: s.listType ?? 'block',
       enabled: s.enabled,
       entryCount: s.estimatedEntries,
       lastUpdated: nowStamp,

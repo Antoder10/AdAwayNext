@@ -23,7 +23,8 @@ export function generateAndroidProject(config: AdAwayConfig): GeneratedProjectFi
   const provider =
     UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
   const bypassedPackages = config.apps.filter((a) => a.bypassed).map((a) => a.packageName);
-  const enabledSources = config.sources.filter((s) => s.enabled);
+  const enabledSources = config.sources.filter((s) => s.enabled && s.listType !== 'allow');
+  const enabledAllowSources = config.sources.filter((s) => s.enabled && s.listType === 'allow');
   const blacklistHosts = config.blacklist.map((r) => r.host);
   const whitelistHosts = config.whitelist.map((r) => r.host);
 
@@ -2441,10 +2442,12 @@ class HostsRuleEngine(
     val allowedHosts: Set<String>,
     val redirections: Map<String, String>,
     val sourceUrls: List<String> = CONFIGURED_SOURCES,
-    val syncedDomainHashes: CompactDomainSet = CompactDomainSet.EMPTY
+    val syncedDomainHashes: CompactDomainSet = CompactDomainSet.EMPTY,
+    val allowSourceUrls: List<String> = CONFIGURED_ALLOW_SOURCES,
+    val syncedAllowedHashes: CompactDomainSet = CompactDomainSet.EMPTY
 ) {
     val totalRuleCount: Int
-        get() = blockedHosts.size + syncedDomainHashes.size + allowedHosts.size + redirections.size
+        get() = blockedHosts.size + syncedDomainHashes.size + allowedHosts.size + syncedAllowedHashes.size + redirections.size
 
     val totalBlockedCount: Int
         get() = blockedHosts.size + syncedDomainHashes.size
@@ -2452,7 +2455,7 @@ class HostsRuleEngine(
     fun shouldBlock(rawDomain: String): Boolean {
         val domain = normalize(rawDomain)
         if (domain.isEmpty()) return false
-        if (matchesSet(domain, allowedHosts)) return false
+        if (matchesSet(domain, allowedHosts) || syncedAllowedHashes.containsOrParent(domain)) return false
         if (redirections.containsKey(domain)) return false
         if (matchesSet(domain, blockedHosts)) return true
         return syncedDomainHashes.containsOrParent(domain)
@@ -2485,6 +2488,11 @@ class HostsRuleEngine(
           '            '
         )}
 
+        val CONFIGURED_ALLOW_SOURCES: List<String> = ${kotlinStringList(
+          enabledAllowSources.map((s) => s.url),
+          '            '
+        )}
+
         fun defaultInstance(): HostsRuleEngine {
             val blocked = buildSet<String> {
                 addAll(${kotlinStringList(
@@ -2494,7 +2502,15 @@ class HostsRuleEngine(
             }
             val allowed: Set<String> = ${kotlinStringList(whitelistHosts, '                ')}.toSet()
             val redirects: Map<String, String> = ${kotlinStringMap(config.redirections, '                ')}
-            return HostsRuleEngine(blocked, allowed, redirects, CONFIGURED_SOURCES, CompactDomainSet.EMPTY)
+            return HostsRuleEngine(
+                blockedHosts = blocked,
+                allowedHosts = allowed,
+                redirections = redirects,
+                sourceUrls = CONFIGURED_SOURCES,
+                syncedDomainHashes = CompactDomainSet.EMPTY,
+                allowSourceUrls = CONFIGURED_ALLOW_SOURCES,
+                syncedAllowedHashes = CompactDomainSet.EMPTY
+            )
         }
     }
 }
@@ -2516,7 +2532,8 @@ data class ImportedRuleBundle(
     val sourceUrls: List<String>,
     val blockedHosts: Set<String>,
     val allowedHosts: Set<String>,
-    val redirections: Map<String, String>
+    val redirections: Map<String, String>,
+    val allowSourceUrls: List<String> = emptyList()
 )
 
 enum class ImportMergeMode { MERGE, REPLACE }
@@ -2557,6 +2574,7 @@ object HostsImportManager {
         val root = outer.optJSONObject("config") ?: outer
 
         val sources = linkedSetOf<String>()
+        val allowSources = linkedSetOf<String>()
         val blocked = linkedSetOf<String>()
         val allowed = linkedSetOf<String>()
         val redirects = linkedMapOf<String, String>()
@@ -2572,7 +2590,14 @@ object HostsImportManager {
                     is JSONObject -> {
                         if (item.optBoolean("enabled", true)) {
                             val url = item.optString("url").ifBlank { item.optString("address") }.trim()
-                            if (isHttpUrl(url)) sources += url
+                            val listType = item.optString("type").ifBlank { item.optString("listType", "block") }
+                            if (isHttpUrl(url)) {
+                                if (listType.equals("allow", ignoreCase = true)) {
+                                    allowSources += url
+                                } else {
+                                    sources += url
+                                }
+                            }
                         }
                     }
                 }
@@ -2631,7 +2656,8 @@ object HostsImportManager {
             sourceUrls = sources.toList(),
             blockedHosts = blocked,
             allowedHosts = allowed,
-            redirections = redirects
+            redirections = redirects,
+            allowSourceUrls = allowSources.toList()
         )
     }
 
@@ -2777,12 +2803,30 @@ object HostsImportManager {
         } else {
             current.redirections + bundle.redirections
         }
+        val nextAllowSources = if (mode == ImportMergeMode.REPLACE && bundle.allowSourceUrls.isNotEmpty()) {
+            bundle.allowSourceUrls
+        } else {
+            (current.allowSourceUrls + bundle.allowSourceUrls).distinct()
+        }
         val nextSynced = if (mode == ImportMergeMode.REPLACE && bundle.sourceUrls.isNotEmpty()) {
             CompactDomainSet.EMPTY
         } else {
             current.syncedDomainHashes
         }
-        return HostsRuleEngine(nextBlocked, nextAllowed, nextRedirects, nextSources, nextSynced)
+        val nextSyncedAllowed = if (mode == ImportMergeMode.REPLACE && bundle.allowSourceUrls.isNotEmpty()) {
+            CompactDomainSet.EMPTY
+        } else {
+            current.syncedAllowedHashes
+        }
+        return HostsRuleEngine(
+            blockedHosts = nextBlocked,
+            allowedHosts = nextAllowed,
+            redirections = nextRedirects,
+            sourceUrls = nextSources,
+            syncedDomainHashes = nextSynced,
+            allowSourceUrls = nextAllowSources,
+            syncedAllowedHashes = nextSyncedAllowed
+        )
     }
 
     fun isHttpUrl(value: String): Boolean {
@@ -2913,6 +2957,7 @@ object HostsRepository {
     private const val LEGACY_STORE_FILE_V1 = "adaway_next_rules_v1.json"
     private const val META_STORE_FILE_V2 = "adaway_next_meta_v2.json"
     private const val HASHES_STORE_FILE_V2 = "adaway_next_hashes_v2.bin"
+    private const val ALLOWED_HASHES_STORE_FILE_V2 = "adaway_next_allowed_hashes_v2.bin"
 
     private val engineRef = AtomicReference(HostsRuleEngine.defaultInstance())
     private val bypassRef = AtomicReference(AdAwayVpnService.DEFAULT_BYPASSED_PACKAGES)
@@ -2974,7 +3019,9 @@ object HostsRepository {
             allowedHosts = nextAllowed,
             redirections = current.redirections,
             sourceUrls = current.sourceUrls,
-            syncedDomainHashes = current.syncedDomainHashes
+            syncedDomainHashes = current.syncedDomainHashes,
+            allowSourceUrls = current.allowSourceUrls,
+            syncedAllowedHashes = current.syncedAllowedHashes
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -2996,7 +3043,9 @@ object HostsRepository {
             allowedHosts = current.allowedHosts,
             redirections = current.redirections,
             sourceUrls = current.sourceUrls + clean,
-            syncedDomainHashes = current.syncedDomainHashes
+            syncedDomainHashes = current.syncedDomainHashes,
+            allowSourceUrls = current.allowSourceUrls,
+            syncedAllowedHashes = current.syncedAllowedHashes
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -3019,7 +3068,9 @@ object HostsRepository {
             allowedHosts = current.allowedHosts,
             redirections = nextRedirs,
             sourceUrls = current.sourceUrls,
-            syncedDomainHashes = current.syncedDomainHashes
+            syncedDomainHashes = current.syncedDomainHashes,
+            allowSourceUrls = current.allowSourceUrls,
+            syncedAllowedHashes = current.syncedAllowedHashes
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -3040,7 +3091,9 @@ object HostsRepository {
             allowedHosts = current.allowedHosts,
             redirections = nextRedirs,
             sourceUrls = current.sourceUrls,
-            syncedDomainHashes = current.syncedDomainHashes
+            syncedDomainHashes = current.syncedDomainHashes,
+            allowSourceUrls = current.allowSourceUrls,
+            syncedAllowedHashes = current.syncedAllowedHashes
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -3057,7 +3110,9 @@ object HostsRepository {
             allowedHosts = nextAllowed,
             redirections = current.redirections,
             sourceUrls = current.sourceUrls,
-            syncedDomainHashes = current.syncedDomainHashes
+            syncedDomainHashes = current.syncedDomainHashes,
+            allowSourceUrls = current.allowSourceUrls,
+            syncedAllowedHashes = current.syncedAllowedHashes
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -3071,9 +3126,15 @@ object HostsRepository {
         val root = JSONObject().apply {
             put("schema", "nextshield-backup-v1")
             put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
-            put("sources", JSONArray(eng.sourceUrls.map { url ->
-                JSONObject().put("url", url).put("enabled", true)
-            }))
+            val exportedSources = JSONArray().apply {
+                eng.sourceUrls.forEach { url ->
+                    put(JSONObject().put("url", url).put("type", "block").put("enabled", true))
+                }
+                eng.allowSourceUrls.forEach { url ->
+                    put(JSONObject().put("url", url).put("type", "allow").put("enabled", true))
+                }
+            }
+            put("sources", exportedSources)
             put("blocked", JSONArray(eng.blockedHosts.take(10_000).map { h ->
                 JSONObject().put("host", h).put("enabled", true)
             }))
@@ -3164,7 +3225,9 @@ object HostsRepository {
         try {
             val current = engineRef.get()
             val sources = current.sourceUrls.distinct()
-            if (sources.isEmpty()) {
+            val allowSources = current.allowSourceUrls.distinct()
+            val totalJobs = sources.size + allowSources.size
+            if (totalJobs == 0) {
                 val msg = "Nessuna sorgente hosts attiva configurata."
                 _syncState.update { it.copy(isSyncing = false, lastMessage = msg, lastSucceeded = false) }
                 ProtectionStateStore.setSyncMessage(msg)
@@ -3175,13 +3238,14 @@ object HostsRepository {
                 it.copy(
                     isSyncing = true,
                     completedSources = 0,
-                    totalSources = sources.size,
+                    totalSources = totalJobs,
                     loadedDomains = 0,
-                    lastMessage = "Avvio scaricamento \${sources.size} sorgenti..."
+                    lastMessage = "Avvio scaricamento \$totalJobs sorgenti..."
                 )
             }
 
             val builder = CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS)
+            val allowBuilder = CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS)
             val extraAllowed = ConcurrentHashMap.newKeySet<String>()
             val extraRedirects = ConcurrentHashMap<String, String>()
             val statsMap = ConcurrentHashMap<String, SourceSyncStat>()
@@ -3190,7 +3254,7 @@ object HostsRepository {
             val semaphore = Semaphore(3)
 
             coroutineScope {
-                sources.map { url ->
+                val blockJobs = sources.map { url ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
                             val stat = downloadSourceIntoBuilder(url, builder, extraAllowed, extraRedirects)
@@ -3207,7 +3271,24 @@ object HostsRepository {
                             }
                         }
                     }
-                }.awaitAll()
+                }
+                val allowJobs = allowSources.map { url ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val stat = downloadAllowlistIntoBuilder(url, allowBuilder)
+                            statsMap[url] = stat
+                            if (stat.success) okCounter.incrementAndGet()
+                            val done = completedCounter.incrementAndGet()
+                            _syncState.update {
+                                it.copy(
+                                    completedSources = done,
+                                    sourceStats = statsMap.toMap()
+                                )
+                            }
+                        }
+                    }
+                }
+                (blockJobs + allowJobs).awaitAll()
             }
 
             val okSources = okCounter.get()
@@ -3216,7 +3297,7 @@ object HostsRepository {
 
             if (okSources == 0) {
                 val firstErr = statsMap.values.firstOrNull { !it.success }?.detail ?: "controlla la rete"
-                val errMsg = "Errore aggiornamento (0/\${sources.size}): \$firstErr"
+                val errMsg = "Errore aggiornamento (0/\$totalJobs): \$firstErr"
                 _syncState.update {
                     it.copy(
                         isSyncing = false,
@@ -3226,34 +3307,42 @@ object HostsRepository {
                     )
                 }
                 ProtectionStateStore.setSyncMessage(errMsg)
-                return@withContext HostsSyncResult(0, sources.size, current.totalRuleCount, errMsg)
+                return@withContext HostsSyncResult(0, totalJobs, current.totalRuleCount, errMsg)
             }
 
             val compiledSet = builder.build()
+            val compiledAllowedSet = allowBuilder.build()
             val updated = HostsRuleEngine(
                 blockedHosts = current.blockedHosts,
                 allowedHosts = current.allowedHosts + extraAllowed,
                 redirections = current.redirections + extraRedirects,
                 sourceUrls = sources,
-                syncedDomainHashes = compiledSet
+                syncedDomainHashes = compiledSet,
+                allowSourceUrls = allowSources,
+                syncedAllowedHashes = compiledAllowedSet
             )
             engineRef.set(updated)
             _summary.value = buildSummary()
             persistAll(updated, timestamp)
 
-            val failedCount = sources.size - okSources
+            val failedCount = totalJobs - okSources
+            val allowSuffix = if (compiledAllowedSet.size > 0) {
+                " · \${nf.format(compiledAllowedSet.size)} consentiti"
+            } else {
+                ""
+            }
             val finalMsg = if (failedCount == 0) {
-                "Aggiornate \$okSources/\${sources.size} sorgenti · \${nf.format(updated.totalBlockedCount)} domini bloccati (\$timestamp)"
+                "Aggiornate \$okSources/\$totalJobs sorgenti · \${nf.format(updated.totalBlockedCount)} bloccati\$allowSuffix (\$timestamp)"
             } else {
                 val sampleErr = statsMap.values.firstOrNull { !it.success }?.detail ?: "errore rete"
-                "Aggiornate \$okSources/\${sources.size} sorgenti (\$failedCount fallite: \$sampleErr) · \${nf.format(updated.totalBlockedCount)} domini"
+                "Aggiornate \$okSources/\$totalJobs sorgenti (\$failedCount fallite: \$sampleErr) · \${nf.format(updated.totalBlockedCount)} bloccati\$allowSuffix"
             }
 
             _syncState.update {
                 it.copy(
                     isSyncing = false,
-                    completedSources = sources.size,
-                    totalSources = sources.size,
+                    completedSources = totalJobs,
+                    totalSources = totalJobs,
                     loadedDomains = updated.totalBlockedCount,
                     lastMessage = finalMsg,
                     lastSucceeded = true,
@@ -3262,7 +3351,7 @@ object HostsRepository {
                 )
             }
             ProtectionStateStore.setSyncMessage(finalMsg)
-            HostsSyncResult(okSources, sources.size, updated.totalRuleCount, finalMsg)
+            HostsSyncResult(okSources, totalJobs, updated.totalRuleCount, finalMsg)
         } catch (t: Throwable) {
             val errMsg = "Errore aggiornamento liste: \${t.message ?: t.javaClass.simpleName}"
             _syncState.update {
@@ -3326,6 +3415,56 @@ object HostsRepository {
         }
     }
 
+    private fun downloadAllowlistIntoBuilder(
+        url: String,
+        allowBuilder: CompactDomainSet.Builder
+    ): SourceSyncStat {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "AdAwayNext/7.1 (Android 16; Mobile)")
+                .header("Accept", "text/plain, */*;q=0.8")
+                .build()
+
+            syncClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return SourceSyncStat(url, 0, false, "HTTP \${resp.code}")
+                }
+                val reader = resp.body?.charStream()?.buffered(32_768)
+                    ?: return SourceSyncStat(url, 0, false, "Risposta vuota")
+
+                val localBatch = LongArray(4_096)
+                var batchLen = 0
+                var parsedCount = 0
+
+                val pushAllowed: (String) -> Unit = { domain ->
+                    localBatch[batchLen++] = CompactDomainSet.hashDomain(domain)
+                    parsedCount++
+                    if (batchLen == localBatch.size) {
+                        allowBuilder.addBatch(localBatch, batchLen)
+                        batchLen = 0
+                    }
+                }
+
+                reader.useLines { lines ->
+                    for (line in lines) {
+                        HostsImportManager.parseHostsLineFast(
+                            rawLine = line,
+                            onBlocked = pushAllowed,
+                            onAllowed = pushAllowed
+                        )
+                    }
+                }
+                if (batchLen > 0) {
+                    allowBuilder.addBatch(localBatch, batchLen)
+                }
+                SourceSyncStat(url, parsedCount, true, "Allowlist OK")
+            }
+        } catch (t: Throwable) {
+            SourceSyncStat(url, 0, false, t.javaClass.simpleName)
+        }
+    }
+
     private fun buildSummary(): RulesUiSummary {
         val eng = engineRef.get()
         return RulesUiSummary(
@@ -3342,11 +3481,13 @@ object HostsRepository {
     private fun loadPersistedRules(context: Context) {
         val metaFile = File(context.filesDir, META_STORE_FILE_V2)
         val hashesFile = File(context.filesDir, HASHES_STORE_FILE_V2)
+        val allowedHashesFile = File(context.filesDir, ALLOWED_HASHES_STORE_FILE_V2)
 
         if (metaFile.exists()) {
             runCatching {
                 val root = JSONObject(metaFile.readText())
                 val sources = jsonArrayToStrings(root.optJSONArray("sources"))
+                val allowSources = jsonArrayToStrings(root.optJSONArray("allowSources"))
                 val blocked = jsonArrayToStrings(root.optJSONArray("blocked")).toSet()
                 val allowed = jsonArrayToStrings(root.optJSONArray("allowed")).toSet()
                 val bypass = jsonArrayToStrings(root.optJSONArray("bypassed"))
@@ -3361,13 +3502,16 @@ object HostsRepository {
                     }
                 }
                 val loadedHashes = CompactDomainSet.readFromFile(hashesFile)
+                val loadedAllowedHashes = CompactDomainSet.readFromFile(allowedHashesFile)
                 val defaults = HostsRuleEngine.defaultInstance()
                 val merged = HostsRuleEngine(
                     blockedHosts = if (blocked.isNotEmpty()) blocked else defaults.blockedHosts,
                     allowedHosts = if (allowed.isNotEmpty()) allowed else defaults.allowedHosts,
                     redirections = if (redirs.isNotEmpty()) redirs else defaults.redirections,
                     sourceUrls = if (sources.isNotEmpty()) sources else defaults.sourceUrls,
-                    syncedDomainHashes = loadedHashes
+                    syncedDomainHashes = loadedHashes,
+                    allowSourceUrls = if (allowSources.isNotEmpty()) allowSources else defaults.allowSourceUrls,
+                    syncedAllowedHashes = loadedAllowedHashes
                 )
                 if (bypass.isNotEmpty()) bypassRef.set(bypass)
                 engineRef.set(merged)
@@ -3426,6 +3570,9 @@ object HostsRepository {
         runCatching {
             engine.syncedDomainHashes.writeToFile(File(ctx.filesDir, HASHES_STORE_FILE_V2))
         }
+        runCatching {
+            engine.syncedAllowedHashes.writeToFile(File(ctx.filesDir, ALLOWED_HASHES_STORE_FILE_V2))
+        }
         persistMetadata(engine, lastUpdatedLabel)
     }
 
@@ -3434,6 +3581,7 @@ object HostsRepository {
         runCatching {
             val json = JSONObject().apply {
                 put("sources", JSONArray(engine.sourceUrls))
+                put("allowSources", JSONArray(engine.allowSourceUrls))
                 put("blocked", JSONArray(engine.blockedHosts.take(10_000)))
                 put("allowed", JSONArray(engine.allowedHosts.toList()))
                 put("bypassed", JSONArray(bypassRef.get()))
@@ -3612,6 +3760,7 @@ object PiHoleSyncManager {
 
     fun parseV6ListsAndDomains(listsJson: String, domainsJson: String): ImportedRuleBundle {
         val sources = linkedSetOf<String>()
+        val allowSources = linkedSetOf<String>()
         val blocked = linkedSetOf<String>()
         val allowed = linkedSetOf<String>()
 
@@ -3622,10 +3771,13 @@ object PiHoleSyncManager {
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
                     if (!item.optBoolean("enabled", true)) continue
-                    if (item.optString("type", "block").equals("allow", ignoreCase = true)) continue
                     val addr = item.optString("address", "").trim()
                     if (addr.startsWith("http://") || addr.startsWith("https://")) {
-                        sources.add(addr)
+                        if (item.optString("type", "block").equals("allow", ignoreCase = true)) {
+                            allowSources.add(addr)
+                        } else {
+                            sources.add(addr)
+                        }
                     }
                 }
             }
@@ -3660,7 +3812,8 @@ object PiHoleSyncManager {
             sourceUrls = sources.toList(),
             blockedHosts = blocked.toSet(),
             allowedHosts = allowed.toSet(),
-            redirections = emptyMap()
+            redirections = emptyMap(),
+            allowSourceUrls = allowSources.toList()
         )
     }
 
@@ -3745,14 +3898,19 @@ object PiHoleSyncManager {
                 }
 
                 HostsRepository.applyImportedBundle(bundle, cfg.mergeMode)
+                val allowInfo = if (bundle.allowSourceUrls.isNotEmpty()) {
+                    ", \${bundle.allowSourceUrls.size} allowlist"
+                } else {
+                    ""
+                }
                 ProtectionStateStore.setSyncMessage(
-                    "Pi-hole letto (\${bundle.sourceUrls.size} adlist, \${bundle.blockedHosts.size} bloccati). Scarico regole..."
+                    "Pi-hole letto (\${bundle.sourceUrls.size} adlist\$allowInfo, \${bundle.allowedHosts.size} whitelist, \${bundle.blockedHosts.size} bloccati). Scarico regole..."
                 )
 
-                val totalRules = runCatching { HostsRepository.syncEnabledSources() }
+                val totalRules = runCatching { HostsRepository.syncEnabledSources().totalRules }
                     .getOrElse { HostsRepository.currentEngine().totalRuleCount }
 
-                val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste, \${bundle.blockedHosts.size} domini · \$totalRules regole attive"
+                val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste\$allowInfo, \${bundle.allowedHosts.size} whitelist · \$totalRules regole attive"
                 ProtectionStateStore.setSyncMessage(okMsg)
                 PiHoleSyncResult(true, okMsg)
             } catch (t: Throwable) {
@@ -4041,6 +4199,7 @@ class PiHoleSyncManagerTest {
 
         val parsed = PiHoleSyncManager.parseV6ListsAndDomains(listsJson, domainsJson)
         assertEquals(listOf("https://v.firebog.net/hosts/Easyprivacy.txt"), parsed.sourceUrls)
+        assertEquals(listOf("https://example.org/allow.txt"), parsed.allowSourceUrls)
         assertTrue(parsed.blockedHosts.contains("tracker.pihole.test"))
         assertTrue(parsed.allowedHosts.contains("safe.lan.local"))
         assertEquals(1, parsed.blockedHosts.size)
@@ -4073,6 +4232,7 @@ class PiHoleSyncManagerTest {
       description: 'Test JUnit 4 sulla precedenza Whitelist > Redirect > Blacklist/Wildcard.',
       content: `package com.nextshield.adblock
 
+import com.nextshield.adblock.hosts.CompactDomainSet
 import com.nextshield.adblock.hosts.HostsRuleEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -4094,6 +4254,21 @@ class HostsRuleEngineTest {
         assertFalse(engine.shouldBlock("safe.doubleclick.net"))
         assertFalse(engine.shouldBlock("local.nas.home"))
         assertEquals("192.168.1.50", engine.resolveRedirect("local.nas.home"))
+    }
+
+    @Test
+    fun externalAllowlistOverridesSyncedBlocklistAndCustomBlacklist() {
+        val engine = HostsRuleEngine(
+            blockedHosts = setOf("*.doubleclick.net"),
+            allowedHosts = emptySet(),
+            redirections = emptyMap(),
+            syncedDomainHashes = CompactDomainSet.fromDomains(setOf("cdn.tracker.example")),
+            syncedAllowedHashes = CompactDomainSet.fromDomains(setOf("safe-cdn.doubleclick.net", "cdn.tracker.example"))
+        )
+
+        assertFalse(engine.shouldBlock("safe-cdn.doubleclick.net"))
+        assertFalse(engine.shouldBlock("cdn.tracker.example"))
+        assertTrue(engine.shouldBlock("ads.doubleclick.net"))
     }
 }
 `

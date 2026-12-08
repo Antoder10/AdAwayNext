@@ -126,6 +126,24 @@ export function evaluateDomain(
     };
   }
 
+  for (const source of config.sources) {
+    if (!source.enabled || source.listType !== 'allow') continue;
+    const matchedAllowed = source.sampleDomains.find((d) =>
+      matchesHostPattern(normalizedDomain, d)
+    );
+    if (matchedAllowed) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'allowed',
+        reason: `Allowlist esterna: ${source.label}`,
+        matchedSource: source.label,
+        resolvedIp: provider.ipv4,
+        latencyMs: deterministicLatency(normalizedDomain, 11)
+      };
+    }
+  }
+
   const redirectMatch = config.redirections.find((rule) =>
     matchesHostPattern(normalizedDomain, rule.host)
   );
@@ -157,7 +175,7 @@ export function evaluateDomain(
   }
 
   for (const source of config.sources) {
-    if (!source.enabled) continue;
+    if (!source.enabled || source.listType === 'allow') continue;
     const matchedDomain = source.sampleDomains.find((d) =>
       matchesHostPattern(normalizedDomain, d)
     );

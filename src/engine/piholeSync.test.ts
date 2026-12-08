@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_CONFIG } from './defaults';
+import { evaluateDomain } from './filterEngine';
 import { applyImportBundle } from './listImporter';
 import {
   buildPiHoleEndpoints,
@@ -25,7 +26,7 @@ test('normalizePiHoleBaseUrl and buildPiHoleEndpoints handle LAN IPs and Pi-hole
   assert.equal(v5.listsEndpoint, 'http://pi.hole/admin/api.php?list=all');
 });
 
-test('parsePiHoleV6Responses extracts enabled blocklists and exact/regex domains cleanly', () => {
+test('parsePiHoleV6Responses extracts enabled blocklists, external allowlists, and exact/regex domains cleanly', () => {
   const listsJson = JSON.stringify({
     lists: [
       {
@@ -43,7 +44,9 @@ test('parsePiHoleV6Responses extracts enabled blocklists and exact/regex domains
       {
         address: 'https://example.org/allowlist.txt',
         enabled: true,
-        type: 'allow'
+        type: 'allow',
+        comment: 'Pi-hole External Allowlist',
+        number: 1800
       }
     ]
   });
@@ -58,16 +61,32 @@ test('parsePiHoleV6Responses extracts enabled blocklists and exact/regex domains
 
   const bundle = parsePiHoleV6Responses(listsJson, domainsJson);
   assert.equal(bundle.warnings.length, 0);
-  assert.equal(bundle.sources.length, 1);
+  assert.equal(bundle.sources.length, 2);
   assert.equal(bundle.sources[0].label, 'Firebog EasyPrivacy');
+  assert.equal(bundle.sources[0].listType, 'block');
   assert.equal(bundle.sources[0].estimatedEntries, 48200);
+  assert.equal(bundle.sources[1].label, 'Pi-hole External Allowlist');
+  assert.equal(bundle.sources[1].listType, 'allow');
+  assert.equal(bundle.sources[1].estimatedEntries, 1800);
   assert.deepEqual(bundle.blocked, ['tracker.oem.test']);
   assert.deepEqual(bundle.allowed, ['safe.bank.it']);
 
   const merged = applyImportBundle(DEFAULT_CONFIG, bundle, 'merge', '2026-12-07');
-  assert.equal(merged.sources.length, DEFAULT_CONFIG.sources.length + 1);
+  assert.equal(merged.sources.length, DEFAULT_CONFIG.sources.length + 2);
   assert.ok(merged.blacklist.some((r) => r.host === 'tracker.oem.test'));
   assert.ok(merged.whitelist.some((r) => r.host === 'safe.bank.it'));
+
+  // External allowlist source overrides custom blacklist / block sources
+  const withSampleAllow = {
+    ...merged,
+    sources: merged.sources.map((s) =>
+      s.url === 'https://example.org/allowlist.txt'
+        ? { ...s, sampleDomains: ['tracker.oem.test'] }
+        : s
+    )
+  };
+  const evalRes = evaluateDomain('tracker.oem.test', withSampleAllow);
+  assert.equal(evalRes.verdict, 'allowed');
 });
 
 test('parsePiHoleV5Response handles legacy API adlists and domainlist types', () => {

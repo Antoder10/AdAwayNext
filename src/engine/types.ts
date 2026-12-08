@@ -18,6 +18,7 @@ export interface HostsSource {
   label: string;
   url: string;
   category: 'Core AdAway' | 'Privacy e Tracker' | 'ColorOS / OnePlus' | 'Sicurezza' | 'Personalizzata';
+  listType?: 'block' | 'allow';
   enabled: boolean;
   entryCount: number;
   lastUpdated: string;
