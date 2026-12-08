@@ -915,9 +915,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
                   <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
-                    {config.redirections.length}
+                    {config.apps.filter((a) => a.bypassed).length} bypass
                   </p>
-                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">Redirect DNS LAN</p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">App Split Tunnel</p>
                 </div>
                 <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
                   <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
@@ -975,7 +975,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     Controllo Sicurezza DNS (DoH / IPv6)
                   </h2>
                   <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
-                    Verifica crittografia DoH, assenza di leak IPv6 su 5G e regole LAN/Wildcard.
+                    Verifica crittografia DoH, assenza di leak IPv6 su 5G e regole Wildcard.
                   </p>
                 </div>
                 <button
@@ -1026,7 +1026,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ) : (
                 <div className="rounded-2xl bg-[#F0F5FC] dark:bg-[#1E3764] p-4 text-xs text-[#4B6384] dark:text-[#A3BBE0]">
                   Premi <strong>Esegui test</strong> per controllare DoH, leak IPv6 Dual-Stack e
-                  copertura Wildcard/LAN.
+                  copertura Wildcard.
                 </div>
               )}
             </section>
@@ -1182,7 +1182,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center">
                   <div className="rounded-2xl bg-white dark:bg-[#142646] p-3">
                     <p className="font-mono text-base font-bold tabular-nums text-[#0F1C2E] dark:text-white">
                       +{importDiff.newSources}
@@ -1200,12 +1200,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       +{importDiff.newAllowed}
                     </p>
                     <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">Consentiti</p>
-                  </div>
-                  <div className="rounded-2xl bg-white dark:bg-[#142646] p-3">
-                    <p className="font-mono text-base font-bold tabular-nums text-[#0F1C2E] dark:text-white">
-                      +{importDiff.newRedirections}
-                    </p>
-                    <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">Redirect DNS</p>
                   </div>
                 </div>
               </div>

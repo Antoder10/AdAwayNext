@@ -8,24 +8,17 @@ import {
   Home,
   KeyRound,
   ListFilter,
-  Plus,
   RefreshCw,
   Search,
   Server,
   Settings,
   Shield,
   Smartphone,
-  Trash2,
   Upload,
   Wifi
 } from 'lucide-react';
 import { SAVED_WIFI_NETWORKS, UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
-import {
-  getActiveRuleCount,
-  isValidDomainPattern,
-  isValidIpv4,
-  normalizeDomain
-} from '../engine/filterEngine';
+import { getActiveRuleCount } from '../engine/filterEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
 import type {
   AdAwayConfig,
@@ -59,8 +52,6 @@ interface OnePlusPhonePreviewProps {
   onOpenSection: (section: 'overview' | 'lists' | 'apps') => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
-  onAddRedirection: (host: string, ip: string) => void;
-  onDeleteRedirection: (id: string) => void;
   onExportFullBackup: () => void;
 }
 
@@ -95,20 +86,14 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onOpenSection,
   onUpdateWifiAutomation,
   onChangeUpstreamDns,
-  onAddRedirection,
-  onDeleteRedirection,
   onExportFullBackup
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
   const [logSubTab, setLogSubTab] = useState<'live' | 'stats'>('live');
-  const [listsSubTab, setListsSubTab] = useState<'sources' | 'lan'>('sources');
+  const [listsSubTab, setListsSubTab] = useState<'sources' | 'wildcard'>('sources');
   const [phoneWifiPickerOpen, setPhoneWifiPickerOpen] = useState(false);
   const [updatingLists, setUpdatingLists] = useState(false);
-
-  // Quick LAN DNS Redirect form on phone (Idea 05)
-  const [lanHostInput, setLanHostInput] = useState('');
-  const [lanIpInput, setLanIpInput] = useState('192.168.1.');
 
   // Interactive multi-duration pause timer state (Layout 01)
   const [pauseMinutes, setPauseMinutes] = useState<number>(0);
@@ -208,16 +193,6 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
     setUpdatingLists(true);
     onSyncSources();
     window.setTimeout(() => setUpdatingLists(false), 450);
-  };
-
-  const handlePhoneAddLan = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanHost = normalizeDomain(lanHostInput);
-    const cleanIp = lanIpInput.trim();
-    if (!isValidDomainPattern(cleanHost) || !isValidIpv4(cleanIp)) return;
-    onAddRedirection(cleanHost, cleanIp);
-    setLanHostInput('');
-    setLanIpInput('192.168.1.');
   };
 
   const pausePresets = [
@@ -855,7 +830,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 3: LISTE & REDIRECT LAN (Idea 05) */}
+                {/* TAB 3: LISTE & WILDCARD */}
                 {activeTab === 'lists' && (
                   <>
                     <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
@@ -872,101 +847,49 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setListsSubTab('lan')}
+                        onClick={() => setListsSubTab('wildcard')}
                         className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
-                          listsSubTab === 'lan'
+                          listsSubTab === 'wildcard'
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'text-[#A3BBE0] hover:text-white'
                         }`}
                       >
-                        LAN &amp; Wildcard ({config.redirections.length})
+                        Wildcard ({config.blacklist.filter((r) => r.host.startsWith('*.')).length})
                       </button>
                     </div>
 
-                    {listsSubTab === 'lan' ? (
-                      <>
-                        <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5">
-                          <h2 className="font-display text-[13px] font-semibold text-white">
-                            Redirect DNS LAN
+                    {listsSubTab === 'wildcard' ? (
+                      <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <h2 className="font-display text-[12px] font-semibold text-white">
+                            Regole Wildcard
                           </h2>
-                          <form onSubmit={handlePhoneAddLan} className="space-y-1.5">
-                            <input
-                              type="text"
-                              value={lanHostInput}
-                              onChange={(e) => setLanHostInput(e.target.value)}
-                              placeholder="nas.casa"
-                              aria-label="Dominio LAN locale"
-                              className="w-full px-3 py-1.5 rounded-full bg-[#0E1B33] text-[10px] font-mono text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-                            />
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={lanIpInput}
-                                onChange={(e) => setLanIpInput(e.target.value)}
-                                placeholder="192.168.1.50"
-                                aria-label="Indirizzo IP LAN"
-                                className="flex-1 min-w-0 px-3 py-1.5 rounded-full bg-[#0E1B33] text-[10px] font-mono text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-                              />
-                              <button
-                                type="submit"
-                                aria-label="Aggiungi redirect LAN"
-                                className="p-1.5 rounded-full bg-[#C7DDFE] text-[#0B1528] cursor-pointer shrink-0"
-                              >
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                          <span className="text-[9.5px] font-mono text-[#93C5FD]">
+                            {config.blacklist.filter((r) => r.host.startsWith('*.')).length} attive
+                          </span>
+                        </div>
+                        {config.blacklist
+                          .filter((r) => r.host.startsWith('*.'))
+                          .slice(0, 6)
+                          .map((rule) => (
+                            <div
+                              key={rule.id}
+                              className="rounded-[14px] bg-[#1E3764] px-2.5 py-2 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-[10px] font-mono text-[#FDA4AF] truncate">
+                                {rule.host}
+                              </span>
+                              <span className="text-[8.5px] font-mono text-[#A3BBE0]">BLOCK</span>
                             </div>
-                          </form>
-
-                          <div className="space-y-1.5 pt-1">
-                            {config.redirections.map((rd) => (
-                              <div
-                                key={rd.id}
-                                className="rounded-[14px] bg-[#1E3764] px-2.5 py-2 flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-[10px] font-mono text-white truncate">
-                                    {rd.host}
-                                  </p>
-                                  <p className="text-[9px] font-mono text-[#93C5FD]">→ {rd.ip}</p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteRedirection(rd.id)}
-                                  aria-label={`Rimuovi ${rd.host}`}
-                                  className="p-1 text-[#A3BBE0] hover:text-[#FB7185] cursor-pointer shrink-0"
-                                >
-                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-semibold text-white">
-                              Regole Wildcard
-                            </span>
-                            <span className="text-[9.5px] font-mono text-[#93C5FD]">
-                              {config.blacklist.filter((r) => r.host.startsWith('*.')).length} attive
-                            </span>
-                          </div>
-                          {config.blacklist
-                            .filter((r) => r.host.startsWith('*.'))
-                            .slice(0, 4)
-                            .map((rule) => (
-                              <div
-                                key={rule.id}
-                                className="rounded-[14px] bg-[#1E3764] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                              >
-                                <span className="text-[10px] font-mono text-[#FDA4AF] truncate">
-                                  {rule.host}
-                                </span>
-                                <span className="text-[8.5px] font-mono text-[#A3BBE0]">BLOCK</span>
-                              </div>
-                            ))}
-                        </div>
-                      </>
+                          ))}
+                        <button
+                          type="button"
+                          onClick={() => onOpenSection('lists')}
+                          className="w-full py-1.5 rounded-full bg-[#1E3764] hover:bg-[#27467C] text-[10px] font-semibold text-[#C7DDFE] cursor-pointer"
+                        >
+                          Gestisci wildcard in Liste →
+                        </button>
+                      </div>
                     ) : (
                       <>
                         <div className="rounded-[24px] bg-[#142646] p-4 space-y-3">

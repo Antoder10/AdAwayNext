@@ -242,7 +242,7 @@ export function parseFullBackupJson(
   return {
     ok: true,
     config: restored,
-    summary: `${restored.sources.length} sorgenti · ${restored.blacklist.length} bloccati · ${restored.whitelist.length} consentiti · ${restored.redirections.length} redirect LAN`
+    summary: `${restored.sources.length} sorgenti · ${restored.blacklist.length} bloccati · ${restored.whitelist.length} consentiti`
   };
 }
 
@@ -276,7 +276,7 @@ export function runDnsSecurityAudit(config: AdAwayConfig): DnsSecurityAuditResul
       id: 'block-mode',
       label: 'Risposta blocco tracker & Wildcard',
       status: config.sources.some((s) => s.enabled) ? 'ok' : 'warn',
-      detail: `${config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0 / ::'} · ${wildcardCount} regole wildcard + ${config.redirections.length} redirect LAN`
+      detail: `${config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0 / ::'} · ${wildcardCount} regole wildcard attive`
     },
     {
       id: 'home-wifi',

@@ -10,7 +10,6 @@ import {
 import {
   getActiveRuleCount,
   isValidDomainPattern,
-  isValidIpv4,
   isValidSourceUrl,
   normalizeDomain
 } from '../engine/filterEngine';
@@ -24,12 +23,10 @@ interface ListsViewProps {
   onSyncSources: () => void;
   onAddRule: (list: 'blacklist' | 'whitelist', host: string, note?: string) => void;
   onDeleteRule: (list: 'blacklist' | 'whitelist', id: string) => void;
-  onAddRedirection: (host: string, ip: string) => void;
-  onDeleteRedirection: (id: string) => void;
   onOpenImportSettings: () => void;
 }
 
-type ListTab = 'sources' | 'blacklist' | 'whitelist' | 'redirections';
+type ListTab = 'sources' | 'blacklist' | 'whitelist';
 
 export const ListsView: React.FC<ListsViewProps> = ({
   config,
@@ -39,8 +36,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
   onSyncSources,
   onAddRule,
   onDeleteRule,
-  onAddRedirection,
-  onDeleteRedirection,
   onOpenImportSettings
 }) => {
   const [activeTab, setActiveTab] = useState<ListTab>('sources');
@@ -56,11 +51,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [ruleNote, setRuleNote] = useState('');
   const [ruleError, setRuleError] = useState<string | null>(null);
   const [ruleSearch, setRuleSearch] = useState('');
-
-  // Redirection Form
-  const [redirHost, setRedirHost] = useState('');
-  const [redirIp, setRedirIp] = useState('192.168.1.50');
-  const [redirError, setRedirError] = useState<string | null>(null);
 
   const enabledSourcesCount = useMemo(
     () => config.sources.filter((s) => s.enabled).length,
@@ -127,22 +117,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setRuleNote('');
   };
 
-  const handleAddRedirSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const normalized = normalizeDomain(redirHost);
-    if (!isValidDomainPattern(normalized) || normalized.includes('*')) {
-      setRedirError('Inserisci un hostname esatto senza caratteri wildcard.');
-      return;
-    }
-    if (!isValidIpv4(redirIp.trim())) {
-      setRedirError('Inserisci un indirizzo IPv4 valido (es. 192.168.1.50).');
-      return;
-    }
-    setRedirError(null);
-    onAddRedirection(normalized, redirIp.trim());
-    setRedirHost('');
-  };
-
   return (
     <div className="space-y-6">
       {/* Header + Prominent Update Lists Primary CTA */}
@@ -152,8 +126,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             Liste e Sorgenti DNS
           </h1>
           <p className="mt-1 text-sm text-[#4B6384] dark:text-[#A3BBE0]">
-            Aggiorna le liste hosts attive e gestisci domini bloccati, consentiti e reindirizzamenti
-            DNS locali.
+            Aggiorna le liste hosts attive e gestisci domini bloccati e consentiti.
           </p>
         </div>
 
@@ -224,8 +197,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           [
             { id: 'sources', label: `Sorgenti (${config.sources.length})` },
             { id: 'blacklist', label: `Bloccati (${config.blacklist.length})` },
-            { id: 'whitelist', label: `Consentiti (${config.whitelist.length})` },
-            { id: 'redirections', label: `Redirect (${config.redirections.length})` }
+            { id: 'whitelist', label: `Consentiti (${config.whitelist.length})` }
           ] as { id: ListTab; label: string }[]
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -479,96 +451,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: REDIRECTIONS */}
-      {activeTab === 'redirections' && (
-        <div className="space-y-5">
-          <form
-            onSubmit={handleAddRedirSubmit}
-            noValidate
-            className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
-          >
-            <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
-              Reindirizzamento DNS locale (Host → IPv4)
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="md:col-span-6">
-                <label
-                  htmlFor="redir-host-input"
-                  className="block text-xs text-[#4B6384] dark:text-[#A3BBE0] mb-1.5"
-                >
-                  Hostname
-                </label>
-                <input
-                  id="redir-host-input"
-                  type="text"
-                  value={redirHost}
-                  onChange={(e) => setRedirHost(e.target.value)}
-                  placeholder="nas.casa.lan"
-                  className="w-full px-4 py-2.5 text-sm font-mono bg-[#F0F5FC] dark:bg-[#1E3764] rounded-2xl text-[#0F1C2E] dark:text-[#F1F5F9] placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
-                />
-              </div>
-              <div className="md:col-span-4">
-                <label
-                  htmlFor="redir-ip-input"
-                  className="block text-xs text-[#4B6384] dark:text-[#A3BBE0] mb-1.5"
-                >
-                  IPv4 destinazione
-                </label>
-                <input
-                  id="redir-ip-input"
-                  type="text"
-                  value={redirIp}
-                  onChange={(e) => setRedirIp(e.target.value)}
-                  placeholder="192.168.1.50"
-                  className="w-full px-4 py-2.5 text-sm font-mono bg-[#F0F5FC] dark:bg-[#1E3764] rounded-2xl text-[#0F1C2E] dark:text-[#F1F5F9] placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
-                />
-              </div>
-              <div className="md:col-span-2 flex items-end">
-                <button
-                  type="submit"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  Salva
-                </button>
-              </div>
-            </div>
-            {redirError && (
-              <p role="alert" className="text-xs text-[#E11D48] dark:text-[#FDA4AF]">
-                {redirError}
-              </p>
-            )}
-          </form>
-
-          <div className="bg-white dark:bg-[#142646] rounded-[26px] p-4 sm:p-5 space-y-2">
-            {config.redirections.map((redir) => (
-              <div
-                key={redir.id}
-                className="px-4 py-3 rounded-[18px] bg-[#F0F5FC] dark:bg-[#1E3764] flex items-center justify-between gap-4"
-              >
-                <div className="font-mono text-xs flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
-                    {redir.host}
-                  </span>
-                  <span className="text-[#4B6384] dark:text-[#8FB0DE]">→</span>
-                  <span className="text-[#2563EB] dark:text-[#93C5FD] tabular-nums">
-                    {redir.ip}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteRedirection(redir.id)}
-                  aria-label={`Rimuovi reindirizzamento ${redir.host}`}
-                  className="p-1.5 rounded-full text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#E11D48] dark:hover:text-[#FDA4AF] cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
           </div>
         </div>
       )}

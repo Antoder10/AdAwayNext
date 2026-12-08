@@ -4583,9 +4583,6 @@ class MainActivity : ComponentActivity() {
     private var wifiPickerSelection by mutableStateOf<Set<String>>(emptySet())
     private var showManualSsidField by mutableStateOf(false)
     private var wifiScanFeedback by mutableStateOf<String?>(null)
-    private var redirHostInput by mutableStateOf("")
-    private var redirIpInput by mutableStateOf("192.168.1.50")
-    private var redirFeedback by mutableStateOf<String?>(null)
     private var backupFeedback by mutableStateOf<String?>(null)
     private var dnsAuditRunning by mutableStateOf(false)
     private var dnsAuditMessage by mutableStateOf<String?>(null)
@@ -5774,83 +5771,6 @@ class MainActivity : ComponentActivity() {
                                                     Text("Blocca", fontWeight = FontWeight.SemiBold)
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-
-                                // Card Redirect DNS LAN & Regole Wildcard (Idea 05)
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Redirect DNS LAN (\${rulesSummary.redirections.size})",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SapphireOnSurface
-                                        )
-                                        Text(
-                                            text = "Mappa nomi locali verso IP della tua rete (es. nas.casa → 192.168.1.50).",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted
-                                        )
-                                        OutlinedTextField(
-                                            value = redirHostInput,
-                                            onValueChange = { redirHostInput = it },
-                                            singleLine = true,
-                                            label = { Text("Host locale (es. nas.casa)") },
-                                            shape = RoundedCornerShape(16.dp),
-                                            colors = sapphireTextFieldColors(),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            OutlinedTextField(
-                                                value = redirIpInput,
-                                                onValueChange = { redirIpInput = it },
-                                                singleLine = true,
-                                                label = { Text("IPv4 LAN") },
-                                                shape = RoundedCornerShape(16.dp),
-                                                colors = sapphireTextFieldColors(),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    if (HostsRepository.addRedirection(redirHostInput, redirIpInput)) {
-                                                        redirFeedback = "Salvato: \${redirHostInput.trim()} → \${redirIpInput.trim()}"
-                                                        redirHostInput = ""
-                                                    } else {
-                                                        redirFeedback = "Inserisci un hostname e un IPv4 validi."
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(999.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = SapphirePrimary,
-                                                    contentColor = Color.White
-                                                ),
-                                                modifier = Modifier.height(50.dp)
-                                            ) {
-                                                Text("Salva", fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
-                                        redirFeedback?.let { fb ->
-                                            StatusBanner(message = fb, isSuccess = fb.startsWith("Salvato"))
-                                        }
-                                        rulesSummary.redirections.forEach { (host, ip) ->
-                                            TonalInfoRow(
-                                                title = host,
-                                                subtitle = "→ \$ip",
-                                                trailing = "Rimuovi",
-                                                onClick = { HostsRepository.removeRedirection(host) }
-                                            )
                                         }
                                     }
                                 }

@@ -154,7 +154,7 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'ideas-1-3-5-native',
-      label: 'Statistiche Top Tracker, Automazione Wi-Fi Casa & Backup/LAN',
+      label: 'Statistiche Top Tracker, Automazione Wi-Fi Casa & Backup/Sicurezza',
       passed:
         byPath.has('app/src/main/java/com/nextshield/adblock/compat/WifiAutomationManager.kt') &&
         (byPath.get('app/src/main/java/com/nextshield/adblock/state/ProtectionStateStore.kt') ?? '').includes('topTrackers') &&
@@ -164,7 +164,7 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         mainKt.includes('Top Tracker Bloccati') &&
         mainKt.includes('Automazione Wi-Fi di Casa') &&
         mainKt.includes('ActivityResultContracts.CreateDocument("application/json")'),
-      detail: 'Grafico orario + Top Tracker, pausa automatica su Wi-Fi Casa (zero GPS via LAN Pi-hole), Redirect DNS LAN, export backup .json e test DoH/IPv6.'
+      detail: 'Grafico orario + Top Tracker, pausa automatica su Wi-Fi Casa (zero GPS via LAN Pi-hole), export backup .json e test DoH/IPv6.'
     },
     {
       id: 'junit-ci-coverage',

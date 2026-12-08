@@ -313,22 +313,6 @@ export default function App() {
     showToast('Liste hosts aggiornate e ricompilate con successo.');
   };
 
-  const handleAddRedirection = (host: string, ip: string) => {
-    const today = new Date().toISOString().slice(0, 10);
-    updateConfigAndLogs((prev) => ({
-      ...prev,
-      redirections: [{ id: `rd-${Date.now()}`, host, ip, addedAt: today }, ...prev.redirections]
-    }));
-    showToast(`Reindirizzamento ${host} → ${ip} salvato.`);
-  };
-
-  const handleDeleteRedirection = (id: string) => {
-    updateConfigAndLogs((prev) => ({
-      ...prev,
-      redirections: prev.redirections.filter((r) => r.id !== id)
-    }));
-  };
-
   const handleApplyImportBundle = (
     bundle: ParsedImportBundle,
     strategy: ImportMergeStrategy
@@ -712,8 +696,6 @@ export default function App() {
               onSyncSources={handleSyncSources}
               onAddRule={handleAddRule}
               onDeleteRule={handleDeleteRule}
-              onAddRedirection={handleAddRedirection}
-              onDeleteRedirection={handleDeleteRedirection}
               onOpenImportSettings={() => navigateTo('settings', 'import')}
             />
           )}
@@ -787,8 +769,6 @@ export default function App() {
             onOpenSection={(section) => navigateTo(section)}
             onUpdateWifiAutomation={handleUpdateWifiAutomation}
             onChangeUpstreamDns={handleChangeUpstreamDns}
-            onAddRedirection={handleAddRedirection}
-            onDeleteRedirection={handleDeleteRedirection}
             onExportFullBackup={handleExportJsonBackup}
           />
         </aside>
@@ -844,8 +824,6 @@ export default function App() {
               }}
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onChangeUpstreamDns={handleChangeUpstreamDns}
-              onAddRedirection={handleAddRedirection}
-              onDeleteRedirection={handleDeleteRedirection}
               onExportFullBackup={handleExportJsonBackup}
             />
           </aside>
