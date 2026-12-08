@@ -106,27 +106,34 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'pihole-autosync-workmanager',
-      label: 'Auto-Sync Pi-hole (v6/v5) con WorkManager & LAN HTTP',
+      label: 'Auto-Sync Pi-hole Crash-Safe (v6/v5, LAN TLS, Streaming)',
       passed:
         appGradle.includes('work-runtime-ktx') &&
         manifest.includes('network_security_config') &&
         byPath.has('app/src/main/res/xml/network_security_config.xml') &&
         byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('data class PiHoleSyncResult') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') ?? '').includes('useLines') &&
         !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('blockedHosts = blocked.toList()') &&
         !(byPath.get('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncManager.kt') ?? '').includes('allowedHosts = allowed.toList()') &&
+        (byPath.get('app/proguard-rules.pro') ?? '').includes('CoroutineWorker') &&
         byPath.has('app/src/main/java/com/nextshield/adblock/hosts/PiHoleSyncWorker.kt'),
-      detail: 'Sincronizzazione periodica in background dal tuo Pi-hole (LAN o Tailscale) senza riavvio VPN.'
+      detail: 'Streaming anti-OOM, diagnostica errori Pi-hole senza crash, TLS LAN e regole R8 WorkManager.'
     },
     {
       id: 'm3-nordic-sapphire-ui',
-      label: 'UI Compose Nordic Sapphire Material 3 Expressive',
+      label: 'UI Android 16 Edge-to-Edge, IME Padding & Adaptive Icon',
       passed:
         mainKt.includes('0xFF0B1528') &&
         mainKt.includes('0xFF142646') &&
+        mainKt.includes('SystemBarStyle.dark') &&
+        mainKt.includes('imePadding()') &&
         mainKt.includes('NavigationBar') &&
         mainKt.includes('Impostazioni') &&
+        manifest.includes('adjustResize') &&
+        byPath.has('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
-      detail: '4 tab native (Scudo, Liste con Aggiorna, App, Impostazioni con Pi-hole Auto-Sync & Import).'
+      detail: 'Barre scure edge-to-edge, tastiera IME sicura, zero troncamenti, Split Tunnel interattivo e icona adattiva.'
     },
     {
       id: 'junit-ci-coverage',

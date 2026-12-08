@@ -388,9 +388,18 @@ dependencies {
 -keep class com.nextshield.adblock.tile.AdAwayTileService { *; }
 -keep class com.nextshield.adblock.compat.VpnWatchdogReceiver { *; }
 
-# Motore regole e importazione AdAway / Pi-hole
+# Motore regole, Pi-hole Sync e WorkManager
 -keep class com.nextshield.adblock.hosts.** { *; }
 -keep class com.nextshield.adblock.state.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.Worker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
 # OkHttp / Okio R8 strict mode
 -dontwarn okhttp3.**
@@ -443,6 +452,62 @@ dependencies {
         android:fillColor="#FFFFFFFF"
         android:pathData="M12,2L4,5v6.09c0,5.05 3.41,9.76 8,10.91c4.59,-1.15 8,-5.86 8,-10.91V5L12,2zM10.94,15.54L7.4,12l1.41,-1.41l2.12,2.12l4.24,-4.24l1.41,1.41L10.94,15.54z" />
 </vector>
+`
+    },
+    {
+      path: 'app/src/main/res/drawable/ic_launcher_bg.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Sfondo Nordic Sapphire per icona adattiva Android 16 / ColorOS 16.',
+      content: `<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF0B1528"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#FF142646"
+        android:pathData="M54,14A40,40 0 1,1 53.99,14Z" />
+</vector>
+`
+    },
+    {
+      path: 'app/src/main/res/drawable/ic_launcher_fg.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Scudo blu cobalto centrato nella safe-zone 108dp per launcher OnePlus 15.',
+      content: `<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.1"
+        android:scaleY="2.1"
+        android:translateX="28.8"
+        android:translateY="28.8">
+        <path
+            android:fillColor="#FF3B82F6"
+            android:pathData="M12,2L4,5v6.09c0,5.05 3.41,9.76 8,10.91c4.59,-1.15 8,-5.86 8,-10.91V5L12,2z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M10.94,15.54L7.4,12l1.41,-1.41l2.12,2.12l4.24,-4.24l1.41,1.41L10.94,15.54z" />
+    </group>
+</vector>
+`
+    },
+    {
+      path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Icona adattiva nativa Android 16 (ColorOS 16 / OnePlus 15).',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_bg" />
+    <foreground android:drawable="@drawable/ic_launcher_fg" />
+</adaptive-icon>
 `
     },
     {
@@ -528,7 +593,7 @@ dependencies {
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
-        android:icon="@drawable/ic_shield_status"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
@@ -537,7 +602,8 @@ dependencies {
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -1728,6 +1794,7 @@ enum class ImportMergeMode { MERGE, REPLACE }
 object HostsImportManager {
 
     private val ipv4Regex = Regex("^(25[0-5]|2[0-4]\\\\d|1\\\\d\\\\d|[1-9]?\\\\d)(\\\\.(25[0-5]|2[0-4]\\\\d|1\\\\d\\\\d|[1-9]?\\\\d)){3}$")
+    private val whitespaceRegex = Regex("\\\\s+")
 
     fun parsePayload(rawContent: String): ImportedRuleBundle {
         val trimmed = rawContent.trim()
@@ -1823,6 +1890,39 @@ object HostsImportManager {
         )
     }
 
+    fun parseLineInto(
+        rawLine: String,
+        sources: MutableSet<String>,
+        blocked: MutableSet<String>,
+        allowed: MutableSet<String>,
+        redirects: MutableMap<String, String>
+    ) {
+        val line = rawLine.substringBefore('#').trim()
+        if (line.isEmpty() || line.startsWith("!")) return
+
+        if (isHttpUrl(line)) {
+            sources += line
+            return
+        }
+        if (line.startsWith("@@||")) {
+            normalizeHost(line.removePrefix("@@||").substringBefore('^').substringBefore('$'))?.let { allowed += it }
+            return
+        }
+        if (line.startsWith("||")) {
+            normalizeHost(line.removePrefix("||").substringBefore('^').substringBefore('$'))?.let { blocked += it }
+            return
+        }
+
+        val parts = line.split(whitespaceRegex)
+        if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::")) {
+            normalizeHost(parts[1])?.let { blocked += it }
+        } else if (parts.size >= 2 && ipv4Regex.matches(parts[0])) {
+            normalizeHost(parts[1])?.let { redirects[it] = parts[0] }
+        } else if (parts.size == 1) {
+            normalizeHost(parts[0])?.let { blocked += it }
+        }
+    }
+
     private fun parseTextLines(raw: String): ImportedRuleBundle {
         val sources = linkedSetOf<String>()
         val blocked = linkedSetOf<String>()
@@ -1830,30 +1930,7 @@ object HostsImportManager {
         val redirects = linkedMapOf<String, String>()
 
         raw.lineSequence().forEach { rawLine ->
-            val line = rawLine.substringBefore('#').trim()
-            if (line.isEmpty() || line.startsWith("!")) return@forEach
-
-            if (isHttpUrl(line)) {
-                sources += line
-                return@forEach
-            }
-            if (line.startsWith("@@||")) {
-                normalizeHost(line.removePrefix("@@||").substringBefore('^').substringBefore('$'))?.let { allowed += it }
-                return@forEach
-            }
-            if (line.startsWith("||")) {
-                normalizeHost(line.removePrefix("||").substringBefore('^').substringBefore('$'))?.let { blocked += it }
-                return@forEach
-            }
-
-            val parts = line.split(Regex("\\\\s+"))
-            if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::")) {
-                normalizeHost(parts[1])?.let { blocked += it }
-            } else if (parts.size >= 2 && ipv4Regex.matches(parts[0])) {
-                normalizeHost(parts[1])?.let { redirects[it] = parts[0] }
-            } else if (parts.size == 1) {
-                normalizeHost(parts[0])?.let { blocked += it }
-            }
+            parseLineInto(rawLine, sources, blocked, allowed, redirects)
         }
 
         val label = if (sources.isNotEmpty()) "Pi-hole Adlists" else "Lista Hosts / AdBlock"
@@ -1985,30 +2062,47 @@ object HostsRepository {
         val current = engineRef.get()
         val downloaded = linkedSetOf<String>()
         downloaded.addAll(current.blockedHosts)
+        val extraSources = linkedSetOf<String>()
+        val extraAllowed = linkedSetOf<String>()
+        val extraRedirects = linkedMapOf<String, String>()
+        var okSources = 0
+        val maxBlockedHosts = 250_000
 
         for (url in current.sourceUrls) {
+            if (downloaded.size >= maxBlockedHosts) break
             runCatching {
                 val req = Request.Builder().url(url).build()
                 syncClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
-                    val body = resp.body?.string().orEmpty()
-                    val parsed = HostsImportManager.parsePayload(body)
-                    downloaded.addAll(parsed.blockedHosts)
+                    val reader = resp.body?.charStream()?.buffered() ?: return@use
+                    reader.useLines { lines ->
+                        for (line in lines) {
+                            if (downloaded.size >= maxBlockedHosts) break
+                            HostsImportManager.parseLineInto(
+                                rawLine = line,
+                                sources = extraSources,
+                                blocked = downloaded,
+                                allowed = extraAllowed,
+                                redirects = extraRedirects
+                            )
+                        }
+                    }
+                    okSources++
                 }
             }
         }
 
         val updated = HostsRuleEngine(
             blockedHosts = downloaded,
-            allowedHosts = current.allowedHosts,
-            redirections = current.redirections,
+            allowedHosts = current.allowedHosts + extraAllowed,
+            redirections = current.redirections + extraRedirects,
             sourceUrls = current.sourceUrls
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
         persistRules(updated)
         ProtectionStateStore.setSyncMessage(
-            "Sincronizzate \${updated.sourceUrls.size} sorgenti · \${updated.totalRuleCount} regole attive"
+            "Aggiornate \$okSources/\${updated.sourceUrls.size} sorgenti · \${updated.totalRuleCount} regole attive"
         )
         updated.totalRuleCount
     }
@@ -2063,12 +2157,13 @@ object HostsRepository {
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Client nativo OkHttp per Auto-Sync diretto dal tuo Pi-hole (v6 REST API /api/lists + /api/domains, v5 api.php e URL personalizzati).',
+        'Client nativo OkHttp crash-safe per Auto-Sync Pi-hole (v6 REST API, v5 api.php, URL custom, supporto certificati LAN self-signed e normalizzazione /admin).',
       content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -2076,7 +2171,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.state.ProtectionStateStore
 import org.json.JSONObject
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 data class PiHoleSyncConfig(
     val enabled: Boolean = BuildConfig.PIHOLE_AUTO_SYNC,
@@ -2088,52 +2190,117 @@ data class PiHoleSyncConfig(
     val mergeMode: ImportMergeMode = ImportMergeMode.MERGE
 )
 
+data class PiHoleSyncResult(
+    val success: Boolean,
+    val message: String
+)
+
 object PiHoleSyncManager {
 
     private const val PREFS_NAME = "adaway_pihole_sync"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val standardClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val localLanClient: OkHttpClient by lazy {
+        runCatching {
+            val trustAll = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            val sslContext = SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+            }
+            OkHttpClient.Builder()
+                .sslSocketFactory(sslContext.socketFactory, trustAll)
+                .hostnameVerifier { _, _ -> true }
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .build()
+        }.getOrElse { standardClient }
+    }
 
     fun loadConfig(context: Context): PiHoleSyncConfig {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val mergeStr = prefs.getString("merge_mode", ImportMergeMode.MERGE.name)
-        return PiHoleSyncConfig(
-            enabled = prefs.getBoolean("enabled", BuildConfig.PIHOLE_AUTO_SYNC),
-            baseUrl = prefs.getString("base_url", BuildConfig.PIHOLE_BASE_URL).orEmpty().ifBlank { BuildConfig.PIHOLE_BASE_URL },
-            apiVersion = prefs.getString("api_version", BuildConfig.PIHOLE_API_VERSION).orEmpty().ifBlank { "v6" },
-            apiToken = prefs.getString("api_token", "").orEmpty(),
-            intervalHours = prefs.getInt("interval_hours", BuildConfig.PIHOLE_SYNC_INTERVAL_HOURS),
-            wifiOnly = prefs.getBoolean("wifi_only", BuildConfig.PIHOLE_WIFI_ONLY),
-            mergeMode = if (mergeStr == ImportMergeMode.REPLACE.name) ImportMergeMode.REPLACE else ImportMergeMode.MERGE
-        )
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val mergeStr = prefs.getString("merge_mode", ImportMergeMode.MERGE.name)
+            PiHoleSyncConfig(
+                enabled = prefs.getBoolean("enabled", BuildConfig.PIHOLE_AUTO_SYNC),
+                baseUrl = prefs.getString("base_url", BuildConfig.PIHOLE_BASE_URL).orEmpty().ifBlank { BuildConfig.PIHOLE_BASE_URL },
+                apiVersion = prefs.getString("api_version", BuildConfig.PIHOLE_API_VERSION).orEmpty().ifBlank { "v6" },
+                apiToken = prefs.getString("api_token", "").orEmpty(),
+                intervalHours = prefs.getInt("interval_hours", BuildConfig.PIHOLE_SYNC_INTERVAL_HOURS),
+                wifiOnly = prefs.getBoolean("wifi_only", BuildConfig.PIHOLE_WIFI_ONLY),
+                mergeMode = if (mergeStr == ImportMergeMode.REPLACE.name) ImportMergeMode.REPLACE else ImportMergeMode.MERGE
+            )
+        }.getOrElse { PiHoleSyncConfig() }
     }
 
     fun saveConfig(context: Context, config: PiHoleSyncConfig) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean("enabled", config.enabled)
-            .putString("base_url", normalizeBaseUrl(config.baseUrl))
-            .putString("api_version", config.apiVersion)
-            .putString("api_token", config.apiToken.trim())
-            .putInt("interval_hours", config.intervalHours)
-            .putBoolean("wifi_only", config.wifiOnly)
-            .putString("merge_mode", config.mergeMode.name)
-            .apply()
+        runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("enabled", config.enabled)
+                .putString("base_url", normalizeBaseUrl(config.baseUrl))
+                .putString("api_version", config.apiVersion)
+                .putString("api_token", config.apiToken.trim())
+                .putInt("interval_hours", config.intervalHours)
+                .putBoolean("wifi_only", config.wifiOnly)
+                .putString("merge_mode", config.mergeMode.name)
+                .apply()
+        }
     }
 
     fun normalizeBaseUrl(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
             trimmed
         } else {
             "http://\$trimmed"
         }
-        return withScheme.trimEnd('/')
+        var clean = withScheme.trimEnd('/')
+        if (clean.endsWith("/admin", ignoreCase = true)) {
+            clean = clean.dropLast(6).trimEnd('/')
+        }
+        if (clean.endsWith("/api", ignoreCase = true)) {
+            clean = clean.dropLast(4).trimEnd('/')
+        }
+        return clean
+    }
+
+    private fun isPrivateOrLocalHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "localhost" ||
+            h == "pi.hole" ||
+            h.endsWith(".local") ||
+            h.endsWith(".lan") ||
+            h.endsWith(".arpa") ||
+            h.startsWith("192.168.") ||
+            h.startsWith("10.") ||
+            h.startsWith("100.") ||
+            h.startsWith("172.16.") ||
+            h.startsWith("172.17.") ||
+            h.startsWith("172.18.") ||
+            h.startsWith("172.19.") ||
+            h.startsWith("172.2") ||
+            h.startsWith("172.30.") ||
+            h.startsWith("172.31.")
+    }
+
+    private fun clientForUrl(url: String): OkHttpClient {
+        val host = url.toHttpUrlOrNull()?.host.orEmpty()
+        return if (isPrivateOrLocalHost(host)) localLanClient else standardClient
     }
 
     fun parseV6ListsAndDomains(listsJson: String, domainsJson: String): ImportedRuleBundle {
@@ -2230,53 +2397,81 @@ object PiHoleSyncManager {
         )
     }
 
-    suspend fun syncNow(context: Context, overrideConfig: PiHoleSyncConfig? = null): Boolean =
+    suspend fun syncNow(context: Context, overrideConfig: PiHoleSyncConfig? = null): PiHoleSyncResult =
         withContext(Dispatchers.IO) {
-            HostsRepository.initialize(context.applicationContext)
-            val cfg = overrideConfig ?: loadConfig(context)
-            val base = normalizeBaseUrl(cfg.baseUrl)
-            if (base.isEmpty()) {
-                ProtectionStateStore.setSyncMessage("Configura prima l'indirizzo del tuo Pi-hole in Impostazioni.")
-                return@withContext false
-            }
+            try {
+                HostsRepository.initialize(context.applicationContext)
+                val cfg = overrideConfig ?: loadConfig(context)
+                val rawTarget = cfg.baseUrl.trim()
+                val base = if (cfg.apiVersion == "custom_url") {
+                    if (rawTarget.startsWith("http://", true) || rawTarget.startsWith("https://", true)) {
+                        rawTarget
+                    } else if (rawTarget.isNotEmpty()) {
+                        "http://\$rawTarget"
+                    } else {
+                        ""
+                    }
+                } else {
+                    normalizeBaseUrl(rawTarget)
+                }
 
-            val bundle: ImportedRuleBundle? = runCatching {
-                when (cfg.apiVersion) {
-                    "v6" -> fetchFromPiHoleV6(base, cfg.apiToken)
-                    "v5" -> fetchFromPiHoleV5(base, cfg.apiToken)
+                if (base.isEmpty() || base.toHttpUrlOrNull() == null) {
+                    val msg = "Indirizzo Pi-hole non valido. Esempio: http://192.168.1.10"
+                    ProtectionStateStore.setSyncMessage(msg)
+                    return@withContext PiHoleSyncResult(false, msg)
+                }
+
+                ProtectionStateStore.setSyncMessage("Connessione a Pi-hole (\$base)...")
+                val httpClient = clientForUrl(base)
+
+                val bundle: ImportedRuleBundle = when (cfg.apiVersion) {
+                    "v6" -> fetchFromPiHoleV6(httpClient, base, cfg.apiToken.trim())
+                    "v5" -> fetchFromPiHoleV5(httpClient, base, cfg.apiToken.trim())
                     else -> {
                         val req = Request.Builder().url(base).build()
-                        val body = client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP \${resp.code}")
+                        val body = httpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) error("Risposta HTTP \${resp.code}")
                             resp.body?.string().orEmpty()
                         }
                         HostsImportManager.parsePayload(body)
                     }
                 }
-            }.getOrNull()
 
-            if (bundle == null) {
-                ProtectionStateStore.setSyncMessage("Pi-hole non raggiungibile su \$base (riproverà al prossimo ciclo).")
-                return@withContext false
+                HostsRepository.applyImportedBundle(bundle, cfg.mergeMode)
+                ProtectionStateStore.setSyncMessage(
+                    "Pi-hole letto (\${bundle.sourceUrls.size} adlist, \${bundle.blockedHosts.size} bloccati). Scarico regole..."
+                )
+
+                val totalRules = runCatching { HostsRepository.syncEnabledSources() }
+                    .getOrElse { HostsRepository.currentEngine().totalRuleCount }
+
+                val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste, \${bundle.blockedHosts.size} domini · \$totalRules regole attive"
+                ProtectionStateStore.setSyncMessage(okMsg)
+                PiHoleSyncResult(true, okMsg)
+            } catch (t: Throwable) {
+                val friendly = when (t) {
+                    is UnknownHostException -> "Host Pi-hole non trovato: usa l'IP locale (es. http://192.168.1.10)"
+                    is SocketTimeoutException -> "Timeout connessione Pi-hole: verifica Wi-Fi / LAN o Tailscale"
+                    else -> "Errore sync Pi-hole: \${t.message ?: t.javaClass.simpleName}"
+                }
+                ProtectionStateStore.setSyncMessage(friendly)
+                PiHoleSyncResult(false, friendly)
             }
-
-            HostsRepository.applyImportedBundle(bundle, cfg.mergeMode)
-            HostsRepository.syncEnabledSources()
-            ProtectionStateStore.setSyncMessage(
-                "Auto-Sync Pi-hole completato: \${bundle.sourceUrls.size} liste, \${bundle.blockedHosts.size} bloccati"
-            )
-            true
         }
 
-    private fun fetchFromPiHoleV6(baseUrl: String, password: String): ImportedRuleBundle {
+    private fun fetchFromPiHoleV6(httpClient: OkHttpClient, baseUrl: String, password: String): ImportedRuleBundle {
         var sid: String? = null
         if (password.isNotBlank()) {
             val authBody = JSONObject().put("password", password).toString().toRequestBody(JSON_MEDIA)
             val authReq = Request.Builder().url("\$baseUrl/api/auth").post(authBody).build()
-            client.newCall(authReq).execute().use { resp ->
+            httpClient.newCall(authReq).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    error("Password Pi-hole v6 non valida (HTTP \${resp.code})")
+                }
                 if (resp.isSuccessful) {
-                    val root = JSONObject(resp.body?.string().orEmpty())
-                    sid = root.optJSONObject("session")?.optString("sid", "")?.ifBlank { null }
+                    val raw = resp.body?.string().orEmpty()
+                    val root = runCatching { JSONObject(raw) }.getOrNull()
+                    sid = root?.optJSONObject("session")?.optString("sid", "")?.ifBlank { null }
                 }
             }
         }
@@ -2285,7 +2480,10 @@ object PiHoleSyncManager {
             val listsReq = Request.Builder().url("\$baseUrl/api/lists").apply {
                 sid?.let { header("sid", it) }
             }.build()
-            val listsJson = client.newCall(listsReq).execute().use { resp ->
+            val listsJson = httpClient.newCall(listsReq).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    error("Autenticazione richiesta da Pi-hole v6: inserisci App Password (HTTP \${resp.code})")
+                }
                 if (!resp.isSuccessful) error("Pi-hole /api/lists HTTP \${resp.code}")
                 resp.body?.string().orEmpty()
             }
@@ -2293,7 +2491,7 @@ object PiHoleSyncManager {
             val domainsReq = Request.Builder().url("\$baseUrl/api/domains").apply {
                 sid?.let { header("sid", it) }
             }.build()
-            val domainsJson = client.newCall(domainsReq).execute().use { resp ->
+            val domainsJson = httpClient.newCall(domainsReq).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else "{}"
             }
 
@@ -2306,16 +2504,19 @@ object PiHoleSyncManager {
                         .delete()
                         .header("sid", activeSid)
                         .build()
-                    client.newCall(logoutReq).execute().close()
+                    httpClient.newCall(logoutReq).execute().close()
                 }
             }
         }
     }
 
-    private fun fetchFromPiHoleV5(baseUrl: String, token: String): ImportedRuleBundle {
+    private fun fetchFromPiHoleV5(httpClient: OkHttpClient, baseUrl: String, token: String): ImportedRuleBundle {
         val suffix = if (token.isNotBlank()) "&auth=\$token" else ""
         val req = Request.Builder().url("\$baseUrl/admin/api.php?list=all\$suffix").build()
-        val body = client.newCall(req).execute().use { resp ->
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 401 || resp.code == 403) {
+                error("Token Pi-hole v5 non valido (HTTP \${resp.code})")
+            }
             if (!resp.isSuccessful) error("Pi-hole v5 HTTP \${resp.code}")
             resp.body?.string().orEmpty()
         }
@@ -2348,38 +2549,44 @@ class PiHoleSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val config = PiHoleSyncManager.loadConfig(applicationContext)
-        if (!config.enabled) return Result.success()
-        val synced = PiHoleSyncManager.syncNow(applicationContext, config)
-        return if (synced) Result.success() else Result.retry()
+        return try {
+            val config = PiHoleSyncManager.loadConfig(applicationContext)
+            if (!config.enabled) return Result.success()
+            val result = PiHoleSyncManager.syncNow(applicationContext, config)
+            if (result.success) Result.success() else Result.retry()
+        } catch (_: Throwable) {
+            Result.retry()
+        }
     }
 
     companion object {
         private const val WORK_NAME = "adaway_pihole_autosync"
 
         fun scheduleOrCancel(context: Context, config: PiHoleSyncConfig) {
-            val workManager = WorkManager.getInstance(context.applicationContext)
-            if (!config.enabled || config.baseUrl.isBlank()) {
-                workManager.cancelUniqueWork(WORK_NAME)
-                return
-            }
+            runCatching {
+                val workManager = WorkManager.getInstance(context.applicationContext)
+                if (!config.enabled || config.baseUrl.isBlank()) {
+                    workManager.cancelUniqueWork(WORK_NAME)
+                    return
+                }
 
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(
-                    if (config.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(
+                        if (config.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+                    )
+                    .build()
+
+                val interval = config.intervalHours.coerceAtLeast(1).toLong()
+                val request = PeriodicWorkRequestBuilder<PiHoleSyncWorker>(interval, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .build()
+
+                workManager.enqueueUniquePeriodicWork(
+                    WORK_NAME,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    request
                 )
-                .build()
-
-            val interval = config.intervalHours.coerceAtLeast(1).toLong()
-            val request = PeriodicWorkRequestBuilder<PiHoleSyncWorker>(interval, TimeUnit.HOURS)
-                .setConstraints(constraints)
-                .build()
-
-            workManager.enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request
-            )
+            }
         }
     }
 }
@@ -2709,7 +2916,7 @@ class AdAwayTileService : TileService() {
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'UI Jetpack Compose Material 3 Expressive (Nordic Sapphire Stile 02) a 4 schede: Scudo pulito, Liste + Import AdAway/Pi-hole nativo, App Split Tunnel e Sistema ColorOS 16.',
+        'UI Jetpack Compose Material 3 Expressive (Nordic Sapphire Stile 02) per OnePlus 15 / Android 16: barre edge-to-edge scure, imePadding, zero wrapping, Split Tunnel interattivo e diagnostica Pi-hole live.',
       content: `package com.nextshield.adblock.ui
 
 import android.Manifest
@@ -2719,25 +2926,32 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -2745,16 +2959,16 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -2762,12 +2976,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
@@ -2780,22 +3001,43 @@ import com.nextshield.adblock.hosts.PiHoleSyncWorker
 import com.nextshield.adblock.proxy.LocalProxyService
 import com.nextshield.adblock.state.ProtectionStateStore
 import com.nextshield.adblock.vpn.AdAwayVpnService
+import java.net.URI
+import java.text.NumberFormat
+import java.util.Locale
 
 private val SapphireCanvas = Color(0xFF0B1528)
+private val SapphireNavBar = Color(0xFF0E1B33)
 private val SapphireContainer = Color(0xFF142646)
 private val SapphireContainerHigh = Color(0xFF1E3764)
+private val SapphireInputBg = Color(0xFF0E1B33)
+private val SapphireBorder = Color(0xFF2D4B82)
 private val SapphirePrimary = Color(0xFF3B82F6)
 private val SapphirePillActive = Color(0xFFC7DDFE)
 private val SapphireOnSurface = Color(0xFFF1F5F9)
 private val SapphireMuted = Color(0xFFA3BBE0)
+private val SapphireSuccessBg = Color(0xFF0E3335)
+private val SapphireSuccessText = Color(0xFF6EE7B7)
+private val SapphireErrorBg = Color(0xFF3A1B2E)
+private val SapphireErrorText = Color(0xFFFDA4AF)
 
-@OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
+
+    private val knownSplitTunnelApps: List<Pair<String, String>> = ${
+      config.apps.length === 0
+        ? 'emptyList()'
+        : `listOf(\n${config.apps
+            .map((a) => `        "${a.packageName.replace(/"/g, '\\"')}" to "${a.appName.replace(/"/g, '\\"')}"`)
+            .join(',\n')}\n    )`
+    }
 
     private var selectedMode by mutableStateOf(BuildConfig.DEFAULT_ENGINE_MODE)
     private var selectedTab by mutableIntStateOf(0)
     private var importMode by mutableStateOf(ImportMergeMode.MERGE)
-    private var isSyncing by mutableStateOf(false)
+    private var isSyncingLists by mutableStateOf(false)
+    private var isSyncingPiHole by mutableStateOf(false)
+    private var showPiHoleToken by mutableStateOf(false)
+    private var piHoleStatusText by mutableStateOf<String?>(null)
+    private var piHoleStatusOk by mutableStateOf(true)
     private var piHoleConfig by mutableStateOf(PiHoleSyncConfig())
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -2814,17 +3056,28 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { content ->
-                HostsRepository.importFromPayload(content, importMode)
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.onSuccess { content ->
+                    if (!content.isNullOrBlank()) {
+                        HostsRepository.importFromPayload(content, importMode)
+                    } else {
+                        ProtectionStateStore.setSyncMessage("File vuoto o non leggibile.")
+                    }
+                }.onFailure { err ->
+                    ProtectionStateStore.setSyncMessage("Errore lettura file: \${err.message ?: "sconosciuto"}")
+                }
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         HostsRepository.initialize(applicationContext)
         piHoleConfig = PiHoleSyncManager.loadConfig(applicationContext)
         PiHoleSyncWorker.scheduleOrCancel(applicationContext, piHoleConfig)
@@ -2839,6 +3092,7 @@ class MainActivity : ComponentActivity() {
             background = SapphireCanvas,
             surface = SapphireContainer,
             surfaceVariant = SapphireContainerHigh,
+            outline = SapphireBorder,
             onBackground = SapphireOnSurface,
             onSurface = SapphireOnSurface,
             onSurfaceVariant = SapphireMuted
@@ -2848,13 +3102,21 @@ class MainActivity : ComponentActivity() {
             val liveState by ProtectionStateStore.state.collectAsStateWithLifecycle()
             val rulesSummary by HostsRepository.summary.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
+            val scrollState = rememberScrollState()
+
+            LaunchedEffect(selectedTab) {
+                scrollState.scrollTo(0)
+            }
 
             MaterialTheme(colorScheme = nordicSapphireScheme) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = SapphireCanvas,
                     bottomBar = {
-                        NavigationBar(containerColor = Color(0xFF0E1B33)) {
+                        NavigationBar(
+                            containerColor = SapphireNavBar,
+                            tonalElevation = 0.dp
+                        ) {
                             val items = listOf(
                                 Triple(0, "Scudo", R.drawable.ic_shield_status),
                                 Triple(1, "Liste", R.drawable.ic_nav_lists),
@@ -2868,14 +3130,23 @@ class MainActivity : ComponentActivity() {
                                     icon = {
                                         Icon(
                                             painter = painterResource(iconRes),
-                                            contentDescription = label
+                                            contentDescription = label,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     },
-                                    label = { Text(label) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = SapphireOnSurface,
+                                        selectedIconColor = SapphireCanvas,
                                         selectedTextColor = SapphireOnSurface,
-                                        indicatorColor = SapphireContainerHigh,
+                                        indicatorColor = SapphirePillActive,
                                         unselectedIconColor = SapphireMuted,
                                         unselectedTextColor = SapphireMuted
                                     )
@@ -2888,101 +3159,112 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .imePadding()
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Top Material 3 Expressive Header with Master Switch
+                        // Header Nordic Sapphire Material 3 Expressive
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "AdAway Next",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = SapphireOnSurface
-                                )
-                                Text(
-                                    text = "\${deviceStatus.manufacturer} \${deviceStatus.model} · API \${deviceStatus.apiLevel}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SapphireMuted
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(SapphirePrimary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_shield_status),
+                                        contentDescription = "AdAway Next",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AdAway Next",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SapphireOnSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "\${deviceStatus.manufacturer} \${deviceStatus.model} · API \${deviceStatus.apiLevel}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SapphireMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Switch(
                                 checked = liveState.active,
                                 onCheckedChange = { toggleProtection(liveState.active) },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = SapphirePillActive,
+                                    checkedThumbColor = Color.White,
                                     checkedTrackColor = SapphirePrimary,
                                     uncheckedThumbColor = SapphireMuted,
-                                    uncheckedTrackColor = SapphireContainerHigh
+                                    uncheckedTrackColor = SapphireContainerHigh,
+                                    uncheckedBorderColor = SapphireBorder
                                 )
                             )
                         }
 
                         when (selectedTab) {
                             0 -> {
-                                // Tab Scudo — Pulito (Stile 02 Material 3 Expressive, senza blocco Import in Home)
+                                // Tab Scudo — Home pulita
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         Text(
                                             text = if (liveState.active) "Protezione DNS Attiva" else "Protezione in Pausa",
                                             style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
 
-                                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                            SegmentedButton(
-                                                selected = selectedMode == "vpn",
-                                                onClick = { selectedMode = "vpn" },
-                                                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                                colors = SegmentedButtonDefaults.colors(
-                                                    activeContainerColor = SapphirePillActive,
-                                                    activeContentColor = SapphireCanvas,
-                                                    inactiveContainerColor = SapphireContainerHigh,
-                                                    inactiveContentColor = SapphireOnSurface
-                                                )
-                                            ) { Text("VPN Locale (API 36)") }
-
-                                            SegmentedButton(
-                                                selected = selectedMode == "proxy",
-                                                onClick = { selectedMode = "proxy" },
-                                                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                                colors = SegmentedButtonDefaults.colors(
-                                                    activeContainerColor = SapphirePillActive,
-                                                    activeContentColor = SapphireCanvas,
-                                                    inactiveContainerColor = SapphireContainerHigh,
-                                                    inactiveContentColor = SapphireOnSurface
-                                                )
-                                            ) { Text("Proxy :\${BuildConfig.LOCAL_PROXY_PORT}") }
-                                        }
+                                        ExpressivePillSelector(
+                                            options = listOf(
+                                                "vpn" to "VPN API 36",
+                                                "proxy" to "Proxy :\${BuildConfig.LOCAL_PROXY_PORT}"
+                                            ),
+                                            selected = selectedMode,
+                                            onSelect = { selectedMode = it }
+                                        )
 
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             StatChip(
-                                                value = rulesSummary.totalRules.toString(),
+                                                value = formatCompactNumber(rulesSummary.totalRules),
                                                 label = "Regole",
                                                 modifier = Modifier.weight(1f)
                                             )
                                             StatChip(
-                                                value = liveState.blockedCount.toString(),
+                                                value = formatCompactNumber(liveState.blockedCount.toInt()),
                                                 label = "Bloccati",
                                                 modifier = Modifier.weight(1f)
                                             )
                                             StatChip(
-                                                value = liveState.allowedCount.toString(),
+                                                value = formatCompactNumber(liveState.allowedCount.toInt()),
                                                 label = "Consentiti",
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -2991,34 +3273,44 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
                                             text = "Split Tunnel & ColorOS 16",
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         TonalInfoRow(
                                             title = "\${rulesSummary.bypassedPackages.size} app escluse dal tunnel",
-                                            trailing = "Gestisci"
+                                            subtitle = "OTA ColorOS, Android Auto e app bancarie",
+                                            trailing = "Gestisci",
+                                            onClick = { selectedTab = 2 }
                                         )
                                         TonalInfoRow(
                                             title = if (deviceStatus.isIgnoringBatteryOptimizations) {
                                                 "Watchdog batteria attivo"
                                             } else {
-                                                "Ottimizzazione batteria da escludere"
+                                                "Ottimizzazione batteria"
                                             },
-                                            trailing = if (deviceStatus.isIgnoringBatteryOptimizations) "OK" else "Configura"
+                                            subtitle = if (deviceStatus.isIgnoringBatteryOptimizations) {
+                                                "Escluso dal risparmio energetico ColorOS"
+                                            } else {
+                                                "Tocca per consentire esecuzione in background"
+                                            },
+                                            trailing = if (deviceStatus.isIgnoringBatteryOptimizations) "OK" else "Apri",
+                                            onClick = { ColorOsCompatManager.openBatteryWhitelistSettings(this@MainActivity) }
                                         )
                                         liveState.lastBlockedDomain?.let { lastHost ->
                                             TonalInfoRow(
-                                                title = "Ultimo blocco: \$lastHost",
+                                                title = lastHost,
+                                                subtitle = "Ultimo dominio bloccato",
                                                 trailing = "DNS"
                                             )
                                         }
@@ -3027,107 +3319,174 @@ class MainActivity : ComponentActivity() {
                             }
 
                             1 -> {
-                                // Tab Liste — Aggiornamento Liste + Sorgenti attive (Import spostato in Impostazioni)
+                                // Tab Liste — Aggiorna liste + Sorgenti attive
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
                                             text = "Aggiornamento Liste",
                                             style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "Scarica e ricompila le \${rulesSummary.sourceUrls.size} liste hosts attive senza interrompere la VPN.",
+                                            text = "Scarica in streaming le \${rulesSummary.sourceUrls.size} liste hosts attive senza interrompere la VPN.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
 
                                         Button(
                                             onClick = {
-                                                if (!isSyncing) {
-                                                    isSyncing = true
+                                                if (!isSyncingLists) {
+                                                    isSyncingLists = true
                                                     coroutineScope.launch {
-                                                        HostsRepository.syncEnabledSources()
-                                                        isSyncing = false
+                                                        try {
+                                                            HostsRepository.syncEnabledSources()
+                                                        } catch (t: Throwable) {
+                                                            ProtectionStateStore.setSyncMessage(
+                                                                "Errore aggiornamento liste: \${t.message ?: "controlla la rete"}"
+                                                            )
+                                                        } finally {
+                                                            isSyncingLists = false
+                                                        }
                                                     }
                                                 }
                                             },
+                                            enabled = !isSyncingLists,
                                             shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SapphirePrimary,
+                                                contentColor = Color.White,
+                                                disabledContainerColor = SapphirePrimary.copy(alpha = 0.6f),
+                                                disabledContentColor = Color.White
+                                            ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(50.dp)
                                         ) {
-                                            Text(
-                                                if (isSyncing) {
-                                                    "Aggiornamento liste..."
-                                                } else {
-                                                    "Aggiorna liste ora"
-                                                },
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                            if (isSyncingLists) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = Color.White
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text("Aggiornamento liste...", fontWeight = FontWeight.SemiBold)
+                                            } else {
+                                                Text("Aggiorna liste ora", fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
 
                                         liveState.lastSyncMessage?.let { msg ->
-                                            Text(
-                                                text = msg,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SapphirePillActive
-                                            )
+                                            StatusBanner(message = msg, isSuccess = !msg.startsWith("Errore"))
                                         }
                                     }
                                 }
 
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
+                                        modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
                                             text = "Sorgenti attive (\${rulesSummary.sourceUrls.size})",
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         rulesSummary.sourceUrls.forEach { url ->
-                                            TonalInfoRow(title = url, trailing = "Attiva")
+                                            TonalInfoRow(
+                                                title = friendlySourceName(url),
+                                                subtitle = url,
+                                                trailing = "Attiva"
+                                            )
                                         }
                                     }
                                 }
                             }
 
                             2 -> {
-                                // Tab App — Split Tunnel
+                                // Tab App — Split Tunnel interattivo
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
+                                        modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
                                             text = "App in Split Tunnel (\${rulesSummary.bypassedPackages.size})",
                                             style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "Queste app bypassano VpnService per compatibilità con OTA ColorOS 16, Android Auto e app bancarie.",
+                                            text = "Attiva lo switch per escludere un'app dalla VPN (OTA ColorOS, Android Auto, app bancarie).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
+                                        val allPackages = linkedMapOf<String, String>()
+                                        knownSplitTunnelApps.forEach { (pkg, name) -> allPackages[pkg] = name }
                                         rulesSummary.bypassedPackages.forEach { pkg ->
-                                            TonalInfoRow(title = pkg, trailing = "Bypass")
+                                            if (!allPackages.containsKey(pkg)) allPackages[pkg] = pkg
+                                        }
+
+                                        allPackages.forEach { (pkg, label) ->
+                                            val bypassed = rulesSummary.bypassedPackages.contains(pkg)
+                                            Surface(
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = SapphireContainerHigh,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = SapphireOnSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = pkg,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = SapphireMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Switch(
+                                                        checked = bypassed,
+                                                        onCheckedChange = { HostsRepository.togglePackageBypass(pkg) },
+                                                        colors = SwitchDefaults.colors(
+                                                            checkedThumbColor = Color.White,
+                                                            checkedTrackColor = SapphirePrimary,
+                                                            uncheckedThumbColor = SapphireMuted,
+                                                            uncheckedTrackColor = SapphireContainer,
+                                                            uncheckedBorderColor = SapphireBorder
+                                                        )
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3136,24 +3495,25 @@ class MainActivity : ComponentActivity() {
                             else -> {
                                 // Tab Impostazioni — Auto-Sync Pi-hole + Centro Importazione + ColorOS 16
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
+                                        modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = "Auto-Sync Pi-hole",
                                                     style = MaterialTheme.typography.titleLarge,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
                                                 )
                                                 Text(
                                                     text = "Legge adlist e domini dal tuo Pi-hole ogni \${piHoleConfig.intervalHours}h",
@@ -3170,10 +3530,11 @@ class MainActivity : ComponentActivity() {
                                                     PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updated)
                                                 },
                                                 colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = SapphirePillActive,
+                                                    checkedThumbColor = Color.White,
                                                     checkedTrackColor = SapphirePrimary,
                                                     uncheckedThumbColor = SapphireMuted,
-                                                    uncheckedTrackColor = SapphireContainerHigh
+                                                    uncheckedTrackColor = SapphireContainerHigh,
+                                                    uncheckedBorderColor = SapphireBorder
                                                 )
                                             )
                                         }
@@ -3181,74 +3542,178 @@ class MainActivity : ComponentActivity() {
                                         OutlinedTextField(
                                             value = piHoleConfig.baseUrl,
                                             onValueChange = { piHoleConfig = piHoleConfig.copy(baseUrl = it) },
-                                            label = { Text("Indirizzo Pi-hole (es. http://192.168.1.10)") },
+                                            label = { Text("Indirizzo Pi-hole", maxLines = 1) },
+                                            placeholder = { Text("http://192.168.1.10", color = SapphireMuted) },
                                             singleLine = true,
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = sapphireTextFieldColors(),
                                             modifier = Modifier.fillMaxWidth()
                                         )
 
                                         OutlinedTextField(
                                             value = piHoleConfig.apiToken,
                                             onValueChange = { piHoleConfig = piHoleConfig.copy(apiToken = it) },
-                                            label = { Text("App Password Pi-hole v6 / Token v5") },
+                                            label = { Text("App Password v6 / Token v5", maxLines = 1) },
                                             singleLine = true,
+                                            visualTransformation = if (showPiHoleToken) {
+                                                VisualTransformation.None
+                                            } else {
+                                                PasswordVisualTransformation()
+                                            },
+                                            trailingIcon = {
+                                                TextButton(onClick = { showPiHoleToken = !showPiHoleToken }) {
+                                                    Text(
+                                                        text = if (showPiHoleToken) "Nascondi" else "Mostra",
+                                                        fontSize = 12.sp,
+                                                        color = SapphirePillActive
+                                                    )
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = sapphireTextFieldColors(),
                                             modifier = Modifier.fillMaxWidth()
                                         )
 
-                                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                            listOf("v6" to "v6 API", "v5" to "v5 API", "custom_url" to "URL").forEachIndexed { idx, (code, label) ->
-                                                SegmentedButton(
-                                                    selected = piHoleConfig.apiVersion == code,
-                                                    onClick = { piHoleConfig = piHoleConfig.copy(apiVersion = code) },
-                                                    shape = SegmentedButtonDefaults.itemShape(idx, 3),
-                                                    colors = SegmentedButtonDefaults.colors(
-                                                        activeContainerColor = SapphirePillActive,
-                                                        activeContentColor = SapphireCanvas,
-                                                        inactiveContainerColor = SapphireContainerHigh,
-                                                        inactiveContentColor = SapphireOnSurface
+                                        ExpressivePillSelector(
+                                            options = listOf(
+                                                "v6" to "v6 API",
+                                                "v5" to "v5 API",
+                                                "custom_url" to "URL"
+                                            ),
+                                            selected = piHoleConfig.apiVersion,
+                                            onSelect = { piHoleConfig = piHoleConfig.copy(apiVersion = it) }
+                                        )
+
+                                        ExpressivePillSelector(
+                                            options = listOf(6 to "6h", 12 to "12h", 24 to "24h", 72 to "72h"),
+                                            selected = piHoleConfig.intervalHours,
+                                            onSelect = { hours ->
+                                                val updated = piHoleConfig.copy(intervalHours = hours)
+                                                piHoleConfig = updated
+                                                PiHoleSyncManager.saveConfig(this@MainActivity, updated)
+                                                PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updated)
+                                            }
+                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Solo su Wi-Fi / LAN",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SapphireOnSurface
                                                     )
-                                                ) { Text(label) }
+                                                    Text(
+                                                        text = "Disattiva se usi Tailscale o WireGuard in 5G",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SapphireMuted
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = piHoleConfig.wifiOnly,
+                                                    onCheckedChange = { wifiOnly ->
+                                                        val updated = piHoleConfig.copy(wifiOnly = wifiOnly)
+                                                        piHoleConfig = updated
+                                                        PiHoleSyncManager.saveConfig(this@MainActivity, updated)
+                                                        PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updated)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color.White,
+                                                        checkedTrackColor = SapphirePrimary,
+                                                        uncheckedThumbColor = SapphireMuted,
+                                                        uncheckedTrackColor = SapphireContainer,
+                                                        uncheckedBorderColor = SapphireBorder
+                                                    )
+                                                )
                                             }
                                         }
 
                                         Button(
                                             onClick = {
-                                                PiHoleSyncManager.saveConfig(this@MainActivity, piHoleConfig)
-                                                PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, piHoleConfig)
-                                                if (!isSyncing) {
-                                                    isSyncing = true
+                                                if (!isSyncingPiHole) {
+                                                    val cfgSnapshot = piHoleConfig.copy(
+                                                        baseUrl = piHoleConfig.baseUrl.trim(),
+                                                        apiToken = piHoleConfig.apiToken.trim()
+                                                    )
+                                                    piHoleConfig = cfgSnapshot
+                                                    PiHoleSyncManager.saveConfig(this@MainActivity, cfgSnapshot)
+                                                    PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, cfgSnapshot)
+                                                    isSyncingPiHole = true
+                                                    piHoleStatusText = "Connessione al Pi-hole in corso..."
+                                                    piHoleStatusOk = true
                                                     coroutineScope.launch {
-                                                        PiHoleSyncManager.syncNow(this@MainActivity, piHoleConfig)
-                                                        isSyncing = false
+                                                        try {
+                                                            val res = PiHoleSyncManager.syncNow(
+                                                                this@MainActivity,
+                                                                cfgSnapshot
+                                                            )
+                                                            piHoleStatusOk = res.success
+                                                            piHoleStatusText = res.message
+                                                        } catch (t: Throwable) {
+                                                            piHoleStatusOk = false
+                                                            piHoleStatusText = "Errore imprevisto: \${t.message ?: t.javaClass.simpleName}"
+                                                        } finally {
+                                                            isSyncingPiHole = false
+                                                        }
                                                     }
                                                 }
                                             },
+                                            enabled = !isSyncingPiHole,
                                             shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SapphirePrimary,
+                                                contentColor = Color.White,
+                                                disabledContainerColor = SapphirePrimary.copy(alpha = 0.6f),
+                                                disabledContentColor = Color.White
+                                            ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(48.dp)
+                                                .height(50.dp)
                                         ) {
-                                            Text(
-                                                if (isSyncing) "Sincronizzazione Pi-hole..." else "Salva e sincronizza Pi-hole",
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                            if (isSyncingPiHole) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = Color.White
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text("Sincronizzazione Pi-hole...", fontWeight = FontWeight.SemiBold)
+                                            } else {
+                                                Text("Salva e sincronizza Pi-hole", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+
+                                        piHoleStatusText?.let { status ->
+                                            StatusBanner(message = status, isSuccess = piHoleStatusOk)
                                         }
                                     }
                                 }
 
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
+                                        modifier = Modifier.padding(18.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
                                             text = "Centro Importazione",
                                             style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         Text(
                                             text = "Importa backup AdAway (.json), Pi-hole Teleporter / adlists.list / blacklist.txt o file hosts.",
@@ -3256,91 +3721,178 @@ class MainActivity : ComponentActivity() {
                                             color = SapphireMuted
                                         )
 
-                                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                            SegmentedButton(
-                                                selected = importMode == ImportMergeMode.MERGE,
-                                                onClick = { importMode = ImportMergeMode.MERGE },
-                                                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                                colors = SegmentedButtonDefaults.colors(
-                                                    activeContainerColor = SapphirePillActive,
-                                                    activeContentColor = SapphireCanvas,
-                                                    inactiveContainerColor = SapphireContainerHigh,
-                                                    inactiveContentColor = SapphireOnSurface
-                                                )
-                                            ) { Text("Unisci (Merge)") }
-
-                                            SegmentedButton(
-                                                selected = importMode == ImportMergeMode.REPLACE,
-                                                onClick = { importMode = ImportMergeMode.REPLACE },
-                                                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                                colors = SegmentedButtonDefaults.colors(
-                                                    activeContainerColor = SapphirePillActive,
-                                                    activeContentColor = SapphireCanvas,
-                                                    inactiveContainerColor = SapphireContainerHigh,
-                                                    inactiveContentColor = SapphireOnSurface
-                                                )
-                                            ) { Text("Sostituisci") }
-                                        }
+                                        ExpressivePillSelector(
+                                            options = listOf(
+                                                ImportMergeMode.MERGE to "Unisci",
+                                                ImportMergeMode.REPLACE to "Sostituisci"
+                                            ),
+                                            selected = importMode,
+                                            onSelect = { importMode = it }
+                                        )
 
                                         FilledTonalButton(
                                             onClick = {
-                                                importDocumentLauncher.launch(
-                                                    arrayOf("application/json", "text/plain", "*/*")
-                                                )
+                                                runCatching {
+                                                    importDocumentLauncher.launch(
+                                                        arrayOf("application/json", "text/plain", "*/*")
+                                                    )
+                                                }
                                             },
                                             shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.fillMaxWidth()
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphireOnSurface
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
                                         ) {
-                                            Text("Importa file AdAway / Pi-hole")
+                                            Text("Importa file AdAway / Pi-hole", fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
 
                                 Card(
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
                                             text = "Ottimizzazione OnePlus 15 · ColorOS 16",
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
                                         )
                                         FilledTonalButton(
                                             onClick = { ColorOsCompatManager.openBatteryWhitelistSettings(this@MainActivity) },
                                             shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphireOnSurface
+                                            ),
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text("Whitelist Batteria ColorOS 16") }
 
                                         FilledTonalButton(
                                             onClick = { ColorOsCompatManager.openColorOsAutoLaunch(this@MainActivity) },
                                             shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphireOnSurface
+                                            ),
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text("Avvio Automatico ColorOS") }
 
                                         FilledTonalButton(
                                             onClick = { ColorOsCompatManager.openSystemVpnSettings(this@MainActivity) },
                                             shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphireOnSurface
+                                            ),
                                             modifier = Modifier.fillMaxWidth()
-                                        ) { Text("Impostazioni VPN Always-On Android 16") }
+                                        ) { Text("Impostazioni VPN Always-On") }
 
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "Upstream DoH: \${BuildConfig.UPSTREAM_DOH_URL}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted
+                                            color = SapphireMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun <T> ExpressivePillSelector(
+        options: List<Pair<T, String>>,
+        selected: T,
+        onSelect: (T) -> Unit
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = SapphireNavBar,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                options.forEach { (value, label) ->
+                    val isSelected = value == selected
+                    Surface(
+                        onClick = { onSelect(value) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isSelected) SapphirePillActive else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) SapphireCanvas else SapphireMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun sapphireTextFieldColors() = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = SapphirePrimary,
+        unfocusedBorderColor = SapphireBorder,
+        focusedContainerColor = SapphireInputBg,
+        unfocusedContainerColor = SapphireInputBg,
+        focusedTextColor = SapphireOnSurface,
+        unfocusedTextColor = SapphireOnSurface,
+        focusedLabelColor = SapphirePillActive,
+        unfocusedLabelColor = SapphireMuted,
+        cursorColor = SapphirePrimary
+    )
+
+    @Composable
+    private fun StatusBanner(message: String, isSuccess: Boolean) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isSuccess) SapphireSuccessBg else SapphireErrorBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isSuccess) SapphireSuccessText else SapphireErrorText,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            )
         }
     }
 
@@ -3359,45 +3911,99 @@ class MainActivity : ComponentActivity() {
                     text = value,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = SapphireOnSurface
+                    color = SapphireOnSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = SapphireMuted
+                    color = SapphireMuted,
+                    maxLines = 1
                 )
             }
         }
     }
 
     @Composable
-    private fun TonalInfoRow(title: String, trailing: String) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = SapphireContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+    private fun TonalInfoRow(
+        title: String,
+        trailing: String,
+        subtitle: String? = null,
+        onClick: (() -> Unit)? = null
+    ) {
+        val content: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SapphireOnSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = trailing,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = SapphirePillActive,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = SapphireOnSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SapphireContainer
+                ) {
+                    Text(
+                        text = trailing,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SapphirePillActive,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
+
+        if (onClick != null) {
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(18.dp),
+                color = SapphireContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        } else {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SapphireContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+
+    private fun formatCompactNumber(value: Int): String {
+        return NumberFormat.getIntegerInstance(Locale.ITALY).format(value)
+    }
+
+    private fun friendlySourceName(url: String): String {
+        return runCatching {
+            val uri = URI(url)
+            val host = uri.host ?: return url
+            val file = uri.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            if (file != null) "\$host · \$file" else host
+        }.getOrElse { url }
     }
 
     private fun requestNotificationsIfNeeded() {
