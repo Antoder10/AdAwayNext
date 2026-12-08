@@ -20,7 +20,7 @@ test('generateAndroidProject passes 10/10 Million-Dollar API 36 / ColorOS 16 / G
   assert.ok(files.length >= 32, `Expected full production project (>=32 files), got ${files.length}`);
 
   const audit = auditAndroidProject(files);
-  assert.equal(audit.length, 11);
+  assert.equal(audit.length, 12);
   for (const check of audit) {
     assert.equal(check.passed, true, `Audit check failed: ${check.id} (${check.label})`);
   }

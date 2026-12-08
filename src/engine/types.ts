@@ -79,6 +79,58 @@ export interface PiHoleSyncSettings {
   lastSyncSummary: string | null;
 }
 
+export type SimulatedNetworkType = 'cellular_5g' | 'home_wifi' | 'public_wifi';
+
+export interface WifiAutomationSettings {
+  autoPauseOnHomeWifi: boolean;
+  autoSyncPiHoleOnReturn: boolean;
+  detectHomeByPiHoleLan: boolean;
+  trustedSsids: string[];
+  simulatedNetwork: SimulatedNetworkType;
+  overrideForceShieldOnHomeWifi: boolean;
+}
+
+export type StatsRange = 'today' | '7d' | '30d';
+
+export interface HourlyStatBucket {
+  label: string;
+  allowed: number;
+  blocked: number;
+}
+
+export interface TopTrackerItem {
+  domain: string;
+  count: number;
+  sharePercent: number;
+}
+
+export interface ProtectionStatsSummary {
+  range: StatsRange;
+  totalBlocked: number;
+  totalAllowed: number;
+  blockRatePercent: number;
+  savedMegabytes: number;
+  avgDohLatencyMs: number;
+  peakLabel: string;
+  buckets: HourlyStatBucket[];
+  topTrackers: TopTrackerItem[];
+}
+
+export interface DnsSecurityCheckItem {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn';
+  detail: string;
+}
+
+export interface DnsSecurityAuditResult {
+  score: number;
+  dohEndpoint: string;
+  estimatedLatencyMs: number;
+  ipv6Protected: boolean;
+  checks: DnsSecurityCheckItem[];
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -91,6 +143,7 @@ export interface AdAwayConfig {
   apps: ManagedApp[];
   colorOs: ColorOsSettings;
   piHoleSync: PiHoleSyncSettings;
+  wifiAutomation: WifiAutomationSettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

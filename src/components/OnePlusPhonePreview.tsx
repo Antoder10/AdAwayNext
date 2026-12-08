@@ -2,21 +2,36 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BatteryCharging,
   CheckCircle2,
+  Download,
   FileText,
+  Home,
   KeyRound,
   ListFilter,
+  Plus,
   RefreshCw,
   Search,
   Server,
   Settings,
   Shield,
   Smartphone,
+  Trash2,
   Upload,
   Wifi
 } from 'lucide-react';
 import { UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
-import { getActiveRuleCount } from '../engine/filterEngine';
-import type { AdAwayConfig, EngineMode, TrafficLogEntry } from '../engine/types';
+import {
+  getActiveRuleCount,
+  isValidDomainPattern,
+  isValidIpv4,
+  normalizeDomain
+} from '../engine/filterEngine';
+import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
+import type {
+  AdAwayConfig,
+  EngineMode,
+  TrafficLogEntry,
+  WifiAutomationSettings
+} from '../engine/types';
 import type { SettingsSubTab } from './SettingsView';
 
 export type PhonePreviewMode = 'live' | 'mockup';
@@ -40,6 +55,10 @@ interface OnePlusPhonePreviewProps {
   onClearLogs: () => void;
   onOpenSettingsTab: (tab: SettingsSubTab) => void;
   onOpenSection: (section: 'overview' | 'lists' | 'apps') => void;
+  onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
+  onAddRedirection: (host: string, ip: string) => void;
+  onDeleteRedirection: (id: string) => void;
+  onExportFullBackup: () => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -70,11 +89,21 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onQuickAddRule,
   onClearLogs,
   onOpenSettingsTab,
-  onOpenSection
+  onOpenSection,
+  onUpdateWifiAutomation,
+  onAddRedirection,
+  onDeleteRedirection,
+  onExportFullBackup
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
+  const [logSubTab, setLogSubTab] = useState<'live' | 'stats'>('live');
+  const [listsSubTab, setListsSubTab] = useState<'sources' | 'lan'>('sources');
   const [updatingLists, setUpdatingLists] = useState(false);
+
+  // Quick LAN DNS Redirect form on phone (Idea 05)
+  const [lanHostInput, setLanHostInput] = useState('');
+  const [lanIpInput, setLanIpInput] = useState('192.168.1.');
 
   // Interactive multi-duration pause timer state (Layout 01)
   const [pauseMinutes, setPauseMinutes] = useState<number>(0);
@@ -166,10 +195,27 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const provider =
     UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
 
+  const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
+  const phoneStats = useMemo(() => computeProtectionStats(logs, 'today'), [logs]);
+  const maxPhoneBucket = useMemo(
+    () => Math.max(1, ...phoneStats.buckets.map((b) => b.allowed + b.blocked)),
+    [phoneStats]
+  );
+
   const handlePhoneUpdateLists = () => {
     setUpdatingLists(true);
     onSyncSources();
     window.setTimeout(() => setUpdatingLists(false), 450);
+  };
+
+  const handlePhoneAddLan = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanHost = normalizeDomain(lanHostInput);
+    const cleanIp = lanIpInput.trim();
+    if (!isValidDomainPattern(cleanHost) || !isValidIpv4(cleanIp)) return;
+    onAddRedirection(cleanHost, cleanIp);
+    setLanHostInput('');
+    setLanIpInput('192.168.1.');
   };
 
   const pausePresets = [
@@ -237,14 +283,37 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
               className="w-2.5 h-2.5 rounded-full bg-[#040914] ring-1 ring-[#2B4675]/50"
             />
             <div className="flex items-center gap-1.5">
-              {config.protectionEnabled && config.engineMode === 'vpn' && (
-                <KeyRound
-                  className="w-3 h-3 text-[#93C5FD]"
-                  aria-label="Icona VPN di sistema attiva"
-                />
-              )}
-              <Wifi className="w-3 h-3 text-[#DCE8FA]" aria-hidden="true" />
-              <span>5G</span>
+              {config.protectionEnabled &&
+                config.engineMode === 'vpn' &&
+                !wifiState.isPausedByHomeWifi && (
+                  <KeyRound
+                    className="w-3 h-3 text-[#93C5FD]"
+                    aria-label="Icona VPN di sistema attiva"
+                  />
+                )}
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateWifiAutomation({
+                    simulatedNetwork:
+                      config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                        ? 'cellular_5g'
+                        : 'home_wifi',
+                    overrideForceShieldOnHomeWifi: false
+                  })
+                }
+                title="Cambia rete simulata (5G / Wi-Fi Casa)"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#142646] hover:bg-[#1E3764] text-[10px] text-[#DCE8FA] cursor-pointer"
+              >
+                <Wifi className="w-2.5 h-2.5 text-[#93C5FD]" aria-hidden="true" />
+                <span>
+                  {config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                    ? 'Casa'
+                    : config.wifiAutomation.simulatedNetwork === 'public_wifi'
+                      ? 'Wi-Fi'
+                      : '5G'}
+                </span>
+              </button>
               <span className="text-[10px] text-[#A3BBE0]">92%</span>
             </div>
           </div>
@@ -304,10 +373,53 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       <h2 className="font-display text-[14.5px] font-semibold text-white">
                         {!config.protectionEnabled
                           ? 'Protezione Spenta'
-                          : pauseRemainingSec > 0
-                            ? 'Protezione in Pausa'
-                            : 'Protezione DNS Attiva'}
+                          : wifiState.isPausedByHomeWifi
+                            ? 'In pausa su Casa (Pi-hole)'
+                            : pauseRemainingSec > 0
+                              ? 'Protezione in Pausa'
+                              : 'Protezione DNS Attiva'}
                       </h2>
+
+                      {wifiState.isPausedByHomeWifi && (
+                        <div
+                          data-testid="phone-home-wifi-banner"
+                          className="rounded-[14px] bg-[#0E1B33] p-2.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Home className="w-3.5 h-3.5 text-[#C7DDFE] shrink-0" aria-hidden="true" />
+                            <span className="text-[9.5px] text-[#A3BBE0] truncate">
+                              {wifiState.activeTrustedSsid} · Pi-hole LAN attivo
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateWifiAutomation({ overrideForceShieldOnHomeWifi: true })
+                            }
+                            className="px-2 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9px] font-semibold shrink-0 cursor-pointer"
+                          >
+                            Forza Scudo
+                          </button>
+                        </div>
+                      )}
+
+                      {wifiState.isOnHomeWifi &&
+                        config.wifiAutomation.overrideForceShieldOnHomeWifi && (
+                          <div className="rounded-[14px] bg-[#0E1B33] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[9.5px] text-[#93C5FD] truncate">
+                              Override su {wifiState.activeTrustedSsid}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateWifiAutomation({ overrideForceShieldOnHomeWifi: false })
+                              }
+                              className="text-[9px] font-semibold text-[#C7DDFE] hover:underline shrink-0 cursor-pointer"
+                            >
+                              Auto-pausa
+                            </button>
+                          </div>
+                        )}
 
                       <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
                         <button
@@ -509,14 +621,14 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 2: REGISTRO DNS LIVE (Dedicated Tab — Layout 01) */}
+                {/* TAB 2: REGISTRO DNS & STATISTICHE (Idea 01) */}
                 {activeTab === 'log' && (
                   <>
                     <div className="flex items-center justify-between gap-2 px-0.5">
                       <h2 className="font-display text-[14px] font-semibold text-white">
-                        Registro DNS
+                        {logSubTab === 'live' ? 'Registro DNS' : 'Statistiche'}
                       </h2>
-                      {logs.length > 0 && (
+                      {logSubTab === 'live' && logs.length > 0 && (
                         <button
                           type="button"
                           onClick={onClearLogs}
@@ -527,164 +639,405 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       )}
                     </div>
 
-                    <div className="relative">
-                      <Search
-                        className="w-3.5 h-3.5 text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        value={logSearch}
-                        onChange={(e) => setLogSearch(e.target.value)}
-                        placeholder="Cerca dominio..."
-                        aria-label="Cerca dominio nel registro DNS"
-                        className="w-full pl-8 pr-3 py-2 rounded-full bg-[#142646] text-[10.5px] text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-                      />
+                    <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
+                      <button
+                        type="button"
+                        data-testid="phone-log-sub-live"
+                        onClick={() => setLogSubTab('live')}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                          logSubTab === 'live'
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'text-[#A3BBE0] hover:text-white'
+                        }`}
+                      >
+                        Registro Live
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="phone-log-sub-stats"
+                        onClick={() => setLogSubTab('stats')}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                          logSubTab === 'stats'
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'text-[#A3BBE0] hover:text-white'
+                        }`}
+                      >
+                        Statistiche
+                      </button>
                     </div>
 
-                    <div className="grid grid-cols-3 p-1 rounded-full bg-[#0E1B33] gap-0.5">
-                      {(
-                        [
-                          { id: 'all', label: 'Tutti' },
-                          { id: 'blocked', label: 'Bloccati' },
-                          { id: 'allowed', label: 'Consentiti' }
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setLogFilter(tab.id)}
-                          className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
-                            logFilter === tab.id
-                              ? 'bg-[#C7DDFE] text-[#0B1528]'
-                              : 'text-[#A3BBE0] hover:text-white'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
+                    {logSubTab === 'stats' ? (
+                      <div className="space-y-2.5" data-testid="phone-stats-view">
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                            <p className="font-mono text-[12px] font-bold text-[#FB7185] tabular-nums">
+                              {phoneStats.blockRatePercent}%
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">Blocco</p>
+                          </div>
+                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                            <p className="font-mono text-[12px] font-bold text-[#93C5FD] tabular-nums">
+                              {phoneStats.savedMegabytes} MB
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">Risparmio</p>
+                          </div>
+                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                            <p className="font-mono text-[12px] font-bold text-white tabular-nums">
+                              {phoneStats.avgDohLatencyMs} ms
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">DoH</p>
+                          </div>
+                        </div>
 
-                    {filteredLogs.length === 0 ? (
-                      <div className="rounded-[18px] bg-[#142646] p-3.5 text-[10.5px] text-[#A3BBE0]">
-                        Nessuna richiesta DNS corrispondente al filtro.
+                        <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10.5px] font-semibold text-white">
+                              Attività oraria
+                            </span>
+                            <span className="text-[9px] font-mono text-[#A3BBE0]">
+                              Picco {phoneStats.peakLabel}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-12 gap-1 items-end h-20 pt-1">
+                            {phoneStats.buckets.map((bucket) => {
+                              const total = bucket.allowed + bucket.blocked;
+                              const barHeight = Math.max(
+                                10,
+                                Math.round((total / maxPhoneBucket) * 100)
+                              );
+                              const blockedPct =
+                                total > 0 ? Math.round((bucket.blocked / total) * 100) : 0;
+                              return (
+                                <div
+                                  key={bucket.label}
+                                  className="flex flex-col items-center justify-end h-full gap-1"
+                                >
+                                  <div
+                                    className="w-full rounded-t-[4px] overflow-hidden flex flex-col justify-end bg-[#0E1B33]"
+                                    style={{ height: `${barHeight}%` }}
+                                  >
+                                    <div
+                                      className="w-full bg-[#FB7185]"
+                                      style={{ height: `${blockedPct}%` }}
+                                    />
+                                    <div
+                                      className="w-full bg-[#3B82F6]"
+                                      style={{ height: `${100 - blockedPct}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-[7.5px] font-mono text-[#8EA9D4]">
+                                    {bucket.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                          <span className="text-[10.5px] font-semibold text-white block">
+                            Top Tracker Bloccati
+                          </span>
+                          {phoneStats.topTrackers.slice(0, 4).map((tracker) => (
+                            <div key={tracker.domain} className="space-y-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-[9.5px] font-mono text-white truncate">
+                                  {tracker.domain}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onQuickAddRule('whitelist', tracker.domain)}
+                                  className="px-1.5 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[8.5px] font-semibold shrink-0 cursor-pointer"
+                                >
+                                  Consenti
+                                </button>
+                              </div>
+                              <div className="h-1 rounded-full bg-[#0E1B33] overflow-hidden">
+                                <div
+                                  className="h-full bg-[#FB7185] rounded-full"
+                                  style={{ width: `${tracker.sharePercent}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ) : (
-                      <div className="space-y-2">
-                        {filteredLogs.slice(0, 12).map((entry) => {
-                          const isBlocked = entry.verdict === 'blocked';
-                          return (
-                            <div
-                              key={entry.id}
-                              className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                      <>
+                        <div className="relative">
+                          <Search
+                            className="w-3.5 h-3.5 text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={logSearch}
+                            onChange={(e) => setLogSearch(e.target.value)}
+                            placeholder="Cerca dominio..."
+                            aria-label="Cerca dominio nel registro DNS"
+                            className="w-full pl-8 pr-3 py-2 rounded-full bg-[#142646] text-[10.5px] text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 p-1 rounded-full bg-[#0E1B33] gap-0.5">
+                          {(
+                            [
+                              { id: 'all', label: 'Tutti' },
+                              { id: 'blocked', label: 'Bloccati' },
+                              { id: 'allowed', label: 'Consentiti' }
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setLogFilter(tab.id)}
+                              className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                                logFilter === tab.id
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'text-[#A3BBE0] hover:text-white'
+                              }`}
                             >
-                              <div className="min-w-0">
-                                <p className="text-[10.5px] font-medium text-white truncate">
-                                  {entry.domain}
-                                </p>
-                                <p
-                                  className={`text-[9.5px] font-mono ${
-                                    isBlocked ? 'text-[#FDA4AF]' : 'text-[#6EE7B7]'
-                                  }`}
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {filteredLogs.length === 0 ? (
+                          <div className="rounded-[18px] bg-[#142646] p-3.5 text-[10.5px] text-[#A3BBE0]">
+                            Nessuna richiesta DNS corrispondente al filtro.
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {filteredLogs.slice(0, 12).map((entry) => {
+                              const isBlocked = entry.verdict === 'blocked';
+                              return (
+                                <div
+                                  key={entry.id}
+                                  className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                                 >
-                                  {entry.timestamp} · {isBlocked ? 'Bloccato' : 'Consentito'}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onQuickAddRule(
-                                    isBlocked ? 'whitelist' : 'blacklist',
-                                    entry.domain
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
-                                  isBlocked
-                                    ? 'bg-[#C7DDFE] text-[#0B1528]'
-                                    : 'bg-[#FB7185] text-[#0B1528]'
-                                }`}
-                              >
-                                {isBlocked ? 'Consenti' : 'Blocca'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
+                                  <div className="min-w-0">
+                                    <p className="text-[10.5px] font-medium text-white truncate">
+                                      {entry.domain}
+                                    </p>
+                                    <p
+                                      className={`text-[9.5px] font-mono ${
+                                        isBlocked ? 'text-[#FDA4AF]' : 'text-[#6EE7B7]'
+                                      }`}
+                                    >
+                                      {entry.timestamp} · {isBlocked ? 'Bloccato' : 'Consentito'}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onQuickAddRule(
+                                        isBlocked ? 'whitelist' : 'blacklist',
+                                        entry.domain
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                      isBlocked
+                                        ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                        : 'bg-[#FB7185] text-[#0B1528]'
+                                    }`}
+                                  >
+                                    {isBlocked ? 'Consenti' : 'Blocca'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}
 
-                {/* TAB 3: LISTE */}
+                {/* TAB 3: LISTE & REDIRECT LAN (Idea 05) */}
                 {activeTab === 'lists' && (
                   <>
-                    <div className="rounded-[24px] bg-[#142646] p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="font-display text-[13px] font-semibold text-white truncate">
-                          Aggiornamento Liste
-                        </h2>
-                        <span className="font-mono text-[10px] text-[#93C5FD] whitespace-nowrap shrink-0">
-                          {enabledSourcesCount}/{config.sources.length} attive
-                        </span>
-                      </div>
-
+                    <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
                       <button
                         type="button"
-                        data-testid="phone-update-lists-btn"
-                        onClick={handlePhoneUpdateLists}
-                        className="w-full py-2.5 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                        onClick={() => setListsSubTab('sources')}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                          listsSubTab === 'sources'
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'text-[#A3BBE0] hover:text-white'
+                        }`}
                       >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 shrink-0 ${updatingLists ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>{updatingLists ? 'Aggiornamento...' : 'Aggiorna liste ora'}</span>
+                        Sorgenti ({enabledSourcesCount})
                       </button>
-
-                      <p className="text-[10px] text-[#A3BBE0] leading-relaxed">
-                        Ultimo sync: <span className="font-mono text-[#DCEAFE]">{latestUpdateStamp}</span>
-                        {config.piHoleSync.enabled
-                          ? ` · Pi-hole Auto-Sync (${config.piHoleSync.intervalHours}h)`
-                          : ''}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setListsSubTab('lan')}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                          listsSubTab === 'lan'
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'text-[#A3BBE0] hover:text-white'
+                        }`}
+                      >
+                        LAN &amp; Wildcard ({config.redirections.length})
+                      </button>
                     </div>
 
-                    <div className="rounded-[24px] bg-[#142646] p-3.5 space-y-2">
-                      <div className="flex items-center justify-between px-1">
-                        <span className="text-[11px] font-semibold text-white">
-                          Sorgenti ({config.sources.length})
-                        </span>
-                        <span className="text-[10px] font-mono text-[#93C5FD]">
-                          {formattedRules} domini
-                        </span>
-                      </div>
-                      {config.sources.map((src) => (
-                        <div
-                          key={src.id}
-                          className="rounded-[16px] bg-[#1E3764] px-3 py-2 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[10.5px] font-medium text-white truncate">
-                              {src.label}
-                            </p>
-                            <p className="text-[9.5px] font-mono text-[#A3BBE0]">
-                              {src.entryCount.toLocaleString('it-IT')} domini
-                            </p>
+                    {listsSubTab === 'lan' ? (
+                      <>
+                        <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5">
+                          <h2 className="font-display text-[13px] font-semibold text-white">
+                            Redirect DNS LAN
+                          </h2>
+                          <form onSubmit={handlePhoneAddLan} className="space-y-1.5">
+                            <input
+                              type="text"
+                              value={lanHostInput}
+                              onChange={(e) => setLanHostInput(e.target.value)}
+                              placeholder="nas.casa"
+                              aria-label="Dominio LAN locale"
+                              className="w-full px-3 py-1.5 rounded-full bg-[#0E1B33] text-[10px] font-mono text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={lanIpInput}
+                                onChange={(e) => setLanIpInput(e.target.value)}
+                                placeholder="192.168.1.50"
+                                aria-label="Indirizzo IP LAN"
+                                className="flex-1 min-w-0 px-3 py-1.5 rounded-full bg-[#0E1B33] text-[10px] font-mono text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
+                              />
+                              <button
+                                type="submit"
+                                aria-label="Aggiungi redirect LAN"
+                                className="p-1.5 rounded-full bg-[#C7DDFE] text-[#0B1528] cursor-pointer shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </form>
+
+                          <div className="space-y-1.5 pt-1">
+                            {config.redirections.map((rd) => (
+                              <div
+                                key={rd.id}
+                                className="rounded-[14px] bg-[#1E3764] px-2.5 py-2 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-mono text-white truncate">
+                                    {rd.host}
+                                  </p>
+                                  <p className="text-[9px] font-mono text-[#93C5FD]">→ {rd.ip}</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteRedirection(rd.id)}
+                                  aria-label={`Rimuovi ${rd.host}`}
+                                  className="p-1 text-[#A3BBE0] hover:text-[#FB7185] cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              </div>
+                            ))}
                           </div>
+                        </div>
+
+                        <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-white">
+                              Regole Wildcard
+                            </span>
+                            <span className="text-[9.5px] font-mono text-[#93C5FD]">
+                              {config.blacklist.filter((r) => r.host.startsWith('*.')).length} attive
+                            </span>
+                          </div>
+                          {config.blacklist
+                            .filter((r) => r.host.startsWith('*.'))
+                            .slice(0, 4)
+                            .map((rule) => (
+                              <div
+                                key={rule.id}
+                                className="rounded-[14px] bg-[#1E3764] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                              >
+                                <span className="text-[10px] font-mono text-[#FDA4AF] truncate">
+                                  {rule.host}
+                                </span>
+                                <span className="text-[8.5px] font-mono text-[#A3BBE0]">BLOCK</span>
+                              </div>
+                            ))}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="rounded-[24px] bg-[#142646] p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h2 className="font-display text-[13px] font-semibold text-white truncate">
+                              Aggiornamento Liste
+                            </h2>
+                            <span className="font-mono text-[10px] text-[#93C5FD] whitespace-nowrap shrink-0">
+                              {enabledSourcesCount}/{config.sources.length} attive
+                            </span>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() => onToggleSource(src.id)}
-                            aria-label={`Attiva o disattiva ${src.label}`}
-                            className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
-                              src.enabled
-                                ? 'bg-[#C7DDFE] text-[#0B1528]'
-                                : 'bg-[#142646] text-[#A3BBE0]'
-                            }`}
+                            data-testid="phone-update-lists-btn"
+                            onClick={handlePhoneUpdateLists}
+                            className="w-full py-2.5 px-3.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
                           >
-                            {src.enabled ? 'ON' : 'OFF'}
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 shrink-0 ${updatingLists ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>{updatingLists ? 'Aggiornamento...' : 'Aggiorna liste ora'}</span>
                           </button>
+
+                          <p className="text-[10px] text-[#A3BBE0] leading-relaxed">
+                            Ultimo sync:{' '}
+                            <span className="font-mono text-[#DCEAFE]">{latestUpdateStamp}</span>
+                            {config.piHoleSync.enabled
+                              ? ` · Pi-hole Auto-Sync (${config.piHoleSync.intervalHours}h)`
+                              : ''}
+                          </p>
                         </div>
-                      ))}
-                    </div>
+
+                        <div className="rounded-[24px] bg-[#142646] p-3.5 space-y-2">
+                          <div className="flex items-center justify-between px-1">
+                            <span className="text-[11px] font-semibold text-white">
+                              Sorgenti ({config.sources.length})
+                            </span>
+                            <span className="text-[10px] font-mono text-[#93C5FD]">
+                              {formattedRules} domini
+                            </span>
+                          </div>
+                          {config.sources.map((src) => (
+                            <div
+                              key={src.id}
+                              className="rounded-[16px] bg-[#1E3764] px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-[10.5px] font-medium text-white truncate">
+                                  {src.label}
+                                </p>
+                                <p className="text-[9.5px] font-mono text-[#A3BBE0]">
+                                  {src.entryCount.toLocaleString('it-IT')} domini
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onToggleSource(src.id)}
+                                aria-label={`Attiva o disattiva ${src.label}`}
+                                className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                  src.enabled
+                                    ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                    : 'bg-[#142646] text-[#A3BBE0]'
+                                }`}
+                              >
+                                {src.enabled ? 'ON' : 'OFF'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
 
@@ -808,11 +1161,55 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </button>
                         </div>
 
-                        {/* Card 2: Centro Importazione */}
+                        {/* Card 1B: Automazione Wi-Fi di Casa (Idea 03) */}
                         <div className="rounded-[24px] bg-[#142646] p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Home
+                                className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
+                                aria-hidden="true"
+                              />
+                              <h3 className="font-display text-[12.5px] font-semibold text-white truncate">
+                                Wi-Fi di Casa (Pi-hole)
+                              </h3>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={config.wifiAutomation.autoPauseOnHomeWifi}
+                              aria-label="Pausa automatica su Wi-Fi di casa"
+                              onClick={() =>
+                                onUpdateWifiAutomation({
+                                  autoPauseOnHomeWifi: !config.wifiAutomation.autoPauseOnHomeWifi
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                config.wifiAutomation.autoPauseOnHomeWifi
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'bg-[#1E3764] text-[#A3BBE0]'
+                              }`}
+                            >
+                              {config.wifiAutomation.autoPauseOnHomeWifi ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                          <p className="text-[9.5px] text-[#A3BBE0] leading-relaxed">
+                            {wifiState.statusDetail}
+                          </p>
+                        </div>
+
+                        {/* Card 2: Backup Completo & Importazione (Idea 05) */}
+                        <div className="rounded-[24px] bg-[#142646] p-4 space-y-2">
                           <h3 className="font-display text-[13px] font-semibold text-white">
-                            Centro Importazione
+                            Backup &amp; Sicurezza DNS
                           </h3>
+                          <button
+                            type="button"
+                            onClick={onExportFullBackup}
+                            className="w-full py-2 px-3 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Esporta backup (.json)</span>
+                          </button>
                           <button
                             type="button"
                             data-testid="phone-open-import-btn"
@@ -820,7 +1217,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Upload className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>Importa AdAway / Pi-hole</span>
+                            <span>Ripristina / Audit DNS</span>
                           </button>
                         </div>
 

@@ -194,6 +194,12 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
       host: 'local.nas.home',
       ip: '192.168.1.50',
       addedAt: '2026-12-02'
+    },
+    {
+      id: 'rd-2',
+      host: 'pihole.lan',
+      ip: '192.168.1.10',
+      addedAt: '2026-12-06'
     }
   ],
   apps: [
@@ -295,6 +301,14 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     mergeStrategy: 'merge',
     lastSyncedAt: null,
     lastSyncSummary: null
+  },
+  wifiAutomation: {
+    autoPauseOnHomeWifi: true,
+    autoSyncPiHoleOnReturn: true,
+    detectHomeByPiHoleLan: true,
+    trustedSsids: ['Casa_5GHz', 'Casa_Mesh'],
+    simulatedNetwork: 'cellular_5g',
+    overrideForceShieldOnHomeWifi: false
   }
 };
 

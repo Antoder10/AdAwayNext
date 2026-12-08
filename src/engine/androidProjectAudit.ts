@@ -153,6 +153,20 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
       detail: 'Layout 01 Nordic Sapphire: timer pausa multi-durata (5m/15m/30m/1h/Altro), tab Registro DNS dedicato nella bottom bar con ricerca/filtri e 1-tap Consenti/Blocca.'
     },
     {
+      id: 'ideas-1-3-5-native',
+      label: 'Statistiche Top Tracker, Automazione Wi-Fi Casa & Backup/LAN',
+      passed:
+        byPath.has('app/src/main/java/com/nextshield/adblock/compat/WifiAutomationManager.kt') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/state/ProtectionStateStore.kt') ?? '').includes('topTrackers') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/state/ProtectionStateStore.kt') ?? '').includes('pausedByHomeWifi') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') ?? '').includes('exportFullBackupJson') &&
+        (byPath.get('app/src/main/java/com/nextshield/adblock/hosts/HostsRepository.kt') ?? '').includes('runDnsSecurityCheck') &&
+        mainKt.includes('Top Tracker Bloccati') &&
+        mainKt.includes('Automazione Wi-Fi di Casa') &&
+        mainKt.includes('ActivityResultContracts.CreateDocument("application/json")'),
+      detail: 'Grafico orario + Top Tracker, pausa automatica su Wi-Fi Casa (zero GPS via LAN Pi-hole), Redirect DNS LAN, export backup .json e test DoH/IPv6.'
+    },
+    {
       id: 'junit-ci-coverage',
       label: '5 Suite JUnit 4 automatiche in GitHub Actions',
       passed:

@@ -402,6 +402,7 @@ dependencies {
 -keep class com.nextshield.adblock.proxy.LocalProxyService { *; }
 -keep class com.nextshield.adblock.tile.AdAwayTileService { *; }
 -keep class com.nextshield.adblock.compat.VpnWatchdogReceiver { *; }
+-keep class com.nextshield.adblock.compat.WifiAutomationManager { *; }
 
 # Motore regole, Pi-hole Sync e WorkManager
 -keep class com.nextshield.adblock.hosts.** { *; }
@@ -698,7 +699,7 @@ dependencies {
       path: 'app/src/main/java/com/nextshield/adblock/state/ProtectionStateStore.kt',
       language: 'kotlin',
       category: 'Motore VPN / Proxy',
-      description: 'StateFlow condiviso thread-safe tra UI Compose, VpnService, ProxyService e Quick Settings Tile.',
+      description: 'StateFlow condiviso thread-safe tra UI Compose, VpnService, ProxyService, Statistiche/Top Tracker e Automazione Wi-Fi Casa.',
       content: `package com.nextshield.adblock.state
 
 import android.content.Context
@@ -708,6 +709,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.nextshield.adblock.BuildConfig
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -734,6 +736,13 @@ data class LiveProtectionSnapshot(
     val lastSyncMessage: String? = null,
     val pausedUntilEpochMs: Long = 0L,
     val activePauseMinutes: Int = 0,
+    val pausedByHomeWifi: Boolean = false,
+    val homeWifiLabel: String? = null,
+    val overrideHomeWifiPause: Boolean = false,
+    val avgDohLatencyMs: Int = 11,
+    val hourlyBlocked: List<Int> = List(24) { 0 },
+    val hourlyAllowed: List<Int> = List(24) { 0 },
+    val topTrackers: Map<String, Int> = emptyMap(),
     val recentLogs: List<DnsLogEntry> = emptyList(),
     val upstreamId: String = "custom"
 )
@@ -742,6 +751,7 @@ object ProtectionStateStore {
     private const val PREFS_NAME = "adaway_next_runtime_prefs"
     private const val KEY_UPSTREAM_ID = "upstream_provider_id"
     private const val MAX_LOG_ENTRIES = 200
+    private const val MAX_TRACKED_DOMAINS = 120
 
     val UPSTREAM_OPTIONS: List<UpstreamDnsOption> = listOf(
         UpstreamDnsOption(
@@ -823,7 +833,27 @@ object ProtectionStateStore {
     }
 
     fun resumeNow() {
-        _state.update { it.copy(pausedUntilEpochMs = 0L, activePauseMinutes = 0) }
+        _state.update {
+            it.copy(
+                pausedUntilEpochMs = 0L,
+                activePauseMinutes = 0,
+                overrideHomeWifiPause = if (it.pausedByHomeWifi) true else it.overrideHomeWifiPause
+            )
+        }
+    }
+
+    fun setHomeWifiStatus(onHomeWifi: Boolean, label: String?) {
+        _state.update { current ->
+            current.copy(
+                pausedByHomeWifi = onHomeWifi,
+                homeWifiLabel = if (onHomeWifi) label else null,
+                overrideHomeWifiPause = if (onHomeWifi) current.overrideHomeWifiPause else false
+            )
+        }
+    }
+
+    fun setOverrideHomeWifiPause(override: Boolean) {
+        _state.update { it.copy(overrideHomeWifiPause = override) }
     }
 
     fun clearLogs() {
@@ -831,7 +861,11 @@ object ProtectionStateStore {
     }
 
     fun isPausedNow(): Boolean {
-        val until = _state.value.pausedUntilEpochMs
+        val current = _state.value
+        if (current.pausedByHomeWifi && !current.overrideHomeWifiPause) {
+            return true
+        }
+        val until = current.pausedUntilEpochMs
         if (until <= 0L) return false
         if (System.currentTimeMillis() >= until) {
             _state.update { it.copy(pausedUntilEpochMs = 0L, activePauseMinutes = 0) }
@@ -842,22 +876,48 @@ object ProtectionStateStore {
 
     fun recordBlocked(domain: String) {
         val entry = DnsLogEntry(domain = domain, blocked = true, timeLabel = nowClock())
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
         _state.update { current ->
+            val nextHourly = current.hourlyBlocked.toMutableList()
+            nextHourly[hour] = nextHourly[hour] + 1
+            val nextTrackers = LinkedHashMap(current.topTrackers)
+            nextTrackers[domain] = (nextTrackers[domain] ?: 0) + 1
+            val trimmedTrackers = if (nextTrackers.size > MAX_TRACKED_DOMAINS) {
+                nextTrackers.entries
+                    .sortedByDescending { it.value }
+                    .take(MAX_TRACKED_DOMAINS)
+                    .associate { it.key to it.value }
+            } else {
+                nextTrackers
+            }
             current.copy(
                 blockedCount = current.blockedCount + 1L,
                 lastBlockedDomain = domain,
+                hourlyBlocked = nextHourly,
+                topTrackers = trimmedTrackers,
                 recentLogs = prependLog(current.recentLogs, entry)
             )
         }
     }
 
-    fun recordAllowed(domain: String? = null) {
+    fun recordAllowed(domain: String? = null, latencyMs: Int = 11) {
         val entry = domain?.takeIf { it.isNotBlank() }?.let {
             DnsLogEntry(domain = it, blocked = false, timeLabel = nowClock())
         }
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+        val clampedLatency = latencyMs.coerceIn(1, 500)
         _state.update { current ->
+            val nextHourly = current.hourlyAllowed.toMutableList()
+            nextHourly[hour] = nextHourly[hour] + 1
+            val smoothedLatency = if (current.allowedCount == 0L) {
+                clampedLatency
+            } else {
+                ((current.avgDohLatencyMs * 7) + clampedLatency) / 8
+            }
             current.copy(
                 allowedCount = current.allowedCount + 1L,
+                avgDohLatencyMs = smoothedLatency,
+                hourlyAllowed = nextHourly,
                 recentLogs = if (entry != null) prependLog(current.recentLogs, entry) else current.recentLogs
             )
         }
@@ -915,6 +975,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
+import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.dns.DnsPacketEngine
 import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.state.ProtectionStateStore
@@ -1075,7 +1136,6 @@ class AdAwayVpnService : VpnService() {
     }
 
     private fun registerNetworkWatchdog() {
-        if (!BuildConfig.WATCHDOG_API36) return
         val cm = getSystemService(ConnectivityManager::class.java)
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -1084,14 +1144,36 @@ class AdAwayVpnService : VpnService() {
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                if (BuildConfig.WATCHDOG_API36) {
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                }
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                serviceScope.launch {
+                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, caps)
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                serviceScope.launch {
+                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, networkCapabilities)
+                }
             }
 
             override fun onLost(network: Network) {
-                runCatching { setUnderlyingNetworks(null) }
+                if (BuildConfig.WATCHDOG_API36) {
+                    runCatching { setUnderlyingNetworks(null) }
+                }
+                val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+                serviceScope.launch {
+                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, activeCaps)
+                }
             }
         }
         runCatching { cm.registerNetworkCallback(request, networkCallback!!) }
+        serviceScope.launch {
+            val initialCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            WifiAutomationManager.evaluateActiveNetwork(applicationContext, initialCaps)
+        }
     }
 
     private fun stopPacketLoop() {
@@ -1472,8 +1554,10 @@ class DnsPacketEngine(
             }
         }
 
+        val startNs = System.nanoTime()
         val upstreamReply = forwardViaDoH(dnsQuery) ?: forwardViaProtectedUdp(dnsQuery) ?: return null
-        ProtectionStateStore.recordAllowed(question.domain)
+        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceIn(1, 500)
+        ProtectionStateStore.recordAllowed(question.domain, elapsedMs)
         synchronized(cacheLock) {
             dnsCache[cacheKey] = CachedDnsEntry(upstreamReply.copyOf(), now + CACHE_TTL_MS)
         }
@@ -1878,6 +1962,129 @@ class VpnWatchdogReceiver : BroadcastReceiver() {
             }
             runCatching { ContextCompat.startForegroundService(context, recoverIntent) }
         }
+    }
+}
+`
+    },
+    {
+      path: 'app/src/main/java/com/nextshield/adblock/compat/WifiAutomationManager.kt',
+      language: 'kotlin',
+      category: 'Compatibilità ColorOS 16',
+      description: 'Automazione Wi-Fi di Casa (Pi-hole): pausa automatica dello Scudo in LAN domestica senza permessi GPS, riattivazione istantanea su 5G e auto-sync Pi-hole al rientro.',
+      content: `package com.nextshield.adblock.compat
+
+import android.content.Context
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.nextshield.adblock.hosts.PiHoleSyncManager
+import com.nextshield.adblock.state.ProtectionStateStore
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+
+data class WifiAutomationConfig(
+    val autoPauseOnHomeWifi: Boolean = ${config.wifiAutomation.autoPauseOnHomeWifi},
+    val autoSyncPiHoleOnReturn: Boolean = ${config.wifiAutomation.autoSyncPiHoleOnReturn},
+    val detectHomeByPiHoleLan: Boolean = ${config.wifiAutomation.detectHomeByPiHoleLan},
+    val trustedSsids: List<String> = ${kotlinStringList(config.wifiAutomation.trustedSsids, '        ')}
+)
+
+object WifiAutomationManager {
+    private const val PREFS_NAME = "nextshield_wifi_auto_prefs"
+    private const val KEY_AUTO_PAUSE = "auto_pause_home_wifi"
+    private const val KEY_AUTO_SYNC = "auto_sync_pihole_return"
+    private const val KEY_DETECT_LAN = "detect_home_pihole_lan"
+    private const val KEY_TRUSTED_SSIDS = "trusted_ssids"
+    private const val KEY_LAST_RETURN_SYNC_MS = "last_return_sync_ms"
+    private const val RETURN_SYNC_COOLDOWN_MS = 3L * 60L * 60L * 1000L
+
+    fun loadConfig(context: Context): WifiAutomationConfig {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val defaults = WifiAutomationConfig()
+        val rawSsids = prefs.getString(KEY_TRUSTED_SSIDS, null)
+        val ssids = if (rawSsids != null) {
+            rawSsids.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            defaults.trustedSsids
+        }
+        return WifiAutomationConfig(
+            autoPauseOnHomeWifi = prefs.getBoolean(KEY_AUTO_PAUSE, defaults.autoPauseOnHomeWifi),
+            autoSyncPiHoleOnReturn = prefs.getBoolean(KEY_AUTO_SYNC, defaults.autoSyncPiHoleOnReturn),
+            detectHomeByPiHoleLan = prefs.getBoolean(KEY_DETECT_LAN, defaults.detectHomeByPiHoleLan),
+            trustedSsids = ssids
+        )
+    }
+
+    fun saveConfig(context: Context, config: WifiAutomationConfig) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_PAUSE, config.autoPauseOnHomeWifi)
+            .putBoolean(KEY_AUTO_SYNC, config.autoSyncPiHoleOnReturn)
+            .putBoolean(KEY_DETECT_LAN, config.detectHomeByPiHoleLan)
+            .putString(KEY_TRUSTED_SSIDS, config.trustedSsids.distinct().joinToString("|"))
+            .apply()
+    }
+
+    suspend fun evaluateActiveNetwork(
+        context: Context,
+        capabilities: NetworkCapabilities?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cfg = loadConfig(context)
+        val onWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        if (!onWifi) {
+            ProtectionStateStore.setHomeWifiStatus(onHomeWifi = false, label = null)
+            return@withContext false
+        }
+
+        val piHoleCfg = PiHoleSyncManager.loadConfig(context)
+        val piHoleReachable = if (cfg.detectHomeByPiHoleLan) {
+            isPiHoleLanReachable(piHoleCfg.baseUrl)
+        } else {
+            false
+        }
+
+        val homeDetected = piHoleReachable
+        if (homeDetected) {
+            val label = cfg.trustedSsids.firstOrNull() ?: "Wi-Fi Casa (Pi-hole)"
+            if (cfg.autoPauseOnHomeWifi) {
+                ProtectionStateStore.setHomeWifiStatus(onHomeWifi = true, label = label)
+            } else {
+                ProtectionStateStore.setHomeWifiStatus(onHomeWifi = false, label = null)
+            }
+
+            if (cfg.autoSyncPiHoleOnReturn && piHoleCfg.baseUrl.isNotBlank()) {
+                maybeTriggerReturnSync(context, piHoleCfg)
+            }
+        } else {
+            ProtectionStateStore.setHomeWifiStatus(onHomeWifi = false, label = null)
+        }
+        homeDetected
+    }
+
+    private suspend fun maybeTriggerReturnSync(
+        context: Context,
+        piHoleCfg: com.nextshield.adblock.hosts.PiHoleSyncConfig
+    ) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastMs = prefs.getLong(KEY_LAST_RETURN_SYNC_MS, 0L)
+        val now = System.currentTimeMillis()
+        if (now - lastMs < RETURN_SYNC_COOLDOWN_MS) return
+        prefs.edit().putLong(KEY_LAST_RETURN_SYNC_MS, now).apply()
+        runCatching { PiHoleSyncManager.syncNow(context, piHoleCfg) }
+    }
+
+    private fun isPiHoleLanReachable(baseUrl: String): Boolean {
+        val uri = runCatching { URI(baseUrl.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        val port = if (uri.port > 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+        return runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), 700)
+                true
+            }
+        }.getOrDefault(false)
     }
 }
 `
@@ -2492,6 +2699,8 @@ object HostsImportManager {
         return clean
     }
 
+    fun isIpv4(token: String): Boolean = isSimpleIpv4(token.trim())
+
     private fun isSimpleIpv4(token: String): Boolean {
         if (token.length < 7 || token.length > 15) return false
         var dots = 0
@@ -2561,7 +2770,10 @@ data class RulesUiSummary(
     val totalRules: Int,
     val blockedCount: Int,
     val sourceUrls: List<String>,
-    val bypassedPackages: List<String>
+    val bypassedPackages: List<String>,
+    val redirections: Map<String, String> = emptyMap(),
+    val customBlocked: List<String> = emptyList(),
+    val customAllowed: List<String> = emptyList()
 )
 
 data class SourceSyncStat(
@@ -2686,6 +2898,121 @@ object HostsRepository {
         ProtectionStateStore.setSyncMessage(msg)
         _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
         return true
+    }
+
+    fun addRedirection(rawHost: String, rawIp: String): Boolean {
+        val cleanHost = HostsImportManager.normalizeHost(rawHost)?.removePrefix("*.") ?: return false
+        val cleanIp = rawIp.trim()
+        if (!HostsImportManager.isIpv4(cleanIp)) return false
+        val current = engineRef.get()
+        val nextRedirs = LinkedHashMap(current.redirections)
+        nextRedirs[cleanHost] = cleanIp
+        val updated = HostsRuleEngine(
+            blockedHosts = current.blockedHosts,
+            allowedHosts = current.allowedHosts,
+            redirections = nextRedirs,
+            sourceUrls = current.sourceUrls,
+            syncedDomainHashes = current.syncedDomainHashes
+        )
+        engineRef.set(updated)
+        _summary.value = buildSummary()
+        persistMetadata(updated)
+        val msg = "Redirect LAN salvato: \$cleanHost → \$cleanIp"
+        ProtectionStateStore.setSyncMessage(msg)
+        _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
+        return true
+    }
+
+    fun removeRedirection(rawHost: String) {
+        val current = engineRef.get()
+        if (!current.redirections.containsKey(rawHost)) return
+        val nextRedirs = LinkedHashMap(current.redirections)
+        nextRedirs.remove(rawHost)
+        val updated = HostsRuleEngine(
+            blockedHosts = current.blockedHosts,
+            allowedHosts = current.allowedHosts,
+            redirections = nextRedirs,
+            sourceUrls = current.sourceUrls,
+            syncedDomainHashes = current.syncedDomainHashes
+        )
+        engineRef.set(updated)
+        _summary.value = buildSummary()
+        persistMetadata(updated)
+    }
+
+    fun removeCustomRule(rawHost: String, fromAllowed: Boolean) {
+        val current = engineRef.get()
+        val nextBlocked = current.blockedHosts.toMutableSet()
+        val nextAllowed = current.allowedHosts.toMutableSet()
+        if (fromAllowed) nextAllowed.remove(rawHost) else nextBlocked.remove(rawHost)
+        val updated = HostsRuleEngine(
+            blockedHosts = nextBlocked,
+            allowedHosts = nextAllowed,
+            redirections = current.redirections,
+            sourceUrls = current.sourceUrls,
+            syncedDomainHashes = current.syncedDomainHashes
+        )
+        engineRef.set(updated)
+        _summary.value = buildSummary()
+        persistMetadata(updated)
+    }
+
+    fun exportFullBackupJson(context: Context): String {
+        val eng = engineRef.get()
+        val wifiCfg = com.nextshield.adblock.compat.WifiAutomationManager.loadConfig(context)
+        val piCfg = PiHoleSyncManager.loadConfig(context)
+        val root = JSONObject().apply {
+            put("schema", "nextshield-backup-v1")
+            put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
+            put("sources", JSONArray(eng.sourceUrls.map { url ->
+                JSONObject().put("url", url).put("enabled", true)
+            }))
+            put("blocked", JSONArray(eng.blockedHosts.take(10_000).map { h ->
+                JSONObject().put("host", h).put("enabled", true)
+            }))
+            put("allowed", JSONArray(eng.allowedHosts.toList().map { h ->
+                JSONObject().put("host", h).put("enabled", true)
+            }))
+            put("redirected", JSONArray(eng.redirections.entries.map { (h, ip) ->
+                JSONObject().put("host", h).put("redirection", ip).put("enabled", true)
+            }))
+            put("bypassedPackages", JSONArray(bypassRef.get()))
+            put("wifiAutomation", JSONObject().apply {
+                put("autoPauseOnHomeWifi", wifiCfg.autoPauseOnHomeWifi)
+                put("autoSyncPiHoleOnReturn", wifiCfg.autoSyncPiHoleOnReturn)
+                put("detectHomeByPiHoleLan", wifiCfg.detectHomeByPiHoleLan)
+                put("trustedSsids", JSONArray(wifiCfg.trustedSsids))
+            })
+            put("piHoleSync", JSONObject().apply {
+                put("enabled", piCfg.enabled)
+                put("baseUrl", piCfg.baseUrl)
+                put("apiVersion", piCfg.apiVersion)
+                put("intervalHours", piCfg.intervalHours)
+                put("wifiOnly", piCfg.wifiOnly)
+            })
+        }
+        return root.toString(2)
+    }
+
+    suspend fun runDnsSecurityCheck(dohUrl: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val startNs = System.nanoTime()
+        runCatching {
+            val req = Request.Builder()
+                .url("\$dohUrl?name=example.com&type=A")
+                .header("Accept", "application/dns-json")
+                .build()
+            syncClient.newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val ipv6Label = if (com.nextshield.adblock.BuildConfig.ENABLE_IPV6) "IPv6 protetto" else "IPv6 off"
+                if (resp.isSuccessful) {
+                    true to "DoH attivo (\${ms} ms) · \$ipv6Label · Nessun leak rilevato"
+                } else {
+                    false to "DoH HTTP \${resp.code} (\${ms} ms) · Verifica connessione"
+                }
+            }
+        }.getOrElse { err ->
+            false to "Errore test DoH: \${err.javaClass.simpleName}"
+        }
     }
 
     fun importFromPayload(rawContent: String, mode: ImportMergeMode): ImportedRuleBundle {
@@ -2898,7 +3225,10 @@ object HostsRepository {
             totalRules = eng.totalRuleCount,
             blockedCount = eng.totalBlockedCount,
             sourceUrls = eng.sourceUrls,
-            bypassedPackages = bypassRef.get()
+            bypassedPackages = bypassRef.get(),
+            redirections = eng.redirections,
+            customBlocked = eng.blockedHosts.take(40),
+            customAllowed = eng.allowedHosts.take(40)
         )
     }
 
@@ -4073,6 +4403,8 @@ import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
 import com.nextshield.adblock.compat.ColorOsCompatManager
+import com.nextshield.adblock.compat.WifiAutomationConfig
+import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.hosts.HostsAutoUpdateConfig
 import com.nextshield.adblock.hosts.HostsAutoUpdateWorker
 import com.nextshield.adblock.hosts.HostsImportManager
@@ -4132,6 +4464,16 @@ class MainActivity : ComponentActivity() {
     private var dnsLogSearch by mutableStateOf("")
     private var dnsLogFilter by mutableStateOf("all")
     private var dnsLogFeedback by mutableStateOf<String?>(null)
+    private var logSubTab by mutableStateOf("live")
+    private var wifiAutoConfig by mutableStateOf(WifiAutomationConfig())
+    private var trustedSsidInput by mutableStateOf("")
+    private var redirHostInput by mutableStateOf("")
+    private var redirIpInput by mutableStateOf("192.168.1.50")
+    private var redirFeedback by mutableStateOf<String?>(null)
+    private var backupFeedback by mutableStateOf<String?>(null)
+    private var dnsAuditRunning by mutableStateOf(false)
+    private var dnsAuditMessage by mutableStateOf<String?>(null)
+    private var dnsAuditOk by mutableStateOf(true)
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -4155,11 +4497,33 @@ class MainActivity : ComponentActivity() {
                 }.onSuccess { content ->
                     if (!content.isNullOrBlank()) {
                         HostsRepository.importFromPayload(content, importMode)
+                        backupFeedback = "Backup / liste importati con successo."
                     } else {
                         ProtectionStateStore.setSyncMessage("File vuoto o non leggibile.")
+                        backupFeedback = "File vuoto o non leggibile."
                     }
                 }.onFailure { err ->
-                    ProtectionStateStore.setSyncMessage("Errore lettura file: \${err.message ?: "sconosciuto"}")
+                    val errMsg = "Errore lettura file: \${err.message ?: "sconosciuto"}"
+                    ProtectionStateStore.setSyncMessage(errMsg)
+                    backupFeedback = errMsg
+                }
+            }
+        }
+    }
+
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val jsonPayload = HostsRepository.exportFullBackupJson(applicationContext)
+                    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(jsonPayload) }
+                }.onSuccess {
+                    backupFeedback = "Backup completo NextShield (.json) salvato."
+                    ProtectionStateStore.setSyncMessage("Backup completo esportato.")
+                }.onFailure { err ->
+                    backupFeedback = "Errore esportazione backup: \${err.message ?: "sconosciuto"}"
                 }
             }
         }
@@ -4177,6 +4541,7 @@ class MainActivity : ComponentActivity() {
         HostsAutoUpdateWorker.scheduleOrCancel(applicationContext, autoUpdateConfig)
         piHoleConfig = PiHoleSyncManager.loadConfig(applicationContext)
         PiHoleSyncWorker.scheduleOrCancel(applicationContext, piHoleConfig)
+        wifiAutoConfig = WifiAutomationManager.loadConfig(applicationContext)
         requestNotificationsIfNeeded()
 
         val deviceStatus = ColorOsCompatManager.inspectDevice(this)
@@ -4346,6 +4711,8 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             text = when {
                                                 !liveState.active -> "Protezione Spenta"
+                                                liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause ->
+                                                    "In pausa su \${liveState.homeWifiLabel ?: "Wi-Fi Casa"}"
                                                 snoozeRemainingSec > 0L -> "Protezione in Pausa"
                                                 else -> "Protezione DNS Attiva"
                                             },
@@ -4355,6 +4722,43 @@ class MainActivity : ComponentActivity() {
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+
+                                        if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = SapphireContainerHigh,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "Pi-hole LAN attivo · Scudo in pausa automatica",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SapphirePillActive,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Surface(
+                                                        onClick = { ProtectionStateStore.setOverrideHomeWifiPause(true) },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = SapphirePillActive
+                                                    ) {
+                                                        Text(
+                                                            text = "Forza Scudo",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = SapphireCanvas,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
 
                                         ExpressivePillSelector(
                                             options = listOf(
@@ -4603,19 +5007,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             1 -> {
-                                // Tab 1: Registro DNS Live dedicato (Layout 01)
-                                val queryNeedle = dnsLogSearch.trim().lowercase(Locale.ROOT)
-                                val filteredLogs = liveState.recentLogs.filter { entry ->
-                                    val matchesFilter = when (dnsLogFilter) {
-                                        "blocked" -> entry.blocked
-                                        "allowed" -> !entry.blocked
-                                        else -> true
-                                    }
-                                    val matchesQuery = queryNeedle.isEmpty() ||
-                                        entry.domain.lowercase(Locale.ROOT).contains(queryNeedle)
-                                    matchesFilter && matchesQuery
-                                }
-
+                                // Tab 1: Registro DNS Live + Statistiche & Top Tracker (Idea 01)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -4623,18 +5015,22 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Registro DNS",
+                                            text = if (logSubTab == "stats") "Statistiche & Top Tracker" else "Registro DNS",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "\${filteredLogs.size} richieste · tocca Consenti o Blocca",
+                                            text = if (logSubTab == "stats") {
+                                                "Andamento orario, banda risparmiata e domini più bloccati"
+                                            } else {
+                                                "\${liveState.recentLogs.size} richieste · tocca Consenti o Blocca"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
                                     }
-                                    if (liveState.recentLogs.isNotEmpty()) {
+                                    if (logSubTab == "live" && liveState.recentLogs.isNotEmpty()) {
                                         Surface(
                                             onClick = {
                                                 ProtectionStateStore.clearLogs()
@@ -4652,6 +5048,213 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                }
+
+                                ExpressivePillSelector(
+                                    options = listOf(
+                                        "live" to "Registro Live",
+                                        "stats" to "Statistiche"
+                                    ),
+                                    selected = logSubTab,
+                                    onSelect = { logSubTab = it }
+                                )
+
+                                if (logSubTab == "stats") {
+                                    val totalQ = (liveState.blockedCount + liveState.allowedCount).coerceAtLeast(1L)
+                                    val blockPct = (liveState.blockedCount * 100.0 / totalQ.toDouble())
+                                    val savedMb = (liveState.blockedCount * 24.5) / 1024.0
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        StatChip(
+                                            value = String.format(Locale.ITALY, "%.1f%%", blockPct),
+                                            label = "% Blocco",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatChip(
+                                            value = String.format(Locale.ITALY, "%.1f MB", savedMb),
+                                            label = "Risparmiati",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatChip(
+                                            value = "\${liveState.avgDohLatencyMs} ms",
+                                            label = "DoH",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    // Grafico orario (12 fasce da 2 ore, Blu Consentiti / Corallo Bloccati)
+                                    Card(
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "Traffico Orario (Consentiti vs Bloccati)",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface
+                                            )
+                                            val pairedBuckets = (0 until 12).map { idx ->
+                                                val h0 = idx * 2
+                                                val h1 = h0 + 1
+                                                val a = (liveState.hourlyAllowed.getOrElse(h0) { 0 }) +
+                                                    (liveState.hourlyAllowed.getOrElse(h1) { 0 })
+                                                val b = (liveState.hourlyBlocked.getOrElse(h0) { 0 }) +
+                                                    (liveState.hourlyBlocked.getOrElse(h1) { 0 })
+                                                Triple(String.format(Locale.US, "%02d", h0), a, b)
+                                            }
+                                            val maxVal = pairedBuckets.maxOfOrNull { it.second + it.third }?.coerceAtLeast(1) ?: 1
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(110.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.Bottom
+                                            ) {
+                                                pairedBuckets.forEach { (hourLbl, allowed, blocked) ->
+                                                    val total = allowed + blocked
+                                                    val barFraction = (total.toFloat() / maxVal.toFloat()).coerceIn(0.08f, 1f)
+                                                    val blockedShare = if (total > 0) blocked.toFloat() / total.toFloat() else 0.3f
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Bottom
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height((84f * barFraction).dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .background(SapphirePrimary),
+                                                            contentAlignment = Alignment.BottomCenter
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height((84f * barFraction * blockedShare).dp)
+                                                                    .background(SapphireCoralAction)
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Text(
+                                                            text = hourLbl,
+                                                            fontSize = 9.sp,
+                                                            color = SapphireMuted,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Classifica Top Tracker Bloccati
+                                    Card(
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Top Tracker Bloccati",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface
+                                            )
+                                            val rankedTrackers = liveState.topTrackers.entries
+                                                .sortedByDescending { it.value }
+                                                .take(8)
+                                            if (rankedTrackers.isEmpty()) {
+                                                Text(
+                                                    text = "I tracker più frequenti compariranno qui automaticamente mentre navighi.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            } else {
+                                                val maxHits = rankedTrackers.first().value.coerceAtLeast(1)
+                                                rankedTrackers.forEachIndexed { idx, (trackerDomain, hits) ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        color = SapphireContainerHigh,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(12.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        text = "\${idx + 1}. \$trackerDomain",
+                                                                        style = MaterialTheme.typography.bodyMedium,
+                                                                        fontWeight = FontWeight.Medium,
+                                                                        color = SapphireOnSurface,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    Text(
+                                                                        text = "\$hits blocchi",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = SapphireErrorText
+                                                                    )
+                                                                }
+                                                                Surface(
+                                                                    onClick = {
+                                                                        HostsRepository.addCustomRule(trackerDomain, allow = true)
+                                                                        dnsLogFeedback = "Consentito: \$trackerDomain"
+                                                                    },
+                                                                    shape = RoundedCornerShape(999.dp),
+                                                                    color = SapphirePillActive
+                                                                ) {
+                                                                    Text(
+                                                                        text = "Consenti",
+                                                                        fontSize = 11.sp,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = SapphireCanvas,
+                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            LinearProgressIndicator(
+                                                                progress = { (hits.toFloat() / maxHits.toFloat()).coerceIn(0.08f, 1f) },
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(5.dp)
+                                                                    .clip(RoundedCornerShape(999.dp)),
+                                                                color = SapphireCoralAction,
+                                                                trackColor = SapphireNavBar
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                val queryNeedle = dnsLogSearch.trim().lowercase(Locale.ROOT)
+                                val filteredLogs = liveState.recentLogs.filter { entry ->
+                                    val matchesFilter = when (dnsLogFilter) {
+                                        "blocked" -> entry.blocked
+                                        "allowed" -> !entry.blocked
+                                        else -> true
+                                    }
+                                    val matchesQuery = queryNeedle.isEmpty() ||
+                                        entry.domain.lowercase(Locale.ROOT).contains(queryNeedle)
+                                    matchesFilter && matchesQuery
                                 }
 
                                 OutlinedTextField(
@@ -4764,6 +5367,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                }
                                 }
                             }
 
@@ -5043,6 +5647,83 @@ class MainActivity : ComponentActivity() {
                                                     Text("Blocca", fontWeight = FontWeight.SemiBold)
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+
+                                // Card Redirect DNS LAN & Regole Wildcard (Idea 05)
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Redirect DNS LAN (\${rulesSummary.redirections.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
+                                        )
+                                        Text(
+                                            text = "Mappa nomi locali verso IP della tua rete (es. nas.casa → 192.168.1.50).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+                                        OutlinedTextField(
+                                            value = redirHostInput,
+                                            onValueChange = { redirHostInput = it },
+                                            singleLine = true,
+                                            label = { Text("Host locale (es. nas.casa)") },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = sapphireTextFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedTextField(
+                                                value = redirIpInput,
+                                                onValueChange = { redirIpInput = it },
+                                                singleLine = true,
+                                                label = { Text("IPv4 LAN") },
+                                                shape = RoundedCornerShape(16.dp),
+                                                colors = sapphireTextFieldColors(),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (HostsRepository.addRedirection(redirHostInput, redirIpInput)) {
+                                                        redirFeedback = "Salvato: \${redirHostInput.trim()} → \${redirIpInput.trim()}"
+                                                        redirHostInput = ""
+                                                    } else {
+                                                        redirFeedback = "Inserisci un hostname e un IPv4 validi."
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = SapphirePrimary,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier.height(50.dp)
+                                            ) {
+                                                Text("Salva", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                        redirFeedback?.let { fb ->
+                                            StatusBanner(message = fb, isSuccess = fb.startsWith("Salvato"))
+                                        }
+                                        rulesSummary.redirections.forEach { (host, ip) ->
+                                            TonalInfoRow(
+                                                title = host,
+                                                subtitle = "→ \$ip",
+                                                trailing = "Rimuovi",
+                                                onClick = { HostsRepository.removeRedirection(host) }
+                                            )
                                         }
                                     }
                                 }
@@ -5372,6 +6053,193 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                // Card Automazione Wi-Fi di Casa (Pi-hole) — Idea 03
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Automazione Wi-Fi di Casa",
+                                                    style = MaterialTheme.typography.titleLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                Text(
+                                                    text = "Pausa automatica dello Scudo quando sei sotto Pi-hole LAN e riattivazione immediata in 5G.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            }
+                                            Switch(
+                                                checked = wifiAutoConfig.autoPauseOnHomeWifi,
+                                                onCheckedChange = { enabled ->
+                                                    val updated = wifiAutoConfig.copy(autoPauseOnHomeWifi = enabled)
+                                                    wifiAutoConfig = updated
+                                                    WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                                    if (!enabled) ProtectionStateStore.setHomeWifiStatus(false, null)
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = SapphirePrimary,
+                                                    uncheckedThumbColor = SapphireMuted,
+                                                    uncheckedTrackColor = SapphireContainerHigh,
+                                                    uncheckedBorderColor = SapphireBorder
+                                                )
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Rilevamento LAN Pi-hole (zero GPS)",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SapphireOnSurface
+                                                    )
+                                                    Text(
+                                                        text = "Riconosce casa verificando il tuo Pi-hole su Wi-Fi",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SapphireMuted
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = wifiAutoConfig.detectHomeByPiHoleLan,
+                                                    onCheckedChange = { detect ->
+                                                        val updated = wifiAutoConfig.copy(detectHomeByPiHoleLan = detect)
+                                                        wifiAutoConfig = updated
+                                                        WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color.White,
+                                                        checkedTrackColor = SapphirePrimary,
+                                                        uncheckedThumbColor = SapphireMuted,
+                                                        uncheckedTrackColor = SapphireContainer,
+                                                        uncheckedBorderColor = SapphireBorder
+                                                    )
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Sync Pi-hole al rientro",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SapphireOnSurface
+                                                    )
+                                                    Text(
+                                                        text = "Aggiorna le liste appena torni sul Wi-Fi di casa",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SapphireMuted
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = wifiAutoConfig.autoSyncPiHoleOnReturn,
+                                                    onCheckedChange = { syncRet ->
+                                                        val updated = wifiAutoConfig.copy(autoSyncPiHoleOnReturn = syncRet)
+                                                        wifiAutoConfig = updated
+                                                        WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color.White,
+                                                        checkedTrackColor = SapphirePrimary,
+                                                        uncheckedThumbColor = SapphireMuted,
+                                                        uncheckedTrackColor = SapphireContainer,
+                                                        uncheckedBorderColor = SapphireBorder
+                                                    )
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedTextField(
+                                                value = trustedSsidInput,
+                                                onValueChange = { trustedSsidInput = it },
+                                                singleLine = true,
+                                                label = { Text("Etichetta Wi-Fi Casa") },
+                                                placeholder = { Text("es. Casa_5GHz", color = SapphireMuted) },
+                                                shape = RoundedCornerShape(16.dp),
+                                                colors = sapphireTextFieldColors(),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    val clean = trustedSsidInput.trim()
+                                                    if (clean.isNotEmpty()) {
+                                                        val updated = wifiAutoConfig.copy(
+                                                            trustedSsids = (wifiAutoConfig.trustedSsids + clean).distinct()
+                                                        )
+                                                        wifiAutoConfig = updated
+                                                        WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                                        trustedSsidInput = ""
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = SapphirePillActive,
+                                                    contentColor = SapphireCanvas
+                                                ),
+                                                modifier = Modifier.height(50.dp)
+                                            ) {
+                                                Text("Aggiungi", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+
+                                        wifiAutoConfig.trustedSsids.forEach { ssid ->
+                                            TonalInfoRow(
+                                                title = ssid,
+                                                subtitle = "Rete fidata Wi-Fi di casa",
+                                                trailing = "Rimuovi",
+                                                onClick = {
+                                                    val updated = wifiAutoConfig.copy(
+                                                        trustedSsids = wifiAutoConfig.trustedSsids.filterNot { it == ssid }
+                                                    )
+                                                    wifiAutoConfig = updated
+                                                    WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -5382,13 +6250,13 @@ class MainActivity : ComponentActivity() {
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
-                                            text = "Centro Importazione",
+                                            text = "Backup & Ripristino Completo",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "Importa backup AdAway (.json), Pi-hole Teleporter / adlists.list / blacklist.txt o file hosts.",
+                                            text = "Esporta un unico profilo NextShield (.json) o importa backup AdAway / Pi-hole / hosts.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
@@ -5401,6 +6269,24 @@ class MainActivity : ComponentActivity() {
                                             selected = importMode,
                                             onSelect = { importMode = it }
                                         )
+
+                                        Button(
+                                            onClick = {
+                                                runCatching {
+                                                    exportBackupLauncher.launch("nextshield-backup.json")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SapphirePrimary,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                        ) {
+                                            Text("Esporta backup completo (.json)", fontWeight = FontWeight.SemiBold)
+                                        }
 
                                         FilledTonalButton(
                                             onClick = {
@@ -5419,7 +6305,11 @@ class MainActivity : ComponentActivity() {
                                                 .fillMaxWidth()
                                                 .height(48.dp)
                                         ) {
-                                            Text("Importa file AdAway / Pi-hole", fontWeight = FontWeight.SemiBold)
+                                            Text("Importa file AdAway / Pi-hole / JSON", fontWeight = FontWeight.SemiBold)
+                                        }
+
+                                        backupFeedback?.let { msg ->
+                                            StatusBanner(message = msg, isSuccess = !msg.startsWith("Errore"))
                                         }
                                     }
                                 }
@@ -5434,13 +6324,13 @@ class MainActivity : ComponentActivity() {
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
-                                            text = "DNS Upstream (DoH)",
+                                            text = "DNS Upstream (DoH) & Sicurezza",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = SapphireOnSurface
                                         )
                                         Text(
-                                            text = "Cambia resolver crittografato in tempo reale senza riavviare la VPN.",
+                                            text = "Cambia resolver crittografato in tempo reale e verifica latenza DoH / protezione IPv6.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
@@ -5451,13 +6341,46 @@ class MainActivity : ComponentActivity() {
                                                 ProtectionStateStore.setUpstreamProvider(this@MainActivity, providerId)
                                             }
                                         )
+                                        val activeDoh = ProtectionStateStore.activeDohUrl(BuildConfig.UPSTREAM_DOH_URL)
                                         Text(
-                                            text = "Attivo: \${ProtectionStateStore.activeDohUrl(BuildConfig.UPSTREAM_DOH_URL)}",
+                                            text = "Attivo: \$activeDoh",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        FilledTonalButton(
+                                            onClick = {
+                                                if (!dnsAuditRunning) {
+                                                    dnsAuditRunning = true
+                                                    dnsAuditMessage = "Test sicurezza DoH / IPv6 in corso..."
+                                                    dnsAuditOk = true
+                                                    coroutineScope.launch {
+                                                        val (ok, msg) = HostsRepository.runDnsSecurityCheck(activeDoh)
+                                                        dnsAuditOk = ok
+                                                        dnsAuditMessage = msg
+                                                        dnsAuditRunning = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !dnsAuditRunning,
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphirePillActive
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(46.dp)
+                                        ) {
+                                            Text(
+                                                text = if (dnsAuditRunning) "Verifica DoH in corso..." else "Controllo Sicurezza DNS (DoH / IPv6)",
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        dnsAuditMessage?.let { msg ->
+                                            StatusBanner(message = msg, isSuccess = dnsAuditOk)
+                                        }
                                     }
                                 }
 

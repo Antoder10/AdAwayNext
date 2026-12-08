@@ -29,7 +29,8 @@ import type {
   EngineMode,
   PiHoleSyncSettings,
   TrafficLogEntry,
-  UpstreamDnsId
+  UpstreamDnsId,
+  WifiAutomationSettings
 } from './engine/types';
 import { buildZipArchive } from './engine/zipBuilder';
 
@@ -63,6 +64,10 @@ function loadInitialConfig(): AdAwayConfig {
       piHoleSync: {
         ...DEFAULT_CONFIG.piHoleSync,
         ...(parsed.piHoleSync ?? {})
+      },
+      wifiAutomation: {
+        ...DEFAULT_CONFIG.wifiAutomation,
+        ...(parsed.wifiAutomation ?? {})
       }
     };
   } catch {
@@ -108,7 +113,7 @@ export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
   const [activeNav, setActiveNav] = useState<NavSection>('overview');
   const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
-  const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('layout01');
+  const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
@@ -348,6 +353,41 @@ export default function App() {
     }));
   };
 
+  const handleUpdateWifiAutomation = (patch: Partial<WifiAutomationSettings>) => {
+    const nextAuto: WifiAutomationSettings = { ...config.wifiAutomation, ...patch };
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      wifiAutomation: { ...prev.wifiAutomation, ...patch }
+    }));
+
+    if (patch.simulatedNetwork === 'home_wifi') {
+      const ssid = nextAuto.trustedSsids[0] ?? 'Wi-Fi Casa';
+      if (nextAuto.autoPauseOnHomeWifi && !nextAuto.overrideForceShieldOnHomeWifi) {
+        showToast(
+          nextAuto.autoSyncPiHoleOnReturn
+            ? `Connesso a ${ssid}: scudo locale in pausa (Pi-hole LAN attivo) + sync liste pronto.`
+            : `Connesso a ${ssid}: scudo locale in pausa (Pi-hole LAN attivo).`
+        );
+      } else {
+        showToast(`Connesso a ${ssid}.`);
+      }
+    } else if (patch.simulatedNetwork === 'cellular_5g') {
+      showToast('Rete 5G rilevata: Scudo DNS locale riattivato automaticamente.');
+    } else if (patch.simulatedNetwork === 'public_wifi') {
+      showToast('Wi-Fi esterno rilevato: Scudo DNS locale attivo con protezione DoH.');
+    } else if (patch.overrideForceShieldOnHomeWifi === true) {
+      showToast('Scudo locale forzato attivo anche sul Wi-Fi di casa.');
+    } else if (patch.overrideForceShieldOnHomeWifi === false && nextAuto.simulatedNetwork === 'home_wifi') {
+      showToast('Auto-pausa Pi-hole LAN ripristinata sul Wi-Fi di casa.');
+    }
+  };
+
+  const handleRestoreFullBackup = (restored: AdAwayConfig, summary: string) => {
+    setConfig(restored);
+    reevaluateLogs(restored);
+    showToast(`Backup completo ripristinato: ${summary}.`);
+  };
+
   const handleSyncFromPiHoleNow = () => {
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const bundle = buildPiHoleStudioPreviewBundle(config.piHoleSync);
@@ -564,7 +604,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0]'
                 }`}
               >
-                Mockup UI (5)
+                Nuove Idee (5)
               </button>
             </div>
           </aside>
@@ -603,7 +643,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Mockup UI (5)
+                Nuove Idee (5)
               </button>
             </div>
 
@@ -653,6 +693,7 @@ export default function App() {
               onSimulatePacket={handleSimulatePacket}
               onClearLogs={handleClearLogs}
               onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+              onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
                 else if (section === 'settings-import') navigateTo('settings', 'import');
@@ -692,7 +733,10 @@ export default function App() {
               initialTab={settingsSubTab}
               onUpdatePiHoleSync={handleUpdatePiHoleSync}
               onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+              onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onApplyImportBundle={handleApplyImportBundle}
+              onExportFullBackup={handleExportJsonBackup}
+              onRestoreFullBackup={handleRestoreFullBackup}
               onUpdateColorOs={handleUpdateColorOs}
               onChangeUpstreamDns={handleChangeUpstreamDns}
               onChangeDnsBlockResponse={handleChangeDnsBlockResponse}
@@ -741,6 +785,10 @@ export default function App() {
             onClearLogs={handleClearLogs}
             onOpenSettingsTab={(tab) => navigateTo('settings', tab)}
             onOpenSection={(section) => navigateTo(section)}
+            onUpdateWifiAutomation={handleUpdateWifiAutomation}
+            onAddRedirection={handleAddRedirection}
+            onDeleteRedirection={handleDeleteRedirection}
+            onExportFullBackup={handleExportJsonBackup}
           />
         </aside>
       </div>
@@ -793,6 +841,10 @@ export default function App() {
                 setPhoneDrawerOpen(false);
                 navigateTo(section);
               }}
+              onUpdateWifiAutomation={handleUpdateWifiAutomation}
+              onAddRedirection={handleAddRedirection}
+              onDeleteRedirection={handleDeleteRedirection}
+              onExportFullBackup={handleExportJsonBackup}
             />
           </aside>
         </div>

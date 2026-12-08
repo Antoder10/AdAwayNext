@@ -1,12 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   FileJson,
+  Plus,
   RefreshCw,
   Server,
   Shield,
+  ShieldCheck,
+  Trash2,
   Upload,
   Wifi
 } from 'lucide-react';
@@ -25,14 +29,22 @@ import {
   isValidPiHoleUrl,
   normalizePiHoleBaseUrl
 } from '../engine/piholeSync';
+import {
+  evaluateWifiAutomationState,
+  parseFullBackupJson,
+  runDnsSecurityAudit
+} from '../engine/statsEngine';
 import type {
   AdAwayConfig,
   ColorOsSettings,
   DnsBlockResponse,
+  DnsSecurityAuditResult,
   PiHoleApiVersion,
   PiHoleSyncIntervalHours,
   PiHoleSyncSettings,
-  UpstreamDnsId
+  SimulatedNetworkType,
+  UpstreamDnsId,
+  WifiAutomationSettings
 } from '../engine/types';
 import { ColorOsCompatView } from './ColorOsCompatView';
 
@@ -42,8 +54,11 @@ interface SettingsViewProps {
   config: AdAwayConfig;
   initialTab?: SettingsSubTab;
   onUpdatePiHoleSync: (patch: Partial<PiHoleSyncSettings>) => void;
+  onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onSyncFromPiHoleNow: () => void;
   onApplyImportBundle: (bundle: ParsedImportBundle, strategy: ImportMergeStrategy) => void;
+  onExportFullBackup: () => void;
+  onRestoreFullBackup: (restored: AdAwayConfig, summary: string) => void;
   onUpdateColorOs: (patch: Partial<ColorOsSettings>) => void;
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onChangeDnsBlockResponse: (mode: DnsBlockResponse) => void;
@@ -62,8 +77,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   config,
   initialTab = 'pihole',
   onUpdatePiHoleSync,
+  onUpdateWifiAutomation,
   onSyncFromPiHoleNow,
   onApplyImportBundle,
+  onExportFullBackup,
+  onRestoreFullBackup,
   onUpdateColorOs,
   onChangeUpstreamDns,
   onChangeDnsBlockResponse,
@@ -74,6 +92,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showToken, setShowToken] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isPiHoleSyncing, setIsPiHoleSyncing] = useState(false);
+  const [newSsidInput, setNewSsidInput] = useState('');
+  const [dnsAuditResult, setDnsAuditResult] = useState<DnsSecurityAuditResult | null>(null);
+  const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
+  const fullBackupInputRef = useRef<HTMLInputElement | null>(null);
 
   // Import Center state (moved here from Liste)
   const [importText, setImportText] = useState('');
@@ -81,6 +103,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importStrategy, setImportStrategy] = useState<ImportMergeStrategy>('merge');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
+
+  const handleRestoreBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      const parsed = parseFullBackupJson(content);
+      if (parsed.ok) {
+        onRestoreFullBackup(parsed.config, parsed.summary);
+        setRestoreFeedback(`Profilo ripristinato (${parsed.summary}).`);
+      } else {
+        setRestoreFeedback(`Errore: ${parsed.error}`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleAddTrustedSsid = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newSsidInput.trim();
+    if (!clean) return;
+    const next = Array.from(new Set([...config.wifiAutomation.trustedSsids, clean]));
+    onUpdateWifiAutomation({ trustedSsids: next });
+    setNewSsidInput('');
+    onNotify(`Rete Wi-Fi fidata "${clean}" aggiunta.`);
+  };
 
   const parsedImport = useMemo<ParsedImportBundle | null>(() => {
     if (!importText.trim()) return null;
@@ -504,12 +556,345 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
           </section>
+
+          {/* Idea 03: Automazione Wi-Fi di Casa (Pi-hole) */}
+          <section
+            aria-label="Automazione Wi-Fi di Casa Pi-hole"
+            data-testid="settings-wifi-automation-card"
+            className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    Automazione Wi-Fi di Casa (Pi-hole)
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E3ECF9] dark:bg-[#1E3764] text-[#1E3A8A] dark:text-[#C7DDFE]">
+                    Zero GPS · LAN Probe
+                  </span>
+                </div>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] max-w-2xl leading-relaxed">
+                  Quando OnePlus 15 si collega al Wi-Fi di casa dove hai già Pi-hole, NextShield
+                  sospende automaticamente lo Scudo locale per risparmiare batteria e riattiva subito
+                  la protezione appena passi in 5G o su Wi-Fi esterni.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.wifiAutomation.autoPauseOnHomeWifi}
+                aria-label="Attiva pausa automatica su Wi-Fi di casa"
+                onClick={() =>
+                  onUpdateWifiAutomation({
+                    autoPauseOnHomeWifi: !config.wifiAutomation.autoPauseOnHomeWifi
+                  })
+                }
+                className={`relative w-14 h-8 rounded-full p-1 transition-colors shrink-0 cursor-pointer ${
+                  config.wifiAutomation.autoPauseOnHomeWifi
+                    ? 'bg-[#3B82F6]'
+                    : 'bg-[#CBD8EC] dark:bg-[#1E3764]'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full transition-transform ${
+                    config.wifiAutomation.autoPauseOnHomeWifi
+                      ? 'translate-x-6 bg-[#C7DDFE]'
+                      : 'translate-x-0 bg-white dark:bg-[#93B4E5]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    key: 'detectHomeByPiHoleLan',
+                    title: 'Rilevamento LAN Pi-hole (zero GPS)',
+                    desc: 'Verifica raggiungibilità del tuo Pi-hole su Wi-Fi senza permessi posizione'
+                  },
+                  {
+                    key: 'autoSyncPiHoleOnReturn',
+                    title: 'Auto-Sync Pi-hole al rientro',
+                    desc: 'Scarica automaticamente liste e regole nuove quando torni sul Wi-Fi di casa'
+                  }
+                ] as const
+              ).map((item) => {
+                const active = config.wifiAutomation[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={active}
+                    onClick={() => onUpdateWifiAutomation({ [item.key]: !active })}
+                    className="p-3.5 rounded-[18px] bg-[#F0F5FC] dark:bg-[#1E3764] flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">
+                        {item.desc}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                        active
+                          ? 'bg-[#3B82F6] text-white'
+                          : 'bg-white dark:bg-[#142646] text-[#4B6384] dark:text-[#A3BBE0]'
+                      }`}
+                    >
+                      {active ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Trusted SSIDs + Live Network Simulator */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-3">
+                <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                  Reti Wi-Fi Fidate ({config.wifiAutomation.trustedSsids.length})
+                </p>
+                <form onSubmit={handleAddTrustedSsid} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newSsidInput}
+                    onChange={(e) => setNewSsidInput(e.target.value)}
+                    placeholder="es. Casa_5GHz"
+                    aria-label="Aggiungi nome rete Wi-Fi fidata"
+                    className="flex-1 px-3.5 py-2 text-xs font-mono bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Aggiungi
+                  </button>
+                </form>
+                <div className="flex flex-wrap gap-2">
+                  {config.wifiAutomation.trustedSsids.map((ssid) => (
+                    <span
+                      key={ssid}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#142646] text-xs font-mono text-[#0F1C2E] dark:text-[#C7DDFE]"
+                    >
+                      <Wifi className="w-3 h-3 text-[#3B82F6]" aria-hidden="true" />
+                      {ssid}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateWifiAutomation({
+                            trustedSsids: config.wifiAutomation.trustedSsids.filter((s) => s !== ssid)
+                          })
+                        }
+                        aria-label={`Rimuovi rete ${ssid}`}
+                        className="text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#FB7185] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-[20px] bg-[#0B1528] text-[#DCEAFE] space-y-3">
+                <p className="text-xs font-semibold text-[#93C5FD]">
+                  Simulatore Cambio Rete Live · {wifiState.networkLabel}
+                </p>
+                <p className="text-[11px] text-[#B8CCE8]">{wifiState.statusDetail}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'cellular_5g', label: 'Rete 5G' },
+                      {
+                        id: 'home_wifi',
+                        label: config.wifiAutomation.trustedSsids[0] ?? 'Wi-Fi Casa'
+                      },
+                      { id: 'public_wifi', label: 'Wi-Fi Esterno' }
+                    ] as { id: SimulatedNetworkType; label: string }[]
+                  ).map((net) => (
+                    <button
+                      key={net.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateWifiAutomation({
+                          simulatedNetwork: net.id,
+                          overrideForceShieldOnHomeWifi: false
+                        })
+                      }
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-full cursor-pointer ${
+                        config.wifiAutomation.simulatedNetwork === net.id
+                          ? 'bg-[#C7DDFE] text-[#0B1528]'
+                          : 'bg-[#142646] text-[#A3BBE0] hover:text-white'
+                      }`}
+                    >
+                      {net.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
-      {/* SUB-TAB 2: CENTRO IMPORTAZIONE ADAWAY & PI-HOLE */}
+      {/* SUB-TAB 2: CENTRO IMPORTAZIONE, BACKUP COMPLETO & SICUREZZA DNS */}
       {activeTab === 'import' && (
         <div className="space-y-6">
+          {/* Idea 05: Backup & Ripristino Completo + Controllo Sicurezza DNS */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+            <section
+              aria-label="Backup e ripristino completo NextShield"
+              data-testid="full-backup-card"
+              className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
+            >
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                  Backup &amp; Ripristino Completo (.json)
+                </h2>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
+                  Esporta o ripristina in 1 tap tutto il profilo NextShield per cambio smartphone o
+                  reinstallazione pulita.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
+                  <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    {config.sources.length}
+                  </p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">Sorgenti hosts</p>
+                </div>
+                <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
+                  <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    {config.blacklist.length} / {config.whitelist.length}
+                  </p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">
+                    Wildcard &amp; Consentiti
+                  </p>
+                </div>
+                <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
+                  <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    {config.redirections.length}
+                  </p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">Redirect DNS LAN</p>
+                </div>
+                <div className="rounded-[16px] bg-[#E8F0FB] dark:bg-[#1E3764] px-3.5 py-2.5">
+                  <p className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    {config.wifiAutomation.trustedSsids.length} Wi-Fi
+                  </p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">
+                    Split Tunnel &amp; Casa
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={onExportFullBackup}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Esporta backup (.json)
+                </button>
+
+                <input
+                  ref={fullBackupInputRef}
+                  type="file"
+                  accept=".json"
+                  onChange={handleRestoreBackupFile}
+                  className="hidden"
+                  aria-label="Ripristina backup completo NextShield JSON"
+                />
+                <button
+                  type="button"
+                  onClick={() => fullBackupInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  Ripristina da file (.json)
+                </button>
+              </div>
+
+              {restoreFeedback && (
+                <p className="text-xs font-medium text-[#047857] dark:text-[#6EE7B7]">
+                  {restoreFeedback}
+                </p>
+              )}
+            </section>
+
+            <section
+              aria-label="Controllo sicurezza DNS DoH e IPv6"
+              data-testid="dns-security-audit-card"
+              className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    Controllo Sicurezza DNS (DoH / IPv6)
+                  </h2>
+                  <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
+                    Verifica crittografia DoH, assenza di leak IPv6 su 5G e regole LAN/Wildcard.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="run-dns-security-audit-btn"
+                  onClick={() => setDnsAuditResult(runDnsSecurityAudit(config))}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  Esegui test
+                </button>
+              </div>
+
+              {dnsAuditResult ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between rounded-2xl bg-[#0B1528] px-4 py-2.5 text-xs text-white">
+                    <span className="font-semibold">
+                      Punteggio sicurezza: {dnsAuditResult.score}/100
+                    </span>
+                    <span className="font-mono text-[#6EE7B7]">
+                      DoH {dnsAuditResult.estimatedLatencyMs} ms ·{' '}
+                      {dnsAuditResult.ipv6Protected ? 'IPv6 Protetto' : 'IPv6 Off'}
+                    </span>
+                  </div>
+                  {dnsAuditResult.checks.map((chk) => (
+                    <div
+                      key={chk.id}
+                      className="rounded-2xl bg-[#F0F5FC] dark:bg-[#1E3764] px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#0F1C2E] dark:text-white">{chk.label}</p>
+                        <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">
+                          {chk.detail}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                          chk.status === 'ok'
+                            ? 'bg-[#0E3335] text-[#6EE7B7]'
+                            : 'bg-[#3A1B2E] text-[#FDA4AF]'
+                        }`}
+                      >
+                        {chk.status === 'ok' ? 'OK' : 'Avviso'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-[#F0F5FC] dark:bg-[#1E3764] p-4 text-xs text-[#4B6384] dark:text-[#A3BBE0]">
+                  Premi <strong>Esegui test</strong> per controllare DoH, leak IPv6 Dual-Stack e
+                  copertura Wildcard/LAN.
+                </div>
+              )}
+            </section>
+          </div>
           <section
             aria-label="Importa liste da AdAway o Pi-hole"
             className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-5"

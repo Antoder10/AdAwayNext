@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, X } from 'lucide-react';
-import sapphireLayout01Img from '../assets/images/sapphire_layout_01_expressive_1796728217865.jpg';
-import sapphireLayout02Img from '../assets/images/sapphire_layout_02_thumbgrid_1796728222451.jpg';
-import sapphireLayout03Img from '../assets/images/sapphire_layout_03_chartsheet_1796728226110.jpg';
-import sapphireLayout04Img from '../assets/images/sapphire_layout_04_radialring_1796728231136.jpg';
-import sapphireLayout05Img from '../assets/images/sapphire_layout_05_floatingdock_1796728230762.jpg';
+import idea01StatsImg from '../assets/images/idea_01_stats_dashboard_1796731697379.jpg';
+import idea02ProfilesImg from '../assets/images/idea_02_profiles_categories_1796731701293.jpg';
+import idea03WifiAutoImg from '../assets/images/idea_03_wifi_automation_1796731704244.jpg';
+import idea04WidgetsNotifImg from '../assets/images/idea_04_widgets_notification_1796731706634.jpg';
+import idea05DnsPowerImg from '../assets/images/idea_05_dns_power_rules_1796731709775.jpg';
 
-export type MockupConceptId = 'layout01' | 'layout02' | 'layout03' | 'layout04' | 'layout05';
+export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
 
 export interface MockupProposalSpec {
   id: MockupConceptId;
@@ -22,74 +22,74 @@ export const NORDIC_SAPPHIRE_SWATCHES = ['#0B1528', '#142646', '#3B82F6', '#C7DD
 
 export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
-    id: 'layout01',
+    id: 'idea01',
     code: '01',
-    name: 'Material 3 Expressive Puro',
-    styleTag: 'Evoluzione fedele · Barra pausa 1 riga + Registro pulito',
+    name: 'Statistiche & Top Tracker',
+    styleTag: 'Grafico orario · % Blocco · MB risparmiati · Classifica tracker',
     summary:
-      'Mantiene l’impostazione attuale di NextShield: card Scudo in alto con switch e 3 KPI, barra compatta Pausa protezione (5m / 15m / 30m / 1h / Altro) su una sola riga e tab Registro DNS pulito con ricerca, filtri e singola azione Consenti/Blocca.',
+      'Dashboard analitica integrata in stile Nordic Sapphire con selettore Oggi / 7 giorni / 30 giorni, grafico orario Consentiti vs Bloccati, metriche di traffico (% Blocco, MB risparmiati, latenza DoH) e classifica dei domini più bloccati con sblocco rapido 1-tap.',
     highlights: [
-      'Zero curva di apprendimento: stessa gerarchia attuale, più ordinata',
-      'Timer pausa istantaneo su una riga (5m, 15m, 30m, 1h, Altro)',
-      'Registro DNS con card ariose e singolo pulsante contestuale'
+      'Grafico orario blu/corallo con filtro Oggi, 7 giorni e 30 giorni',
+      'KPI di impatto reale: % Blocco, MB risparmiati e latenza media DoH',
+      'Classifica Top Tracker con barre di peso e pulsante 1-tap Consenti'
     ],
-    url: sapphireLayout01Img
+    url: idea01StatsImg
   },
   {
-    id: 'layout02',
+    id: 'idea02',
     code: '02',
-    name: 'Griglia Pollice 2×3 + Registro Compatto',
-    styleTag: 'Ergonomico a una mano · Lista DNS ad alta densità',
+    name: 'Profili Rapidi & Blocco Categorie',
+    styleTag: 'Standard · Massima Privacy · Focus programmabile · Famiglia',
     summary:
-      'Header Scudo compatto con KPI su una riga e grande card Timer di pausa 2×3 nella zona pollice (5 min – 2 ore + Personalizza) con barra countdown blu. Il Registro DNS mostra 6–7 domini contemporaneamente con tasto pausa flusso.',
+      'Cambia livello di protezione con un solo tocco tra 4 profili preconfigurati (inclusa Modalità Focus con fascia oraria automatica) e interruttori dedicati per bloccare intere categorie: Telemetria OnePlus/ColorOS, Social, Pubblicità, Phishing/Malware, Crypto-miner e SafeSearch.',
     highlights: [
-      'Bottoni pausa grandi 2×3 comodissimi da premere con il pollice',
-      'Barra di avanzamento blu integrata quando la pausa è attiva',
-      'Registro DNS compatto ad alta densità con tasto Pausa flusso'
+      '4 profili istantanei (Standard, Massima Privacy, Focus, Famiglia)',
+      'Interruttore dedicato per la telemetria OEM OnePlus / ColorOS',
+      'Blocco Social programmabile (es. TikTok/Instagram in orario lavoro)'
     ],
-    url: sapphireLayout02Img
+    url: idea02ProfilesImg
   },
   {
-    id: 'layout03',
+    id: 'idea03',
     code: '03',
-    name: 'Pannello Pausa + Grafico DNS Live',
-    styleTag: 'Home bilanciata · Grafico traffico ultimi 10 minuti',
+    name: 'Automazione Wi-Fi di Casa (Pi-hole)',
+    styleTag: 'Pausa automatica su Wi-Fi fidati · Riattivazione 5G · Sync al rientro',
     summary:
-      'Abbina i 3 KPI classici a un pannello Sospendi protezione con 6 durate (incluso "Fino a riavvio" e ripresa automatica) e un riepilogo Liste & Pi-hole. Nella tab Registro DNS aggiunge un grafico live blu/corallo degli ultimi 10 minuti.',
+      'Riconosce automaticamente il Wi-Fi di casa dove hai già Pi-hole attivo: mette in pausa lo Scudo locale per risparmiare batteria e non fare doppio filtraggio, lo riattiva istantaneamente appena passi al 5G o a Wi-Fi esterni e sincronizza le liste dal Pi-hole al rientro.',
     highlights: [
-      'Include anche l’opzione "Fino a riavvio" oltre ai timer a minuti/ore',
-      'Riepilogo rapido Liste & Pi-hole direttamente in Home',
-      'Grafico a barre in tempo reale nella parte alta del Registro DNS'
+      'Lista reti Wi-Fi fidate con pausa automatica quando sei sotto Pi-hole',
+      'Riattivazione istantanea dello Scudo su 5G o Wi-Fi pubblici',
+      'Auto-sync silenzioso delle liste Pi-hole appena rientri in casa'
     ],
-    url: sapphireLayout03Img
+    url: idea03WifiAutoImg
   },
   {
-    id: 'layout04',
+    id: 'idea04',
     code: '04',
-    name: 'Anello Scudo & Countdown + Registro per Orario',
-    styleTag: 'Focus visivo centrale · Query raggruppate per fascia',
+    name: 'Widget Home Screen & Notifica Interattiva',
+    styleTag: 'Widget 4×1 / 4×2 OnePlus 15 · Azioni rapide in tendina · Quick Tile',
     summary:
-      'Card centrale con anello circolare blu zaffiro (stato Protetto o countdown live) e 5 durate rapide integrate sotto l’anello. Il Registro DNS raggruppa le query ("Adesso", "Ultimi 5 min") mostrando anche il tipo record (A / AAAA / HTTPS).',
+      'Controlla NextShield senza mai aprire l’app: widget Nordic Sapphire 4×1 e 4×2 sulla Home di OnePlus 15 con contatore bloccati e pulsante pausa, più tasti rapidi Pausa 15m / Pausa 1h / Spegni direttamente nella notifica persistente e nel pannello Impostazioni Rapide.',
     highlights: [
-      'Anello centrale che si trasforma in timer circolare durante la pausa',
-      'KPI puliti a 3 colonne con percentuale di blocco in evidenza',
-      'Registro DNS raggruppato per orario con tipo query (A, AAAA, HTTPS)'
+      'Widget Home 4×1 compatto e 4×2 con stato, contatore e pausa rapida',
+      'Azioni dirette in notifica: Pausa 15m, Pausa 1h e Spegni Scudo',
+      'Quick Tile dedicato nella tendina ColorOS 16 per pausa 1-tap'
     ],
-    url: sapphireLayout04Img
+    url: idea04WidgetsNotifImg
   },
   {
-    id: 'layout05',
+    id: 'idea05',
     code: '05',
-    name: 'Bento Asimmetrico + Dock Fluttuante',
-    styleTag: 'ColorOS 16 Expressive · Barra inferiore a pillola',
+    name: 'Redirect LAN, Wildcard & Backup Completo',
+    styleTag: 'DNS locali (nas.casa) · Regole wildcard · Export .json · Test DoH',
     summary:
-      'Layout Bento in alto (tile Scudo grande a sinistra, 2 KPI impilati a destra), selettore timer con conferma esplicita "Avvia pausa", barra % Consentiti/Bloccati in cima al Registro DNS e dock inferiore fluttuante a pillola.',
+      'Strumenti avanzati per power-user: reindirizzamenti DNS locali per la tua LAN (es. nas.casa → 192.168.1.50, pihole.lan → 192.168.1.10), regole wildcard (*.tracker.com), backup/ripristino completo in un unico file .json e test integrato di sicurezza DoH / IPv6.',
     highlights: [
-      'Griglia Bento moderna con colpo d’occhio immediato sui milioni di domini',
-      'Tasto di conferma "Avvia pausa" per evitare tocchi accidentali',
-      'Barra % Consentiti/Bloccati + dock inferiore flottante stile ColorOS 16'
+      'DNS Rewrites locali per accedere a NAS, Pi-hole e servizi LAN per nome',
+      'Gestione regole Wildcard e Whitelist con ricerca immediata',
+      'Export/Import completo .json e controllo sicurezza DNS/DoH/IPv6'
     ],
-    url: sapphireLayout05Img
+    url: idea05DnsPowerImg
   }
 ];
 
@@ -125,7 +125,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#93B0D8]">
             <span>NextShield · Palette attuale Nordic Sapphire</span>
             <span aria-hidden="true">·</span>
-            <span>5 Layout Diversi (Scudo + Registro DNS)</span>
+            <span>5 Nuove Funzionalità Rootless</span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
               {NORDIC_SAPPHIRE_SWATCHES.map((hex) => (
@@ -139,12 +139,11 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-            5 Layout NextShield con i colori attuali (Nordic Sapphire)
+            5 Nuove Idee per NextShield (Nordic Sapphire)
           </h1>
           <p className="text-xs sm:text-sm text-[#475D7C] dark:text-[#9FB4D1]">
-            Stessi colori blu notte e ghiaccio dell’app attuale, con 5 organizzazioni diverse per il{' '}
-            <strong>Timer di pausa multi-durata</strong> e la nuova tab dedicata{' '}
-            <strong>Registro DNS</strong> nella barra in basso.
+            Cinque funzionalità ad alto impatto progettate per <strong>Android 16 / OnePlus 15</strong>{' '}
+            senza root, già coerenti con il Layout 01 e i colori attuali dell’app.
           </p>
         </div>
 
@@ -160,13 +159,13 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
 
       {/* Large Featured Preview of Selected Proposal */}
       <section
-        aria-label={`Layout selezionato ${activeProposal.name}`}
+        aria-label={`Idea selezionata ${activeProposal.name}`}
         className="bg-[#0B1528] border border-[#3B82F6]/60 rounded-2xl overflow-hidden text-[#F1F5F9]"
       >
         <div className="p-4 sm:p-5 border-b border-[#22375C] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <p className="text-[11px] font-mono text-[#60A5FA]">
-              Layout {activeProposal.code} / 05 · {activeProposal.styleTag}
+              Idea {activeProposal.code} / 05 · {activeProposal.styleTag}
             </p>
             <h2 className="text-lg font-semibold text-white">{activeProposal.name}</h2>
           </div>
@@ -190,7 +189,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             {!failedUrls[activeProposal.url] ? (
               <img
                 src={activeProposal.url}
-                alt={`Layout ${activeProposal.code} — ${activeProposal.name}: Scudo e Registro DNS`}
+                alt={`Idea ${activeProposal.code} — ${activeProposal.name}`}
                 referrerPolicy="no-referrer"
                 onError={() =>
                   setFailedUrls((prev) => ({ ...prev, [activeProposal.url]: true }))
@@ -225,10 +224,10 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
         </div>
       </section>
 
-      {/* All 5 Proposals Grid */}
+      {/* All 5 Feature Ideas Grid */}
       <div
         role="radiogroup"
-        aria-label="Confronta tutti e 5 i layout Nordic Sapphire per NextShield"
+        aria-label="Confronta tutte e 5 le nuove idee Nordic Sapphire per NextShield"
         className="grid grid-cols-1 lg:grid-cols-2 gap-4"
       >
         {SAPPHIRE_UI_PROPOSALS.map((proposal) => {
@@ -252,7 +251,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                 <div className="px-4 py-3 bg-[#12213D] border-b border-[#22375C] flex items-start justify-between gap-2 w-full">
                   <div className="min-w-0">
                     <span className="font-mono text-[11px] text-[#60A5FA]">
-                      Layout {proposal.code}
+                      Idea {proposal.code}
                     </span>
                     <h3 className="text-sm font-semibold text-white leading-snug mt-0.5">
                       {proposal.name}
@@ -273,7 +272,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                   {!failedUrls[proposal.url] ? (
                     <img
                       src={proposal.url}
-                      alt={`Layout ${proposal.code} — ${proposal.name}`}
+                      alt={`Idea ${proposal.code} — ${proposal.name}`}
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedUrls((prev) => ({ ...prev, [proposal.url]: true }))
@@ -296,12 +295,12 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                     isSelected ? 'text-[#93C5FD]' : 'text-[#60A5FA] hover:text-white'
                   }`}
                 >
-                  {isSelected ? 'Selezionato in alto' : 'Seleziona layout'}
+                  {isSelected ? 'Selezionata in alto' : 'Esplora idea'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoomedProposal(proposal)}
-                  aria-label={`Ingrandisci Layout ${proposal.code} ${proposal.name}`}
+                  aria-label={`Ingrandisci Idea ${proposal.code} ${proposal.name}`}
                   className="inline-flex items-center gap-1 text-xs text-[#9FB4D1] hover:text-white cursor-pointer"
                 >
                   <Expand className="w-3.5 h-3.5" aria-hidden="true" />
@@ -329,7 +328,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             <div className="px-4 py-3 border-b border-[#22375C] flex items-center justify-between gap-3 text-xs text-white">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-mono text-[#60A5FA] shrink-0">
-                  Layout {zoomedProposal.code}
+                  Idea {zoomedProposal.code}
                 </span>
                 <span className="font-semibold truncate">{zoomedProposal.name}</span>
                 <span className="text-[#93A9C8] hidden sm:inline truncate">
@@ -349,7 +348,7 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             <div className="p-4 flex flex-col items-center gap-3 max-h-[86vh] overflow-auto">
               <img
                 src={zoomedProposal.url}
-                alt={`Layout ${zoomedProposal.code} — ${zoomedProposal.name}`}
+                alt={`Idea ${zoomedProposal.code} — ${zoomedProposal.name}`}
                 referrerPolicy="no-referrer"
                 className="max-h-[72vh] w-auto max-w-full rounded-xl border border-[#2A4370]"
               />
