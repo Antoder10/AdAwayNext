@@ -1,19 +1,22 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   Eye,
   EyeOff,
   FileJson,
   Plus,
   RefreshCw,
+  Search,
   Server,
   Shield,
   ShieldCheck,
-  Trash2,
   Upload,
   Wifi
 } from 'lucide-react';
+import { SAVED_WIFI_NETWORKS } from '../engine/defaults';
 import {
   CURATED_IMPORT_CATALOG,
   parseImportPayload,
@@ -93,6 +96,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isPiHoleSyncing, setIsPiHoleSyncing] = useState(false);
   const [newSsidInput, setNewSsidInput] = useState('');
+  const [wifiPickerOpen, setWifiPickerOpen] = useState(false);
+  const [wifiSearchQuery, setWifiSearchQuery] = useState('');
+  const [showManualSsidForm, setShowManualSsidForm] = useState(false);
   const [dnsAuditResult, setDnsAuditResult] = useState<DnsSecurityAuditResult | null>(null);
   const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
   const fullBackupInputRef = useRef<HTMLInputElement | null>(null);
@@ -105,6 +111,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
+
+  const allSelectableWifiNetworks = useMemo(() => {
+    const known = new Set(SAVED_WIFI_NETWORKS.map((n) => n.ssid));
+    const customExtras = config.wifiAutomation.trustedSsids
+      .filter((ssid) => !known.has(ssid))
+      .map((ssid) => ({
+        ssid,
+        band: 'Rete aggiunta',
+        security: 'Salvata',
+        hasPiHoleLan: false,
+        isConnected: false
+      }));
+    const combined = [...SAVED_WIFI_NETWORKS, ...customExtras];
+    const q = wifiSearchQuery.trim().toLowerCase();
+    return q ? combined.filter((n) => n.ssid.toLowerCase().includes(q)) : combined;
+  }, [config.wifiAutomation.trustedSsids, wifiSearchQuery]);
+
+  const handleToggleTrustedWifi = (ssid: string) => {
+    const current = config.wifiAutomation.trustedSsids;
+    const exists = current.includes(ssid);
+    const next = exists ? current.filter((s) => s !== ssid) : [...current, ssid];
+    onUpdateWifiAutomation({ trustedSsids: next });
+  };
 
   const handleRestoreBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -131,6 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const next = Array.from(new Set([...config.wifiAutomation.trustedSsids, clean]));
     onUpdateWifiAutomation({ trustedSsids: next });
     setNewSsidInput('');
+    setShowManualSsidForm(false);
     onNotify(`Rete Wi-Fi fidata "${clean}" aggiunta.`);
   };
 
@@ -653,52 +683,158 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
 
-            {/* Trusted SSIDs + Live Network Simulator */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-3">
-                <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
-                  Reti Wi-Fi Fidate ({config.wifiAutomation.trustedSsids.length})
-                </p>
-                <form onSubmit={handleAddTrustedSsid} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newSsidInput}
-                    onChange={(e) => setNewSsidInput(e.target.value)}
-                    placeholder="es. Casa_5GHz"
-                    aria-label="Aggiungi nome rete Wi-Fi fidata"
-                    className="flex-1 px-3.5 py-2 text-xs font-mono bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
-                  />
+            {/* Multi-Select Saved Wi-Fi Networks Picker + Live Network Simulator */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              <div
+                data-testid="saved-wifi-selector-box"
+                className="p-4 rounded-[20px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                      Reti Wi-Fi di Casa ({config.wifiAutomation.trustedSsids.length} selezionate)
+                    </p>
+                    <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">
+                      Seleziona una o più reti salvate sullo smartphone.
+                    </p>
+                  </div>
                   <button
-                    type="submit"
-                    className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white cursor-pointer"
+                    type="button"
+                    data-testid="open-saved-wifi-picker-btn"
+                    aria-expanded={wifiPickerOpen}
+                    onClick={() => setWifiPickerOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    Aggiungi
+                    <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{wifiPickerOpen ? 'Chiudi elenco' : 'Scegli reti Wi-Fi'}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${wifiPickerOpen ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
                   </button>
-                </form>
-                <div className="flex flex-wrap gap-2">
-                  {config.wifiAutomation.trustedSsids.map((ssid) => (
-                    <span
-                      key={ssid}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#142646] text-xs font-mono text-[#0F1C2E] dark:text-[#C7DDFE]"
-                    >
-                      <Wifi className="w-3 h-3 text-[#3B82F6]" aria-hidden="true" />
-                      {ssid}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateWifiAutomation({
-                            trustedSsids: config.wifiAutomation.trustedSsids.filter((s) => s !== ssid)
-                          })
-                        }
-                        aria-label={`Rimuovi rete ${ssid}`}
-                        className="text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#FB7185] cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                    </span>
-                  ))}
                 </div>
+
+                {/* Selected summary */}
+                {config.wifiAutomation.trustedSsids.length > 0 ? (
+                  <div className="text-xs text-[#334E73] dark:text-[#C7DDFE] font-mono leading-relaxed">
+                    {config.wifiAutomation.trustedSsids.join(' · ')}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
+                    Nessuna rete selezionata. Apri il selettore per sceglierne una o più.
+                  </p>
+                )}
+
+                {wifiPickerOpen && (
+                  <div
+                    data-testid="saved-wifi-picker-list"
+                    className="pt-2 space-y-2.5 border-t border-[#D3E0F4] dark:border-[#2B4675]"
+                  >
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 text-[#52698A] dark:text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={wifiSearchQuery}
+                        onChange={(e) => setWifiSearchQuery(e.target.value)}
+                        placeholder="Filtra reti Wi-Fi salvate..."
+                        aria-label="Filtra reti Wi-Fi salvate"
+                        className="w-full pl-8 pr-3 py-2 text-xs bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                      {allSelectableWifiNetworks.map((net) => {
+                        const checked = config.wifiAutomation.trustedSsids.includes(net.ssid);
+                        return (
+                          <button
+                            key={net.ssid}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            onClick={() => handleToggleTrustedWifi(net.ssid)}
+                            className={`w-full px-3 py-2.5 rounded-[14px] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-[#C7DDFE] dark:bg-[#234378] ring-1 ring-[#3B82F6]'
+                                : 'bg-white dark:bg-[#142646] hover:bg-[#E8F0FB] dark:hover:bg-[#193058]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                aria-hidden="true"
+                                className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
+                                  checked
+                                    ? 'bg-[#3B82F6] text-white'
+                                    : 'border border-[#8EA9D4] dark:border-[#4F6D9E] bg-transparent'
+                                }`}
+                              >
+                                {checked && <Check className="w-3 h-3" />}
+                              </span>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-xs font-mono font-semibold truncate ${
+                                    checked
+                                      ? 'text-[#0B1528] dark:text-white'
+                                      : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
+                                  }`}
+                                >
+                                  {net.ssid}
+                                </p>
+                                <p
+                                  className={`text-[11px] truncate ${
+                                    checked
+                                      ? 'text-[#1E3A5F] dark:text-[#C7DDFE]'
+                                      : 'text-[#4B6384] dark:text-[#A3BBE0]'
+                                  }`}
+                                >
+                                  {net.band} · {net.security}
+                                  {net.hasPiHoleLan ? ' · Pi-hole LAN' : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {net.isConnected && (
+                              <span className="text-[10px] font-semibold text-[#047857] dark:text-[#6EE7B7] shrink-0">
+                                Attuale
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-1">
+                      {!showManualSsidForm ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowManualSsidForm(true)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] dark:text-[#93C5FD] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" aria-hidden="true" />
+                          Rete nascosta? Aggiungi SSID manualmente
+                        </button>
+                      ) : (
+                        <form onSubmit={handleAddTrustedSsid} className="flex gap-2">
+                          <input
+                            type="text"
+                            value={newSsidInput}
+                            onChange={(e) => setNewSsidInput(e.target.value)}
+                            placeholder="Nome SSID nascosto"
+                            aria-label="Nome SSID nascosto"
+                            className="flex-1 px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 text-xs font-semibold rounded-full bg-[#3B82F6] text-white cursor-pointer"
+                          >
+                            Salva
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-[20px] bg-[#0B1528] text-[#DCEAFE] space-y-3">

@@ -618,6 +618,8 @@ dependencies {
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -767,6 +769,13 @@ object ProtectionStateStore {
             name = "Quad9 No-Log (9.9.9.9)",
             dohUrl = "https://dns.quad9.net/dns-query",
             ipv4 = "9.9.9.9"
+        ),
+        UpstreamDnsOption(
+            id = "mullvad",
+            shortLabel = "Mullvad",
+            name = "Mullvad Base (194.242.2.4)",
+            dohUrl = "https://base.dns.mullvad.net/dns-query",
+            ipv4 = "194.242.2.4"
         ),
         UpstreamDnsOption(
             id = "adguard",
@@ -1973,8 +1982,14 @@ class VpnWatchdogReceiver : BroadcastReceiver() {
       description: 'Automazione Wi-Fi di Casa (Pi-hole): pausa automatica dello Scudo in LAN domestica senza permessi GPS, riattivazione istantanea su 5G e auto-sync Pi-hole al rientro.',
       content: `package com.nextshield.adblock.compat
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.nextshield.adblock.hosts.PiHoleSyncManager
@@ -1982,6 +1997,12 @@ import com.nextshield.adblock.state.ProtectionStateStore
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+
+data class DiscoveredWifiNetwork(
+    val ssid: String,
+    val isCurrent: Boolean = false,
+    val isSaved: Boolean = false
+)
 
 data class WifiAutomationConfig(
     val autoPauseOnHomeWifi: Boolean = ${config.wifiAutomation.autoPauseOnHomeWifi},
@@ -1996,6 +2017,7 @@ object WifiAutomationManager {
     private const val KEY_AUTO_SYNC = "auto_sync_pihole_return"
     private const val KEY_DETECT_LAN = "detect_home_pihole_lan"
     private const val KEY_TRUSTED_SSIDS = "trusted_ssids"
+    private const val KEY_KNOWN_SSIDS = "known_ssids"
     private const val KEY_LAST_RETURN_SYNC_MS = "last_return_sync_ms"
     private const val RETURN_SYNC_COOLDOWN_MS = 3L * 60L * 60L * 1000L
 
@@ -2017,14 +2039,93 @@ object WifiAutomationManager {
     }
 
     fun saveConfig(context: Context, config: WifiAutomationConfig) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existingKnown = loadKnownSsids(context)
+        val mergedKnown = (existingKnown + config.trustedSsids).distinct()
+        prefs.edit()
             .putBoolean(KEY_AUTO_PAUSE, config.autoPauseOnHomeWifi)
             .putBoolean(KEY_AUTO_SYNC, config.autoSyncPiHoleOnReturn)
             .putBoolean(KEY_DETECT_LAN, config.detectHomeByPiHoleLan)
             .putString(KEY_TRUSTED_SSIDS, config.trustedSsids.distinct().joinToString("|"))
+            .putString(KEY_KNOWN_SSIDS, mergedKnown.joinToString("|"))
             .apply()
+    }
+
+    private fun loadKnownSsids(context: Context): List<String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_KNOWN_SSIDS, null) ?: return WifiAutomationConfig().trustedSsids
+        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun rememberSsids(context: Context, found: Collection<String>) {
+        if (found.isEmpty()) return
+        val merged = (loadKnownSsids(context) + found.map { it.trim() }.filter { it.isNotEmpty() }).distinct().take(40)
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_KNOWN_SSIDS, merged.joinToString("|"))
+            .apply()
+    }
+
+    private fun sanitizeSsid(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().trim('"').trim()
+        if (cleaned.isEmpty() || cleaned.equals("<unknown ssid>", ignoreCase = true)) return null
+        return cleaned
+    }
+
+    @Suppress("DEPRECATION")
+    fun readCurrentSsid(context: Context): String? {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val infoFromCaps = caps?.transportInfo as? WifiInfo
+        sanitizeSsid(infoFromCaps?.ssid)?.let { return it }
+
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java)
+        return runCatching { sanitizeSsid(wm?.connectionInfo?.ssid) }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION", "MissingPermission")
+    fun discoverSelectableNetworks(context: Context): List<DiscoveredWifiNetwork> {
+        val cfg = loadConfig(context)
+        val currentSsid = readCurrentSsid(context)
+        val scanned = linkedSetOf<String>()
+
+        val hasLocation = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasLocation) {
+            runCatching {
+                val wm = context.applicationContext.getSystemService(WifiManager::class.java)
+                wm?.scanResults?.forEach { res ->
+                    val ssid = sanitizeSsid(res.wifiSsid?.toString() ?: res.SSID)
+                    if (ssid != null) scanned.add(ssid)
+                }
+            }
+        }
+
+        val discoveredToSave = buildList {
+            if (currentSsid != null) add(currentSsid)
+            addAll(scanned)
+        }
+        rememberSsids(context, discoveredToSave)
+
+        val knownSet = (loadKnownSsids(context) + cfg.trustedSsids).toSet()
+        val allSsids = linkedSetOf<String>()
+        if (currentSsid != null) allSsids.add(currentSsid)
+        allSsids.addAll(cfg.trustedSsids)
+        allSsids.addAll(scanned)
+        allSsids.addAll(knownSet)
+
+        return allSsids.map { ssid ->
+            DiscoveredWifiNetwork(
+                ssid = ssid,
+                isCurrent = ssid.equals(currentSsid, ignoreCase = true),
+                isSaved = knownSet.contains(ssid)
+            )
+        }
     }
 
     suspend fun evaluateActiveNetwork(
@@ -2038,6 +2139,12 @@ object WifiAutomationManager {
             return@withContext false
         }
 
+        val currentSsid = readCurrentSsid(context)
+        if (currentSsid != null) {
+            rememberSsids(context, listOf(currentSsid))
+        }
+
+        val matchedSsid = currentSsid != null && cfg.trustedSsids.any { it.equals(currentSsid, ignoreCase = true) }
         val piHoleCfg = PiHoleSyncManager.loadConfig(context)
         val piHoleReachable = if (cfg.detectHomeByPiHoleLan) {
             isPiHoleLanReachable(piHoleCfg.baseUrl)
@@ -2045,9 +2152,9 @@ object WifiAutomationManager {
             false
         }
 
-        val homeDetected = piHoleReachable
+        val homeDetected = matchedSsid || piHoleReachable
         if (homeDetected) {
-            val label = cfg.trustedSsids.firstOrNull() ?: "Wi-Fi Casa (Pi-hole)"
+            val label = currentSsid ?: cfg.trustedSsids.firstOrNull() ?: "Wi-Fi Casa (Pi-hole)"
             if (cfg.autoPauseOnHomeWifi) {
                 ProtectionStateStore.setHomeWifiStatus(onHomeWifi = true, label = label)
             } else {
@@ -4343,6 +4450,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -4357,6 +4465,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -4403,6 +4513,7 @@ import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
 import com.nextshield.adblock.compat.ColorOsCompatManager
+import com.nextshield.adblock.compat.DiscoveredWifiNetwork
 import com.nextshield.adblock.compat.WifiAutomationConfig
 import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.hosts.HostsAutoUpdateConfig
@@ -4467,6 +4578,11 @@ class MainActivity : ComponentActivity() {
     private var logSubTab by mutableStateOf("live")
     private var wifiAutoConfig by mutableStateOf(WifiAutomationConfig())
     private var trustedSsidInput by mutableStateOf("")
+    private var showWifiPickerDialog by mutableStateOf(false)
+    private var availableWifiNetworks by mutableStateOf<List<DiscoveredWifiNetwork>>(emptyList())
+    private var wifiPickerSelection by mutableStateOf<Set<String>>(emptySet())
+    private var showManualSsidField by mutableStateOf(false)
+    private var wifiScanFeedback by mutableStateOf<String?>(null)
     private var redirHostInput by mutableStateOf("")
     private var redirIpInput by mutableStateOf("192.168.1.50")
     private var redirFeedback by mutableStateOf<String?>(null)
@@ -4486,6 +4602,17 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Gestito silenziosamente */ }
+
+    private val wifiScanPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this)
+        wifiScanFeedback = if (granted) {
+            "Reti Wi-Fi rilevate aggiornate."
+        } else {
+            "Permesso posizione negato: puoi comunque scegliere dalle reti ricordate o usare il rilevamento LAN Pi-hole."
+        }
+    }
 
     private val importDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -6185,57 +6312,55 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            OutlinedTextField(
-                                                value = trustedSsidInput,
-                                                onValueChange = { trustedSsidInput = it },
-                                                singleLine = true,
-                                                label = { Text("Etichetta Wi-Fi Casa") },
-                                                placeholder = { Text("es. Casa_5GHz", color = SapphireMuted) },
-                                                shape = RoundedCornerShape(16.dp),
-                                                colors = sapphireTextFieldColors(),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    val clean = trustedSsidInput.trim()
-                                                    if (clean.isNotEmpty()) {
-                                                        val updated = wifiAutoConfig.copy(
-                                                            trustedSsids = (wifiAutoConfig.trustedSsids + clean).distinct()
-                                                        )
-                                                        wifiAutoConfig = updated
-                                                        WifiAutomationManager.saveConfig(this@MainActivity, updated)
-                                                        trustedSsidInput = ""
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(999.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = SapphirePillActive,
-                                                    contentColor = SapphireCanvas
-                                                ),
-                                                modifier = Modifier.height(50.dp)
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text("Aggiungi", fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
-
-                                        wifiAutoConfig.trustedSsids.forEach { ssid ->
-                                            TonalInfoRow(
-                                                title = ssid,
-                                                subtitle = "Rete fidata Wi-Fi di casa",
-                                                trailing = "Rimuovi",
-                                                onClick = {
-                                                    val updated = wifiAutoConfig.copy(
-                                                        trustedSsids = wifiAutoConfig.trustedSsids.filterNot { it == ssid }
+                                                Text(
+                                                    text = "Reti Wi-Fi di casa (${"${"}wifiAutoConfig.trustedSsids.size} selezionate)",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                Text(
+                                                    text = if (wifiAutoConfig.trustedSsids.isEmpty()) {
+                                                        "Nessuna rete selezionata. Tocca il selettore per scegliere una o più reti Wi-Fi."
+                                                    } else {
+                                                        wifiAutoConfig.trustedSsids.joinToString(" · ")
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphirePillActive
+                                                )
+                                                Button(
+                                                    onClick = {
+                                                        availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
+                                                        wifiPickerSelection = wifiAutoConfig.trustedSsids.toSet()
+                                                        showManualSsidField = false
+                                                        wifiScanFeedback = null
+                                                        showWifiPickerDialog = true
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = SapphirePrimary,
+                                                        contentColor = Color.White
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(46.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Seleziona reti Wi-Fi salvate",
+                                                        fontWeight = FontWeight.SemiBold
                                                     )
-                                                    wifiAutoConfig = updated
-                                                    WifiAutomationManager.saveConfig(this@MainActivity, updated)
                                                 }
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -6334,21 +6459,69 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
-                                        ExpressivePillSelector(
-                                            options = ProtectionStateStore.UPSTREAM_OPTIONS.map { it.id to it.shortLabel },
-                                            selected = liveState.upstreamId,
-                                            onSelect = { providerId ->
-                                                ProtectionStateStore.setUpstreamProvider(this@MainActivity, providerId)
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ProtectionStateStore.UPSTREAM_OPTIONS.forEach { option ->
+                                                val isSelected = liveState.upstreamId == option.id
+                                                Surface(
+                                                    onClick = {
+                                                        ProtectionStateStore.setUpstreamProvider(this@MainActivity, option.id)
+                                                    },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = if (isSelected) Color(0xFF234378) else SapphireContainerHigh,
+                                                    border = if (isSelected) BorderStroke(1.5.dp, SapphirePrimary) else null,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = option.name,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = SapphireOnSurface
+                                                            )
+                                                            Text(
+                                                                text = option.dohUrl.removePrefix("https://"),
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = if (isSelected) SapphirePillActive else SapphireMuted,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (isSelected) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(999.dp),
+                                                                color = SapphirePillActive
+                                                            ) {
+                                                                Text(
+                                                                    text = "Attivo",
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = SapphireCanvas,
+                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Text(
+                                                                text = "Scegli",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = SapphireMuted
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        )
+                                        }
                                         val activeDoh = ProtectionStateStore.activeDohUrl(BuildConfig.UPSTREAM_DOH_URL)
-                                        Text(
-                                            text = "Attivo: \$activeDoh",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                         FilledTonalButton(
                                             onClick = {
                                                 if (!dnsAuditRunning) {
@@ -6509,6 +6682,213 @@ class MainActivity : ComponentActivity() {
                                 },
                                 dismissButton = {
                                     TextButton(onClick = { showCustomPauseDialog = false }) {
+                                        Text("Annulla", color = SapphireMuted)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (showWifiPickerDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showWifiPickerDialog = false },
+                                containerColor = SapphireContainer,
+                                titleContentColor = SapphireOnSurface,
+                                textContentColor = SapphireMuted,
+                                title = {
+                                    Text(
+                                        text = "Seleziona reti Wi-Fi di casa",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = "Seleziona una o più reti Wi-Fi in cui NextShield deve mettere in pausa lo scudo locale (Pi-hole LAN attivo).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    this@MainActivity,
+                                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
+                                                    wifiScanFeedback = "Elenco reti Wi-Fi aggiornato."
+                                                } else {
+                                                    wifiScanPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphirePillActive
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Rileva Wi-Fi attuale e vicine", fontWeight = FontWeight.SemiBold)
+                                        }
+
+                                        wifiScanFeedback?.let { note ->
+                                            Text(
+                                                text = note,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SapphirePillActive
+                                            )
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 240.dp)
+                                                .verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (availableWifiNetworks.isEmpty()) {
+                                                Text(
+                                                    text = "Nessuna rete rilevata al momento. Tocca il pulsante sopra o aggiungi un SSID nascosto.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            } else {
+                                                availableWifiNetworks.forEach { net ->
+                                                    val isChecked = wifiPickerSelection.contains(net.ssid)
+                                                    Surface(
+                                                        onClick = {
+                                                            wifiPickerSelection = if (isChecked) {
+                                                                wifiPickerSelection - net.ssid
+                                                            } else {
+                                                                wifiPickerSelection + net.ssid
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = if (isChecked) Color(0xFF234378) else SapphireContainerHigh,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Checkbox(
+                                                                checked = isChecked,
+                                                                onCheckedChange = { checked ->
+                                                                    wifiPickerSelection = if (checked) {
+                                                                        wifiPickerSelection + net.ssid
+                                                                    } else {
+                                                                        wifiPickerSelection - net.ssid
+                                                                    }
+                                                                },
+                                                                colors = CheckboxDefaults.colors(
+                                                                    checkedColor = SapphirePrimary,
+                                                                    uncheckedColor = SapphireMuted,
+                                                                    checkmarkColor = Color.White
+                                                                )
+                                                            )
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = net.ssid,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    color = SapphireOnSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = when {
+                                                                        net.isCurrent -> "Connessa ora"
+                                                                        net.isSaved -> "Rete salvata"
+                                                                        else -> "Rilevata nelle vicinanze"
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = if (net.isCurrent) SapphireSuccessText else SapphireMuted
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (!showManualSsidField) {
+                                            TextButton(
+                                                onClick = { showManualSsidField = true },
+                                                modifier = Modifier.align(Alignment.Start)
+                                            ) {
+                                                Text(
+                                                    text = "+ Aggiungi rete nascosta",
+                                                    color = SapphirePillActive,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = trustedSsidInput,
+                                                    onValueChange = { trustedSsidInput = it },
+                                                    singleLine = true,
+                                                    placeholder = { Text("SSID nascosto", color = SapphireMuted) },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    colors = sapphireTextFieldColors(),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        val clean = trustedSsidInput.trim()
+                                                        if (clean.isNotEmpty()) {
+                                                            wifiPickerSelection = wifiPickerSelection + clean
+                                                            if (availableWifiNetworks.none { it.ssid == clean }) {
+                                                                availableWifiNetworks = availableWifiNetworks + DiscoveredWifiNetwork(
+                                                                    ssid = clean,
+                                                                    isCurrent = false,
+                                                                    isSaved = true
+                                                                )
+                                                            }
+                                                            trustedSsidInput = ""
+                                                            showManualSsidField = false
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = SapphirePillActive,
+                                                        contentColor = SapphireCanvas
+                                                    )
+                                                ) {
+                                                    Text("OK", fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val updated = wifiAutoConfig.copy(
+                                                trustedSsids = wifiPickerSelection.toList()
+                                            )
+                                            wifiAutoConfig = updated
+                                            WifiAutomationManager.saveConfig(this@MainActivity, updated)
+                                            showWifiPickerDialog = false
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = SapphirePillActive,
+                                            contentColor = SapphireCanvas
+                                        )
+                                    ) {
+                                        Text("Salva (${"${"}wifiPickerSelection.size})", fontWeight = FontWeight.SemiBold)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showWifiPickerDialog = false }) {
                                         Text("Annulla", color = SapphireMuted)
                                     }
                                 }

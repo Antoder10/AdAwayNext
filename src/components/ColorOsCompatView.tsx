@@ -250,7 +250,10 @@ export const ColorOsCompatView: React.FC<ColorOsCompatViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div
+          data-testid="dns-upstream-provider-grid"
+          className="grid grid-cols-1 md:grid-cols-2 gap-3"
+        >
           {UPSTREAM_DNS_PROVIDERS.map((dns) => {
             const selected = config.upstreamDns === dns.id;
             return (
@@ -259,39 +262,45 @@ export const ColorOsCompatView: React.FC<ColorOsCompatViewProps> = ({
                 type="button"
                 onClick={() => onChangeUpstreamDns(dns.id)}
                 aria-pressed={selected}
-                className={`text-left p-4 rounded-[20px] transition-colors cursor-pointer ${
+                className={`text-left p-4 rounded-[20px] transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
                   selected
                     ? 'bg-[#C7DDFE] dark:bg-[#234378] ring-2 ring-[#3B82F6]'
                     : 'bg-[#F0F5FC] dark:bg-[#1E3764] hover:bg-[#E3ECF9] dark:hover:bg-[#264479]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-sm font-semibold ${
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span
+                      className={`text-sm font-semibold leading-snug ${
+                        selected
+                          ? 'text-[#0B1528] dark:text-[#F1F5F9]'
+                          : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
+                      }`}
+                    >
+                      {dns.name}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold shrink-0 ${
+                        selected
+                          ? 'px-2.5 py-0.5 rounded-full bg-[#3B82F6] text-white'
+                          : 'text-[#52698A] dark:text-[#8FB0DE]'
+                      }`}
+                    >
+                      {selected ? 'Attivo' : 'Seleziona'}
+                    </span>
+                  </div>
+                  <p
+                    className={`font-mono text-xs tabular-nums break-all ${
                       selected
-                        ? 'text-[#0B1528] dark:text-[#F1F5F9]'
-                        : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
+                        ? 'text-[#1E3A8A] dark:text-[#C7DDFE]'
+                        : 'text-[#3B5578] dark:text-[#8FB0DE]'
                     }`}
                   >
-                    {dns.name}
-                  </span>
-                  {selected && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#3B82F6] text-white">
-                      Attivo
-                    </span>
-                  )}
+                    {dns.ipv4} · {dns.ipv6}
+                  </p>
                 </div>
                 <p
-                  className={`mt-1.5 font-mono text-xs tabular-nums ${
-                    selected
-                      ? 'text-[#1E3A8A] dark:text-[#C7DDFE]'
-                      : 'text-[#3B5578] dark:text-[#8FB0DE]'
-                  }`}
-                >
-                  {dns.ipv4} · {dns.ipv6}
-                </p>
-                <p
-                  className={`mt-2 text-xs leading-relaxed ${
+                  className={`text-xs leading-relaxed ${
                     selected
                       ? 'text-[#1E3A5F] dark:text-[#DCEAFE]'
                       : 'text-[#4B6384] dark:text-[#A3BBE0]'

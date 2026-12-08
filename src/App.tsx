@@ -786,6 +786,7 @@ export default function App() {
             onOpenSettingsTab={(tab) => navigateTo('settings', tab)}
             onOpenSection={(section) => navigateTo(section)}
             onUpdateWifiAutomation={handleUpdateWifiAutomation}
+            onChangeUpstreamDns={handleChangeUpstreamDns}
             onAddRedirection={handleAddRedirection}
             onDeleteRedirection={handleDeleteRedirection}
             onExportFullBackup={handleExportJsonBackup}
@@ -842,6 +843,7 @@ export default function App() {
                 navigateTo(section);
               }}
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
+              onChangeUpstreamDns={handleChangeUpstreamDns}
               onAddRedirection={handleAddRedirection}
               onDeleteRedirection={handleDeleteRedirection}
               onExportFullBackup={handleExportJsonBackup}

@@ -43,6 +43,51 @@ export const UPSTREAM_DNS_PROVIDERS: UpstreamDnsProvider[] = [
   }
 ];
 
+export interface SavedWifiNetwork {
+  ssid: string;
+  band: string;
+  security: string;
+  hasPiHoleLan?: boolean;
+  isConnected?: boolean;
+}
+
+export const SAVED_WIFI_NETWORKS: SavedWifiNetwork[] = [
+  {
+    ssid: 'Casa_5GHz',
+    band: 'Wi-Fi 7 · 5/6 GHz',
+    security: 'WPA3',
+    hasPiHoleLan: true,
+    isConnected: true
+  },
+  {
+    ssid: 'Casa_Mesh',
+    band: 'Wi-Fi 6E · 5 GHz',
+    security: 'WPA3',
+    hasPiHoleLan: true
+  },
+  {
+    ssid: 'Casa_2.4GHz',
+    band: '2.4 GHz',
+    security: 'WPA2/WPA3',
+    hasPiHoleLan: true
+  },
+  {
+    ssid: 'FRITZ!Box 7590',
+    band: '5 GHz',
+    security: 'WPA3'
+  },
+  {
+    ssid: 'Ufficio_5GHz',
+    band: '5 GHz',
+    security: 'WPA2-Enterprise'
+  },
+  {
+    ssid: 'Hotspot_Auto',
+    band: '5 GHz',
+    security: 'WPA2'
+  }
+];
+
 export const DEFAULT_CONFIG: AdAwayConfig = {
   protectionEnabled: true,
   engineMode: 'vpn',

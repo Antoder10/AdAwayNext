@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BatteryCharging,
+  Check,
   CheckCircle2,
   Download,
   FileText,
@@ -18,7 +19,7 @@ import {
   Upload,
   Wifi
 } from 'lucide-react';
-import { UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
+import { SAVED_WIFI_NETWORKS, UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
 import {
   getActiveRuleCount,
   isValidDomainPattern,
@@ -30,6 +31,7 @@ import type {
   AdAwayConfig,
   EngineMode,
   TrafficLogEntry,
+  UpstreamDnsId,
   WifiAutomationSettings
 } from '../engine/types';
 import type { SettingsSubTab } from './SettingsView';
@@ -56,6 +58,7 @@ interface OnePlusPhonePreviewProps {
   onOpenSettingsTab: (tab: SettingsSubTab) => void;
   onOpenSection: (section: 'overview' | 'lists' | 'apps') => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
+  onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onAddRedirection: (host: string, ip: string) => void;
   onDeleteRedirection: (id: string) => void;
   onExportFullBackup: () => void;
@@ -91,6 +94,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onOpenSettingsTab,
   onOpenSection,
   onUpdateWifiAutomation,
+  onChangeUpstreamDns,
   onAddRedirection,
   onDeleteRedirection,
   onExportFullBackup
@@ -99,6 +103,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
   const [logSubTab, setLogSubTab] = useState<'live' | 'stats'>('live');
   const [listsSubTab, setListsSubTab] = useState<'sources' | 'lan'>('sources');
+  const [phoneWifiPickerOpen, setPhoneWifiPickerOpen] = useState(false);
   const [updatingLists, setUpdatingLists] = useState(false);
 
   // Quick LAN DNS Redirect form on phone (Idea 05)
@@ -191,9 +196,6 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
     }
     return String(activeRuleCount);
   }, [activeRuleCount]);
-
-  const provider =
-    UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
 
   const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
   const phoneStats = useMemo(() => computeProtectionStats(logs, 'today'), [logs]);
@@ -1161,7 +1163,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </button>
                         </div>
 
-                        {/* Card 1B: Automazione Wi-Fi di Casa (Idea 03) */}
+                        {/* Card 1B: Automazione Wi-Fi di Casa (Idea 03 — Multi-Select Salvate) */}
                         <div className="rounded-[24px] bg-[#142646] p-4 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -1192,9 +1194,62 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               {config.wifiAutomation.autoPauseOnHomeWifi ? 'ON' : 'OFF'}
                             </button>
                           </div>
-                          <p className="text-[9.5px] text-[#A3BBE0] leading-relaxed">
-                            {wifiState.statusDetail}
-                          </p>
+
+                          <button
+                            type="button"
+                            data-testid="phone-wifi-picker-toggle"
+                            onClick={() => setPhoneWifiPickerOpen((prev) => !prev)}
+                            className="w-full py-2 px-3 rounded-full bg-[#1E3764] hover:bg-[#254378] text-[#C7DDFE] text-[10px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer"
+                          >
+                            <span className="truncate">
+                              Reti Wi-Fi salvate ({config.wifiAutomation.trustedSsids.length})
+                            </span>
+                            <span className="text-[9.5px] text-[#93C5FD] shrink-0">
+                              {phoneWifiPickerOpen ? 'Chiudi' : 'Seleziona'}
+                            </span>
+                          </button>
+
+                          {phoneWifiPickerOpen && (
+                            <div className="space-y-1.5 pt-1" data-testid="phone-wifi-picker-list">
+                              {SAVED_WIFI_NETWORKS.map((net) => {
+                                const selected = config.wifiAutomation.trustedSsids.includes(
+                                  net.ssid
+                                );
+                                return (
+                                  <button
+                                    key={net.ssid}
+                                    type="button"
+                                    role="checkbox"
+                                    aria-checked={selected}
+                                    onClick={() => {
+                                      const cur = config.wifiAutomation.trustedSsids;
+                                      const next = selected
+                                        ? cur.filter((s) => s !== net.ssid)
+                                        : [...cur, net.ssid];
+                                      onUpdateWifiAutomation({ trustedSsids: next });
+                                    }}
+                                    className={`w-full rounded-[12px] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer ${
+                                      selected ? 'bg-[#234378] ring-1 ring-[#3B82F6]' : 'bg-[#0E1B33]'
+                                    }`}
+                                  >
+                                    <span className="text-[10px] font-mono text-white truncate">
+                                      {net.ssid}
+                                    </span>
+                                    <span
+                                      aria-hidden="true"
+                                      className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 ${
+                                        selected
+                                          ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                          : 'border border-[#4F6D9E]'
+                                      }`}
+                                    >
+                                      {selected && <Check className="w-2.5 h-2.5" />}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         {/* Card 2: Backup Completo & Importazione (Idea 05) */}
@@ -1221,25 +1276,55 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </button>
                         </div>
 
-                        {/* Card 3: ColorOS 16 & DNS */}
-                        <button
-                          type="button"
-                          onClick={() => onOpenSettingsTab('coloros')}
-                          className="w-full rounded-[24px] bg-[#142646] hover:bg-[#192F57] p-4 space-y-2 text-left cursor-pointer"
+                        {/* Card 3: DNS Upstream (DoH) — Full-width vertical list (never clipped) */}
+                        <div
+                          data-testid="phone-dns-upstream-card"
+                          className="rounded-[24px] bg-[#142646] p-4 space-y-2"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span className="font-display text-[13px] font-semibold text-white">
-                              ColorOS 16 &amp; DNS DoH
+                              DNS Upstream (DoH)
                             </span>
-                            <span className="text-[10px] text-[#93C5FD] font-semibold">
-                              Configura
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenSettingsTab('coloros')}
+                              className="text-[9.5px] text-[#93C5FD] font-semibold cursor-pointer"
+                            >
+                              ColorOS
+                            </button>
                           </div>
-                          <div className="rounded-[14px] bg-[#1E3764] px-3 py-2 text-[10px] flex justify-between gap-2">
-                            <span className="text-[#A3BBE0]">Upstream</span>
-                            <span className="font-mono text-white truncate">{provider.name}</span>
+                          <div className="space-y-1.5">
+                            {UPSTREAM_DNS_PROVIDERS.map((dns) => {
+                              const active = config.upstreamDns === dns.id;
+                              return (
+                                <button
+                                  key={dns.id}
+                                  type="button"
+                                  onClick={() => onChangeUpstreamDns(dns.id)}
+                                  className={`w-full rounded-[14px] px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                                    active
+                                      ? 'bg-[#234378] ring-1 ring-[#3B82F6]'
+                                      : 'bg-[#1E3764] hover:bg-[#254378]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[10.5px] font-semibold text-white">
+                                      {dns.name}
+                                    </p>
+                                    <p className="text-[9px] font-mono text-[#A3BBE0] truncate">
+                                      {dns.ipv4}
+                                    </p>
+                                  </div>
+                                  {active && (
+                                    <span className="px-2 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[8.5px] font-bold shrink-0">
+                                      Attivo
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
-                        </button>
+                        </div>
                       </>
                     )}
                   </>
