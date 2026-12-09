@@ -187,8 +187,8 @@ function triggerFileDownload(blob: Blob, filename: string): void {
 
 export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
-  const [activeNav, setActiveNav] = useState<NavSection>('overview');
-  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
+  const [activeNav, setActiveNav] = useState<NavSection>('mockup');
+  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('mockup');
   const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
@@ -262,7 +262,9 @@ export default function App() {
 
   const navigateTo = (section: NavSection, subTab?: SettingsSubTab) => {
     setActiveNav(section);
-    if (section !== 'mockup') {
+    if (section === 'mockup') {
+      setPhonePreviewMode('mockup');
+    } else {
       setPhonePreviewMode('live');
     }
     if (section === 'settings' && subTab) {
@@ -963,7 +965,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0]'
                 }`}
               >
-                Galleria Funzioni
+                Proposte Mockup (5)
               </button>
             </div>
           </aside>
@@ -1002,7 +1004,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Galleria Funzioni
+                Proposte Mockup (5)
               </button>
             </div>
 
@@ -1038,6 +1040,7 @@ export default function App() {
               onSelectConcept={setSelectedConcept}
               onSelectPhoneScreen={(url) => {
                 setActiveMockupPhoneUrl(url);
+                setPhonePreviewMode('mockup');
               }}
               onOpenLiveConsole={() => navigateTo('overview')}
             />
