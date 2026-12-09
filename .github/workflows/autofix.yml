@@ -1,0 +1,160 @@
+name: AutoFix CI (Android 16 & TypeScript)
+
+on:
+  workflow_run:
+    workflows: ["Android 16 CI & Signed Release APK"]
+    types: [completed]
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      push_mode:
+        description: "Modalità applicazione fix (pr = apre Pull Request sicura, direct = commit diretto sul branch)"
+        type: choice
+        default: "pr"
+        options:
+          - "pr"
+          - "direct"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nextshield-autofix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autofix:
+    name: Auto-diagnose, Repair & Verify Build
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event != 'pull_request')
+
+    steps:
+      - name: Resolve Target Branch
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$WORKFLOW_BRANCH" ]; then
+            echo "branch=$WORKFLOW_BRANCH" >> "$GITHUB_OUTPUT"
+          else
+            echo "branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.branch }}
+          fetch-depth: 2
+
+      - name: Guard against infinite autofix loops
+        id: loop_guard
+        run: |
+          LAST_MSG=$(git log -1 --pretty=%s)
+          LAST_AUTHOR=$(git log -1 --pretty=%an)
+          echo "Last commit: $LAST_MSG (author: $LAST_AUTHOR)"
+          if echo "$LAST_MSG" | grep -Eqi '\[autofix-ci\]|\[skip ci\]|^fix\(ci-autofix\):' || echo "$LAST_AUTHOR" | grep -qi 'github-actions\[bot\]'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "## NextShield CI Autofix · Saltato (Anti-Loop)"
+              echo ""
+              echo "L'ultimo commit proviene già dal bot di autofix: esecuzione saltata per evitare loop infiniti."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js 20
+        if: steps.loop_guard.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 17
+        if: steps.loop_guard.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses & Install API 36
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle 8.11.1
+        if: steps.loop_guard.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run Automated CI Diagnosis, Repair & Full Verification
+        if: steps.loop_guard.outputs.skip != 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AUTOFIX_GEMINI_MODEL: gemini-2.5-flash
+        run: |
+          npx --yes tsx scripts/autofix-android-ci.ts --with-gradle
+
+      - name: Clean temporary Android build directory before git check
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: rm -rf android-build
+
+      - name: Check for verified fixes
+        id: changes
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          if [ -n "$(git status --porcelain src/ scripts/ .github/)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit & Open Pull Request (or Direct Push)
+        if: steps.loop_guard.outputs.skip != 'true' && steps.changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_MODE: ${{ inputs.push_mode || 'pr' }}
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add src/ scripts/ .github/
+
+          if [ "$PUSH_MODE" = "direct" ]; then
+            git commit -m "fix(ci-autofix): riparazione automatica build Android 16 [autofix-ci]"
+            git push origin "HEAD:${TARGET_BRANCH}"
+            echo "✅ Patch verificata committata direttamente su \`${TARGET_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            FIX_BRANCH="autofix/ci-${RUN_ID}"
+            git checkout -b "$FIX_BRANCH"
+            git commit -m "fix(ci-autofix): riparazione automatica build Android 16 [autofix-ci]"
+            git push -u origin "$FIX_BRANCH"
+
+            {
+              echo "Questa Pull Request è stata generata automaticamente dalla GitHub Action **AutoFix CI** e **verificata con successo** su:"
+              echo ""
+              echo "- Test unitari TypeScript (\`src/engine/*.test.ts\`)"
+              echo "- Export progetto Android 16 (API 36)"
+              echo "- Test JUnit 4 Kotlin (\`testDebugUnitTest\`)"
+              echo "- Compilazione Release (\`compileReleaseKotlin\`) + \`lintVitalRelease\`"
+              echo ""
+              echo "Fai merge per ricostruire e firmare automaticamente l'APK ufficiale."
+            } > /tmp/autofix-pr-body.md
+
+            gh pr create \
+              --base "$TARGET_BRANCH" \
+              --head "$FIX_BRANCH" \
+              --title "fix(ci-autofix): riparazione automatica build Android 16" \
+              --body-file /tmp/autofix-pr-body.md
+
+            echo "✅ Pull Request automatica aperta su branch \`${FIX_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+          fi

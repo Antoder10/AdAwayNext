@@ -183,5 +183,96 @@ test('generateAndroidProject includes DnsProtectionTestSuite, two-way Pi-hole pu
   }
 });
 
+test('generated Kotlin sources and CI workflow pass strict compile, null-safety, Compose Lint, and modularity guards', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  // 1. BrokenSiteDebugger must unwrap nullable DnsLogEntry.appName before constructing BrokenSiteCandidate
+  const brokenSiteKt = files.find((f) => f.path.endsWith('BrokenSiteDebugger.kt'));
+  assert.ok(brokenSiteKt, 'BrokenSiteDebugger.kt must exist');
+  assert.ok(
+    !brokenSiteKt.content.includes('BrokenSiteCandidate(entry.domain, entry.appName'),
+    'BrokenSiteDebugger must not pass nullable entry.appName directly to non-nullable BrokenSiteCandidate.appName'
+  );
+  assert.ok(brokenSiteKt.content.includes('entry.appName?.takeIf'));
+
+  // 2. LinkCleanerActivity must wrap mutableStateOf in remember {} inside setContent (avoids lintVitalRelease UnrememberedMutableState error)
+  const linkCleanerKt = files.find((f) => f.path.endsWith('LinkCleanerActivity.kt'));
+  assert.ok(linkCleanerKt, 'LinkCleanerActivity.kt must exist');
+  assert.ok(linkCleanerKt.content.includes('import androidx.compose.runtime.remember'));
+  assert.ok(linkCleanerKt.content.includes('remember { mutableStateOf<String?>(null) }'));
+
+  // 3. MainActivity must keep tabs/sections split into separate @Composable functions (prevents JVM 64KB Method too large error)
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt, 'MainActivity.kt must exist');
+  for (const fnName of [
+    'private fun HomeTabContent(',
+    'private fun LogTabContent(',
+    'private fun ListsTabContent(',
+    'private fun SettingsTabContent(',
+    'private fun SettingsPiHoleSection(',
+    'private fun SettingsWifiAndNetworkSection(',
+    'private fun SettingsPowerShieldAndColorOsSection(',
+    'private fun MainDialogs()'
+  ]) {
+    assert.ok(mainKt.content.includes(fnName), `MainActivity.kt must declare ${fnName}`);
+  }
+
+  // 4. Generated CI workflow must escape backticks inside double-quoted bash echo lines
+  const ciYaml = files.find((f) => f.path === '.github/workflows/build-apk.yml');
+  assert.ok(ciYaml, 'CI workflow must exist');
+  assert.ok(
+    ciYaml.content.includes('\\`com.nextshield.adblock\\`'),
+    'Generated CI workflow must escape backticks in double-quoted echo statements'
+  );
+
+  // 5. All generated Kotlin files must have balanced braces/parens/brackets outside strings & comments
+  for (const file of files.filter((f) => f.path.endsWith('.kt'))) {
+    let clean = '';
+    const src = file.content;
+    let i = 0;
+    while (i < src.length) {
+      if (src[i] === '/' && src[i + 1] === '/') {
+        while (i < src.length && src[i] !== '\n') i++;
+      } else if (src[i] === '/' && src[i + 1] === '*') {
+        i += 2;
+        while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+        i += 2;
+      } else if (src.startsWith('"""', i)) {
+        i += 3;
+        while (i < src.length && !src.startsWith('"""', i)) i++;
+        i += 3;
+      } else if (src[i] === '"') {
+        i++;
+        while (i < src.length && src[i] !== '"') {
+          if (src[i] === '\\') i += 2;
+          else i++;
+        }
+        i++;
+      } else if (src[i] === "'") {
+        i++;
+        while (i < src.length && src[i] !== "'") {
+          if (src[i] === '\\') i += 2;
+          else i++;
+        }
+        i++;
+      } else {
+        clean += src[i];
+        i++;
+      }
+    }
+    const stack: string[] = [];
+    const openToClose: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
+    const closeToOpen: Record<string, string> = { '}': '{', ')': '(', ']': '[' };
+    for (const ch of clean) {
+      if (openToClose[ch]) stack.push(ch);
+      else if (closeToOpen[ch]) {
+        assert.equal(stack.pop(), closeToOpen[ch], `Unbalanced delimiter '${ch}' in ${file.path}`);
+      }
+    }
+    assert.equal(stack.length, 0, `Unclosed delimiters [${stack.join(', ')}] in ${file.path}`);
+  }
+});
+
+
 
 

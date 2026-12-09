@@ -178,9 +178,9 @@ jobs:
 
           {
             echo "## NextShield · Release Ufficiale APK Android 16"
-            echo "- **Package ID**: \`com.nextshield.adblock\` (indipendente da \`org.adaway\`)"
-            echo "- **Versione**: \`\${APP_VERSION_NAME}\` (\`versionCode: \${APP_VERSION_CODE}\`)"
-            echo "- **Firma**: \`\${SIGNING_MODE}\` · SHA-256: \`\${SHA256}\`"
+            echo "- **Package ID**: \\\`com.nextshield.adblock\\\` (indipendente da \\\`org.adaway\\\`)"
+            echo "- **Versione**: \\\`\${APP_VERSION_NAME}\\\` (\\\`versionCode: \${APP_VERSION_CODE}\\\`)"
+            echo "- **Firma**: \\\`\${SIGNING_MODE}\\\` · SHA-256: \\\`\${SHA256}\\\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Official Signed Release APK
@@ -199,6 +199,143 @@ jobs:
           generate_release_notes: true
           files: |
             \${{ env.FINAL_APK }}
+`
+    },
+    {
+      path: '.github/workflows/autofix.yml',
+      language: 'yaml',
+      category: 'Build, Risorse e CI',
+      description:
+        'GitHub Action di AutoFix automatico: si attiva se la build APK fallisce, applica patch sicure verificate da Gradle/Kotlin e apre una Pull Request.',
+      content: `name: AutoFix CI (Android 16 Kotlin & Lint)
+
+on:
+  workflow_run:
+    workflows: ["Android 16 CI & Signed Release APK"]
+    types: [completed]
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nextshield-android-autofix-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autofix:
+    name: Auto-diagnose, Repair & Verify Kotlin Build
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event != 'pull_request')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Guard against infinite autofix loops
+        id: loop_guard
+        run: |
+          LAST_MSG=\$(git log -1 --pretty=%s)
+          LAST_AUTHOR=\$(git log -1 --pretty=%an)
+          if echo "\$LAST_MSG" | grep -Eqi '\\[autofix-ci\\]|\\[skip ci\\]|^fix\\(ci-autofix\\):' || echo "\$LAST_AUTHOR" | grep -qi 'github-actions\\[bot\\]'; then
+            echo "skip=true" >> "\$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "\$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.loop_guard.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses & Install API 36
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          yes | "\$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "\$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle 8.11.1
+        if: steps.loop_guard.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Diagnose, Apply Safe Kotlin/Compose Fixes & Verify
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          set +e
+          gradle testDebugUnitTest compileReleaseKotlin lintVitalRelease --stacktrace > build.log 2>&1
+          STATUS=\$?
+          set -e
+          if [ "\$STATUS" -eq 0 ]; then
+            echo "✅ Build Kotlin/Gradle già verde: nessuna modifica necessaria." >> "\$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Deterministic Compose UnrememberedMutableState autofix
+          python3 - <<'PY'
+          import pathlib, re
+          for kt in pathlib.Path("app/src/main/java").rglob("*.kt"):
+              src = kt.read_text(encoding="utf-8")
+              updated = re.sub(
+                  r"(setContent\\s*\\{\\s*\\n\\s*(?:val|var)\\s+[a-zA-Z_]\\w*\\s+by\\s+)(mutable(?:Int|Long|Float|Double)?StateOf(?:<[^>]+>)?\\([^)]*\\))",
+                  r"\\1remember { \\2 }",
+                  src,
+              )
+              if updated != src:
+                  if "import androidx.compose.runtime.remember" not in updated:
+                      updated = updated.replace(
+                          "import androidx.compose.runtime.mutableStateOf",
+                          "import androidx.compose.runtime.mutableStateOf\\nimport androidx.compose.runtime.remember",
+                          1,
+                      )
+                  kt.write_text(updated, encoding="utf-8")
+          PY
+
+          if [ -n "\$(git status --porcelain app/)" ]; then
+            if gradle testDebugUnitTest compileReleaseKotlin lintVitalRelease --stacktrace; then
+              echo "✅ Build riparata e verificata automaticamente." >> "\$GITHUB_STEP_SUMMARY"
+              exit 0
+            else
+              git checkout -- app/
+            fi
+          fi
+
+          {
+            echo "## NextShield AutoFix CI · Estratto Errore"
+            echo ""
+            echo '\`\`\`text'
+            grep -E '^(e:|FAILURE:|Caused by:|\\* What went wrong:|> Task .* FAILED)|UnrememberedMutableState|Argument type mismatch|Unresolved reference' build.log | head -n 40 || tail -n 40 build.log
+            echo '\`\`\`'
+          } >> "\$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Open AutoFix Pull Request
+        if: steps.loop_guard.outputs.skip != 'true'
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: \${{ github.run_id }}
+        run: |
+          if [ -z "\$(git status --porcelain app/)" ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          FIX_BRANCH="autofix/ci-\${RUN_ID}"
+          git checkout -b "\$FIX_BRANCH"
+          git add app/
+          git commit -m "fix(ci-autofix): riparazione automatica Kotlin/Compose [autofix-ci]"
+          git push -u origin "\$FIX_BRANCH"
+          gh pr create --head "\$FIX_BRANCH" --title "fix(ci-autofix): riparazione automatica build Android 16" --body "Patch verificata automaticamente con Gradle (testDebugUnitTest, compileReleaseKotlin, lintVitalRelease)."
 `
     },
     {
@@ -402,8 +539,8 @@ dependencies {
 -keep class com.nextshield.adblock.vpn.AdAwayVpnService { *; }
 -keep class com.nextshield.adblock.proxy.LocalProxyService { *; }
 -keep class com.nextshield.adblock.tile.AdAwayTileService { *; }
--keep class com.nextshield.adblock.compat.VpnWatchdogReceiver { *; }
--keep class com.nextshield.adblock.compat.WifiAutomationManager { *; }
+-keep class com.nextshield.adblock.ui.LinkCleanerActivity { *; }
+-keep class com.nextshield.adblock.compat.** { *; }
 
 # Motore regole, Pi-hole Sync e WorkManager
 -keep class com.nextshield.adblock.hosts.** { *; }
@@ -5419,6 +5556,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -5494,7 +5632,7 @@ class LinkCleanerActivity : ComponentActivity() {
         }
 
         setContent {
-            var feedback by mutableStateOf<String?>(null)
+            var feedback by remember { mutableStateOf<String?>(null) }
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     background = Color(0xFF0B1528),
@@ -5673,15 +5811,16 @@ object BrokenSiteDebugger {
         val blocked = entries.filter { it.blocked }.distinctBy { it.domain.lowercase() }
         val candidates = blocked.map { entry ->
             val d = entry.domain.lowercase()
+            val resolvedApp = entry.appName?.takeIf { it.isNotBlank() } ?: "App / Sistema"
             when {
                 d.contains("auth") || d.contains("login") || d.contains("sso") || d.contains("oauth") ->
-                    BrokenSiteCandidate(entry.domain, entry.appName, "Login / SSO", 94, "Endpoint autenticazione o sessione")
+                    BrokenSiteCandidate(entry.domain, resolvedApp, "Login / SSO", 94, "Endpoint autenticazione o sessione")
                 d.contains("pay") || d.contains("checkout") || d.contains("stripe") || d.contains("bank") ->
-                    BrokenSiteCandidate(entry.domain, entry.appName, "Pagamento", 78, "Gateway checkout o verifica 3DS")
+                    BrokenSiteCandidate(entry.domain, resolvedApp, "Pagamento", 78, "Gateway checkout o verifica 3DS")
                 d.contains("cdn") || d.contains("static") || d.contains("api") || d.contains("asset") ->
-                    BrokenSiteCandidate(entry.domain, entry.appName, "CDN / App", 68, "Risorsa applicativa o media")
+                    BrokenSiteCandidate(entry.domain, resolvedApp, "CDN / App", 68, "Risorsa applicativa o media")
                 else ->
-                    BrokenSiteCandidate(entry.domain, entry.appName, "Tracker puro", 6, "Telemetria o beacon pubblicitario")
+                    BrokenSiteCandidate(entry.domain, resolvedApp, "Tracker puro", 6, "Telemetria o beacon pubblicitario")
             }
         }
         return if (candidates.isNotEmpty()) {
@@ -6481,6 +6620,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -6502,6 +6642,7 @@ import com.nextshield.adblock.hosts.HostsAutoUpdateConfig
 import com.nextshield.adblock.hosts.HostsAutoUpdateWorker
 import com.nextshield.adblock.hosts.HostsImportManager
 import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.hosts.HostsSyncState
 import com.nextshield.adblock.hosts.ImportMergeMode
 import com.nextshield.adblock.hosts.PendingPiHoleRule
 import com.nextshield.adblock.hosts.PiHoleRemoteSummary
@@ -6509,8 +6650,10 @@ import com.nextshield.adblock.hosts.PiHoleSyncConfig
 import com.nextshield.adblock.hosts.PiHoleSyncHistoryEntry
 import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.hosts.PiHoleSyncWorker
+import com.nextshield.adblock.hosts.RulesUiSummary
 import com.nextshield.adblock.hosts.UpstreamBenchmarkResult
 import com.nextshield.adblock.proxy.LocalProxyService
+import com.nextshield.adblock.state.LiveProtectionSnapshot
 import com.nextshield.adblock.state.ProtectionStateStore
 import com.nextshield.adblock.vpn.AdAwayVpnService
 import java.net.URI
@@ -6865,7 +7008,27 @@ class MainActivity : ComponentActivity() {
                         }
 
                         when (selectedTab) {
-                            0 -> {
+                            0 -> HomeTabContent(liveState, rulesSummary, deviceStatus)
+                            1 -> LogTabContent(liveState, rulesSummary)
+                            2 -> ListsTabContent(liveState, rulesSummary, syncState)
+                            else -> SettingsTabContent(liveState, rulesSummary, coroutineScope)
+                        }
+
+                        MainDialogs()
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun HomeTabContent(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary,
+        deviceStatus: ColorOsCompatManager.DeviceCompatStatus
+    ) {
                                 // Tab 0: Scudo — Layout 01 Material 3 Expressive Puro
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -7565,9 +7728,13 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
-                            }
+    }
 
-                            1 -> {
+    @Composable
+    private fun LogTabContent(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary
+    ) {
                                 // Tab 1: Registro DNS Live + Statistiche & Top Tracker (Idea 01)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -8360,9 +8527,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 }
-                            }
+    }
 
-                            2 -> {
+    @Composable
+    private fun ListsTabContent(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary,
+        syncState: HostsSyncState
+    ) {
                                 // Tab 2: Liste — Aggiorna liste (fino a 6M domini) + Auto-Update Background + Regola rapida + Sorgenti
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -8722,9 +8894,14 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                            }
+    }
 
-                            else -> {
+    @Composable
+    private fun SettingsTabContent(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary,
+        coroutineScope: CoroutineScope
+    ) {
                                 // Tab 3: Impostazioni — Selettore Sistema & Pi-hole / App (Split Tunnel)
                                 ExpressivePillSelector(
                                     options = listOf(
@@ -8810,6 +8987,16 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 } else {
+                                    SettingsPiHoleSection(coroutineScope)
+                                    SettingsWifiAndNetworkSection(liveState, coroutineScope)
+                                    SettingsPowerShieldAndColorOsSection(liveState)
+                                }
+    }
+
+    @Composable
+    private fun SettingsPiHoleSection(
+        coroutineScope: CoroutineScope
+    ) {
                                 // Sezione Sistema & Pi-hole — Auto-Sync Pi-hole + Centro Importazione + DNS + ColorOS 16
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -9439,7 +9626,13 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+    }
 
+    @Composable
+    private fun SettingsWifiAndNetworkSection(
+        liveState: LiveProtectionSnapshot,
+        coroutineScope: CoroutineScope
+    ) {
                                 // Card Automazione Wi-Fi di Casa (Pi-hole) — Idea 03
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -10043,7 +10236,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+    }
 
+    @Composable
+    private fun SettingsPowerShieldAndColorOsSection(
+        liveState: LiveProtectionSnapshot
+    ) {
                                 // Card Coesistenza VPN (WireGuard, Tailscale & VPN Esterne)
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -10310,10 +10508,10 @@ class MainActivity : ComponentActivity() {
                                         ) { Text("Impostazioni VPN Always-On") }
                                     }
                                 }
-                                }
-                            }
-                        }
+    }
 
+    @Composable
+    private fun MainDialogs() {
                         if (showCustomPauseDialog) {
                             AlertDialog(
                                 onDismissRequest = { showCustomPauseDialog = false },
@@ -10667,12 +10865,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-                }
-            }
-        }
     }
 
     @Composable

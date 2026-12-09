@@ -36,7 +36,7 @@ jobs:
 
       - name: Run Engine Unit Tests & Generate Native Android 16 Project
         run: |
-          npx --yes tsx --test src/engine/filterEngine.test.ts src/engine/listImporter.test.ts src/engine/piholeSync.test.ts src/engine/androidProjectGenerator.test.ts
+          npx --yes tsx --test src/engine/*.test.ts
           npx --yes tsx scripts/export-android-project.ts android-build
 
       - name: Set up JDK 17
