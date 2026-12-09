@@ -83,3 +83,105 @@ test('crc32 and buildZipArchive produce valid PKZIP signatures and file entries'
   assert.ok(decoded.includes('AdAwayNext/README.md'));
   assert.ok(decoded.includes('AdAwayNext/settings.gradle.kts'));
 });
+
+test('generateAndroidProject includes DnsProtectionTestSuite, two-way Pi-hole push, and battery optimizations', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const suiteKt = files.find((f) => f.path.endsWith('DnsProtectionTestSuite.kt'));
+  assert.ok(suiteKt, 'DnsProtectionTestSuite.kt must be generated');
+  assert.ok(suiteKt.content.includes('object DnsProtectionTestSuite'));
+  assert.ok(suiteKt.content.includes('Telemetria ColorOS'));
+
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  assert.ok(piHoleKt?.content.includes('suspend fun pushPendingChanges'));
+  assert.ok(piHoleKt?.content.includes('/api/domains/allow/exact'));
+  assert.ok(piHoleKt?.content.includes('/api/domains/deny/exact'));
+
+  const workerKt = files.find((f) => f.path.endsWith('PiHoleSyncWorker.kt'));
+  assert.ok(workerKt?.content.includes('.setRequiresBatteryNotLow(true)'));
+
+  const wifiKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'));
+  assert.ok(wifiKt?.content.includes('PROBE_DEBOUNCE_MS = 15_000L'));
+  assert.ok(wifiKt?.content.includes('forceProbe: Boolean = false'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('ConnectionPool(2, 60, TimeUnit.SECONDS)'));
+  assert.ok(dnsKt?.content.includes('CACHE_TTL_MS = 120_000L'));
+
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  assert.ok(vpnKt?.content.includes('uidOwnerCache[uid] = "" to ""'));
+
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('fun setUltraBatterySaver'));
+  assert.ok(stateKt?.content.includes('fun currentCacheTtlMs'));
+  assert.ok(stateKt?.content.includes('fun recordCacheHit'));
+  assert.ok(stateKt?.content.includes('ULTRA_SAVER_CACHE_TTL_MS = 300_000L'));
+
+  assert.ok(dnsKt?.content.includes('ProtectionStateStore.recordCacheHit()'));
+  assert.ok(dnsKt?.content.includes('ProtectionStateStore.currentCacheTtlMs()'));
+
+  assert.ok(piHoleKt?.content.includes('suspend fun fetchRemoteSummary'));
+  assert.ok(piHoleKt?.content.includes('suspend fun setRemoteBlocking'));
+  assert.ok(piHoleKt?.content.includes('/api/dns/blocking'));
+  assert.ok(piHoleKt?.content.includes('/api/action/gravity'));
+  assert.ok(piHoleKt?.content.includes('/api/action/restartdns'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('Monitor Batteria & Efficienza'));
+  assert.ok(mainKt?.content.includes('Modalità Ultra-Risparmio'));
+  assert.ok(mainKt?.content.includes('Controllo Remoto Pi-hole'));
+  assert.ok(mainKt?.content.includes('Report Privacy Settimanale'));
+  assert.ok(mainKt?.content.includes('Pulizia Link & Anti-CNAME Cloaking'));
+  assert.ok(mainKt?.content.includes('DnsUpstreamBenchmark.runAll()'));
+
+  const manifestXml = files.find((f) => f.path === 'app/src/main/AndroidManifest.xml');
+  assert.ok(manifestXml?.content.includes('.ui.LinkCleanerActivity'));
+  assert.ok(manifestXml?.content.includes('android.intent.action.SEND'));
+
+  const benchKt = files.find((f) => f.path.endsWith('DnsUpstreamBenchmark.kt'));
+  assert.ok(benchKt?.content.includes('object DnsUpstreamBenchmark'));
+  assert.ok(benchKt?.content.includes('suspend fun runAll'));
+
+  const linkCleanerKt = files.find((f) => f.path.endsWith('LinkCleanerActivity.kt'));
+  assert.ok(linkCleanerKt?.content.includes('object UrlTrackingCleaner'));
+  assert.ok(linkCleanerKt?.content.includes('class LinkCleanerActivity'));
+
+  assert.ok(dnsKt?.content.includes('internal fun extractCnameTargets'));
+  assert.ok(dnsKt?.content.includes('activeFailoverDohUrl()'));
+  assert.ok(stateKt?.content.includes('fun setUpstreamProtocol'));
+  assert.ok(stateKt?.content.includes('fun setFailoverConfig'));
+  assert.ok(stateKt?.content.includes('fun setCnameCloakingShield'));
+  assert.ok(stateKt?.content.includes('fun recordCnameBlocked'));
+  assert.ok(stateKt?.content.includes('fun recordLinkCleaned'));
+  assert.ok(stateKt?.content.includes('fun setVpnCoexistence'));
+  assert.ok(stateKt?.content.includes('fun setCosmeticFilter'));
+  assert.ok(stateKt?.content.includes('fun setListIndexCompacted'));
+  assert.ok(stateKt?.content.includes('fun setColorOsBlockedModulesCount'));
+
+  const vpnCoexistKt = files.find((f) => f.path.endsWith('VpnCoexistenceManager.kt'));
+  assert.ok(vpnCoexistKt?.content.includes('object VpnCoexistenceManager'));
+  assert.ok(vpnCoexistKt?.content.includes('TRANSPORT_VPN'));
+
+  const brokenSiteKt = files.find((f) => f.path.endsWith('BrokenSiteDebugger.kt'));
+  assert.ok(brokenSiteKt?.content.includes('object BrokenSiteDebugger'));
+  assert.ok(brokenSiteKt?.content.includes('CAPTURE_WINDOW_SECONDS = 15'));
+
+  const colorOsCatalogKt = files.find((f) => f.path.endsWith('ColorOsTelemetryCatalog.kt'));
+  assert.ok(colorOsCatalogKt?.content.includes('object ColorOsTelemetryCatalog'));
+  assert.ok(colorOsCatalogKt?.content.includes('fun compactHostsIndex'));
+  assert.ok(colorOsCatalogKt?.content.includes('object CosmeticCssBuilder'));
+
+  assert.ok(mainKt?.content.includes('Diagnostica «Sito Rotto?» (Diff DNS 15s)'));
+  assert.ok(mainKt?.content.includes('Ottimizzatore Liste & RAM'));
+  assert.ok(mainKt?.content.includes('Coesistenza VPN (WireGuard & Tailscale)'));
+  assert.ok(mainKt?.content.includes('Scudo Anti-Cookie GDPR & Cosmetico'));
+  assert.ok(mainKt?.content.includes('Scudo Telemetria ColorOS 16'));
+
+  for (const file of files.filter((f) => f.path.endsWith('.kt'))) {
+    assert.ok(!file.content.includes('undefined'), `${file.path} should not contain JS undefined`);
+    assert.ok(!file.content.includes('[object Object]'), `${file.path} should not contain [object Object]`);
+  }
+});
+
+
+

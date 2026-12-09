@@ -40,18 +40,27 @@ import {
 import type {
   AdAwayConfig,
   ColorOsSettings,
+  ColorOsTelemetrySettings,
+  CosmeticFilterSettings,
   DnsBlockResponse,
   DnsSecurityAuditResult,
+  LinkCleanerSettings,
   PiHoleApiVersion,
+  PiHoleConflictPolicy,
+  PiHoleRemoteMaintenanceAction,
+  PiHoleRemotePauseMinutes,
   PiHoleSyncIntervalHours,
   PiHoleSyncSettings,
   SimulatedNetworkType,
+  UpstreamBenchmarkSettings,
   UpstreamDnsId,
+  VpnCoexistenceSettings,
   WifiAutomationSettings
 } from '../engine/types';
 import { ColorOsCompatView } from './ColorOsCompatView';
+import { DoqAndPrivacyToolsView } from './DoqAndPrivacyToolsView';
 
-export type SettingsSubTab = 'pihole' | 'import' | 'coloros';
+export type SettingsSubTab = 'pihole' | 'dns_privacy' | 'import' | 'coloros';
 
 interface SettingsViewProps {
   config: AdAwayConfig;
@@ -59,6 +68,17 @@ interface SettingsViewProps {
   onUpdatePiHoleSync: (patch: Partial<PiHoleSyncSettings>) => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onSyncFromPiHoleNow: () => void;
+  onPushToPiHoleNow: () => void;
+  onRemovePendingPiHoleChange: (idOrHost: string) => void;
+  onPausePiHoleRemote: (minutes: PiHoleRemotePauseMinutes) => void;
+  onResumePiHoleRemote: () => void;
+  onPiHoleRemoteMaintenance: (action: PiHoleRemoteMaintenanceAction) => void;
+  onUpdateUpstreamBenchmark: (patch: Partial<UpstreamBenchmarkSettings>) => void;
+  onUpdateLinkCleaner: (patch: Partial<LinkCleanerSettings>) => void;
+  onToggleCnameHostWhitelist: (host: string, currentlyBlocked: boolean) => void;
+  onUpdateVpnCoexistence: (patch: Partial<VpnCoexistenceSettings>) => void;
+  onUpdateCosmeticFilter: (patch: Partial<CosmeticFilterSettings>) => void;
+  onToggleColorOsTelemetryModule: (key: keyof ColorOsTelemetrySettings) => void;
   onApplyImportBundle: (bundle: ParsedImportBundle, strategy: ImportMergeStrategy) => void;
   onExportFullBackup: () => void;
   onRestoreFullBackup: (restored: AdAwayConfig, summary: string) => void;
@@ -82,6 +102,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdatePiHoleSync,
   onUpdateWifiAutomation,
   onSyncFromPiHoleNow,
+  onPushToPiHoleNow,
+  onRemovePendingPiHoleChange,
+  onPausePiHoleRemote,
+  onResumePiHoleRemote,
+  onPiHoleRemoteMaintenance,
+  onUpdateUpstreamBenchmark,
+  onUpdateLinkCleaner,
+  onToggleCnameHostWhitelist,
+  onUpdateVpnCoexistence,
+  onUpdateCosmeticFilter,
+  onToggleColorOsTelemetryModule,
   onApplyImportBundle,
   onExportFullBackup,
   onRestoreFullBackup,
@@ -95,6 +126,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showToken, setShowToken] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [isPiHoleSyncing, setIsPiHoleSyncing] = useState(false);
+  const [remotePauseSelection, setRemotePauseSelection] = useState<PiHoleRemotePauseMinutes>(15);
   const [newSsidInput, setNewSsidInput] = useState('');
   const [wifiPickerOpen, setWifiPickerOpen] = useState(false);
   const [wifiSearchQuery, setWifiSearchQuery] = useState('');
@@ -256,11 +288,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-          Impostazioni, Auto-Sync Pi-hole e Importazione
+          Impostazioni
         </h1>
         <p className="mt-1 text-sm text-[#4B6384] dark:text-[#A3BBE0]">
-          Sincronizza automaticamente le liste dal tuo Pi-hole via WorkManager Android 16, importa
-          backup AdAway/Pi-hole e gestisci ColorOS 16.
+          Gestisci Auto-Sync Pi-hole, DNS cifrato (DoQ/DoH), backup/importazione, Coesistenza VPN e
+          ColorOS 16.
         </p>
       </div>
 
@@ -273,6 +305,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {(
           [
             { id: 'pihole', label: 'Auto-Sync Pi-hole', icon: Server },
+            { id: 'dns_privacy', label: 'DoQ & Pulizia Link', icon: ShieldCheck },
             { id: 'import', label: 'Centro Importazione', icon: Upload },
             { id: 'coloros', label: 'ColorOS 16 & DNS', icon: Shield }
           ] as const
@@ -301,7 +334,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* SUB-TAB 1: AUTO-SYNC PI-HOLE */}
       {activeTab === 'pihole' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <section
             aria-label="Configurazione Auto-Sync Pi-hole"
             className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-5"
@@ -584,6 +617,353 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 {isPiHoleSyncing ? 'Sincronizzazione...' : 'Sincronizza ora da Pi-hole'}
               </button>
+            </div>
+          </section>
+
+          {/* Idea 05: Sync Bidirezionale verso Pi-hole */}
+          <section
+            aria-label="Sync Bidirezionale verso Pi-hole"
+            data-testid="pihole-twoway-sync-card"
+            className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    Sync Bidirezionale verso Pi-hole
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E3ECF9] dark:bg-[#1E3764] text-[#1E3A8A] dark:text-[#C7DDFE]">
+                    OnePlus 15 ↔ Pi-hole
+                  </span>
+                </div>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] max-w-2xl leading-relaxed">
+                  Le regole Consenti/Blocca aggiunte sul telefono mentre sei fuori casa entrano in
+                  coda e vengono inviate al tuo Pi-hole ({config.piHoleSync.apiVersion.toUpperCase()})
+                  in 1 tap o automaticamente al rientro sul Wi-Fi di casa.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.piHoleSync.twoWayPushEnabled}
+                aria-label="Attiva Sync Bidirezionale verso Pi-hole"
+                onClick={() =>
+                  onUpdatePiHoleSync({ twoWayPushEnabled: !config.piHoleSync.twoWayPushEnabled })
+                }
+                className={`relative w-14 h-8 rounded-full p-1 transition-colors shrink-0 cursor-pointer ${
+                  config.piHoleSync.twoWayPushEnabled
+                    ? 'bg-[#3B82F6]'
+                    : 'bg-[#CBD8EC] dark:bg-[#1E3764]'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full transition-transform ${
+                    config.piHoleSync.twoWayPushEnabled
+                      ? 'translate-x-6 bg-[#C7DDFE]'
+                      : 'translate-x-0 bg-white dark:bg-[#93B4E5]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Outbound Diff Queue */}
+              <div className="lg:col-span-7 rounded-[20px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                      Coda modifiche pronte dal telefono ({config.piHoleSync.pendingOutboundChanges.length})
+                    </p>
+                    <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0]">
+                      Anteprima diff prima dell’invio a {config.piHoleSync.baseUrl}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="pihole-push-now-btn"
+                    disabled={config.piHoleSync.pendingOutboundChanges.length === 0}
+                    onClick={onPushToPiHoleNow}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-45 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Invia a Pi-hole ora</span>
+                  </button>
+                </div>
+
+                {config.piHoleSync.pendingOutboundChanges.length === 0 ? (
+                  <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-3">
+                    Nessuna modifica in attesa. Ogni dominio che consenti o blocchi in Panoramica o
+                    nel Registro DNS verrà accodato qui automaticamente.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {config.piHoleSync.pendingOutboundChanges.map((item) => {
+                      const isAllow = item.action === 'allow';
+                      return (
+                        <div
+                          key={item.id}
+                          data-testid={`pihole-pending-${item.host}`}
+                          className={`rounded-[14px] px-3.5 py-2 flex items-center justify-between gap-2 text-xs ${
+                            isAllow
+                              ? 'bg-[#DCFCE7] dark:bg-[#0E3335] text-[#065F46] dark:text-[#6EE7B7]'
+                              : 'bg-[#FFE4E6] dark:bg-[#3A1B2E] text-[#9F1239] dark:text-[#FDA4AF]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold">
+                              {isAllow ? '+ Consenti:' : '+ Blocca:'}
+                            </span>{' '}
+                            <span className="font-mono break-all">{item.host}</span>
+                            <span className="ml-2 text-[10.5px] opacity-75">{item.createdAt}</span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Rimuovi ${item.host} dalla coda Pi-hole`}
+                            onClick={() => onRemovePendingPiHoleChange(item.id)}
+                            className="px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-[11px] font-semibold cursor-pointer shrink-0"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Auto-Push, Conflict Policy & History */}
+              <div className="lg:col-span-5 space-y-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.piHoleSync.autoPushOnHomeWifi}
+                  onClick={() =>
+                    onUpdatePiHoleSync({
+                      autoPushOnHomeWifi: !config.piHoleSync.autoPushOnHomeWifi
+                    })
+                  }
+                  className="w-full p-3.5 rounded-[18px] bg-[#F0F5FC] dark:bg-[#1E3764] flex items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                      Auto-push al rientro su Wi-Fi Casa
+                    </p>
+                    <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">
+                      Invia la coda appena il Pi-hole LAN è raggiungibile
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                      config.piHoleSync.autoPushOnHomeWifi
+                        ? 'bg-[#3B82F6] text-white'
+                        : 'bg-white dark:bg-[#142646] text-[#4B6384] dark:text-[#A3BBE0]'
+                    }`}
+                  >
+                    {config.piHoleSync.autoPushOnHomeWifi ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <div className="p-3.5 rounded-[18px] bg-[#F0F5FC] dark:bg-[#1E3764] space-y-2">
+                  <p className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    Priorità conflitti
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'union', label: 'Unisci entrambi' },
+                        { id: 'phone_wins', label: 'Vince telefono' },
+                        { id: 'pihole_wins', label: 'Vince Pi-hole' }
+                      ] as { id: PiHoleConflictPolicy; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdatePiHoleSync({ conflictPolicy: opt.id })}
+                        className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          config.piHoleSync.conflictPolicy === opt.id
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'bg-white dark:bg-[#142646] text-[#4B6384] dark:text-[#A3BBE0]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-[18px] bg-[#0B1528] text-[#DCEAFE] space-y-2">
+                  <p className="text-xs font-semibold text-[#93C5FD]">Cronologia Sync</p>
+                  {config.piHoleSync.syncHistory.length === 0 ? (
+                    <p className="text-[11px] text-[#8CA8D4]">Nessuna sincronizzazione registrata.</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                      {config.piHoleSync.syncHistory.slice(0, 4).map((entry) => (
+                        <p key={entry.id} className="text-[11px] text-[#C7DDFE] leading-snug">
+                          <span className="font-mono text-[#6EE7B7]">{entry.timestamp}</span>{' '}
+                          <span className="font-semibold">
+                            {entry.direction === 'push' ? '↑ Push' : '↓ Pull'}:
+                          </span>{' '}
+                          {entry.summary}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Idea 02: Controllo Remoto Pi-hole da Tasca */}
+          <section
+            aria-label="Controllo Remoto Pi-hole da Tasca"
+            data-testid="pihole-remote-control-card"
+            className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    Controllo Remoto Pi-hole
+                  </h2>
+                  <span
+                    data-testid="pihole-remote-status-badge"
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      config.piHoleRemote.blockingEnabled
+                        ? 'bg-[#D1FAE5] dark:bg-[#0E3335] text-[#047857] dark:text-[#6EE7B7]'
+                        : 'bg-[#FFE4E6] dark:bg-[#3A1B2E] text-[#BE123C] dark:text-[#FDA4AF]'
+                    }`}
+                  >
+                    {config.piHoleRemote.blockingEnabled
+                      ? `Pi-hole ${config.piHoleSync.apiVersion.toUpperCase()} · ${normalizePiHoleBaseUrl(config.piHoleSync.baseUrl).replace(/^https?:\/\//, '')} Online`
+                      : `DNS Casa in pausa (${config.piHoleRemote.pausedDurationMinutes === 60 ? '1h' : `${config.piHoleRemote.pausedDurationMinutes ?? 15}m`})`}
+                  </span>
+                </div>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
+                  Comanda il tuo server Pi-hole domestico in LAN o via Tailscale: sospendi temporaneamente il filtro su tutta la rete di casa o aggiorna Gravity in 1 tap.
+                </p>
+              </div>
+              {config.piHoleRemote.lastGravityUpdate && (
+                <span className="text-[11px] font-mono text-[#52698A] dark:text-[#93C5FD]">
+                  Gravity: {config.piHoleRemote.lastGravityUpdate}
+                </span>
+              )}
+            </div>
+
+            {/* 3 Pi-hole Live Metrics */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-[18px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 text-center">
+                <p className="font-mono text-xl font-bold text-[#0F1C2E] dark:text-white">
+                  {config.piHoleRemote.queriesToday.toLocaleString('it-IT')}
+                </p>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">Query oggi</p>
+              </div>
+              <div className="rounded-[18px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 text-center">
+                <p className="font-mono text-xl font-bold text-[#2563EB] dark:text-[#93C5FD]">
+                  {config.piHoleRemote.blockedPercent.toFixed(1).replace('.', ',')}%
+                </p>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">Bloccati</p>
+              </div>
+              <div className="rounded-[18px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 text-center">
+                <p className="font-mono text-xl font-bold text-[#0F1C2E] dark:text-white">
+                  {config.piHoleRemote.activeClients}
+                </p>
+                <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">Client LAN</p>
+              </div>
+            </div>
+
+            {/* Pause & Maintenance Controls */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-[20px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 space-y-3">
+                <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                  Pausa Pi-hole Rete Casa
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {(
+                    [
+                      { mins: 5, label: '5m' },
+                      { mins: 15, label: '15m' },
+                      { mins: 30, label: '30m' },
+                      { mins: 60, label: '1h' }
+                    ] as { mins: PiHoleRemotePauseMinutes; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.mins}
+                      type="button"
+                      onClick={() => setRemotePauseSelection(opt.mins)}
+                      className={`py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                        remotePauseSelection === opt.mins
+                          ? 'bg-[#C7DDFE] text-[#0B1528]'
+                          : 'bg-white dark:bg-[#142646] text-[#4B6384] dark:text-[#A3BBE0]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {config.piHoleRemote.blockingEnabled ? (
+                  <button
+                    type="button"
+                    data-testid="pihole-remote-pause-btn"
+                    onClick={() => onPausePiHoleRemote(remotePauseSelection)}
+                    className="w-full py-2.5 px-4 rounded-full bg-[#FB7185] hover:bg-[#F43F5E] text-[#0B1528] text-xs font-bold cursor-pointer"
+                  >
+                    Sospendi DNS Casa ({remotePauseSelection === 60 ? '1h' : `${remotePauseSelection}m`})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="pihole-remote-resume-btn"
+                    onClick={onResumePiHoleRemote}
+                    className="w-full py-2.5 px-4 rounded-full bg-[#34D399] hover:bg-[#10B981] text-[#0B1528] text-xs font-bold cursor-pointer"
+                  >
+                    Riprendi DNS Casa ora
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-[20px] bg-[#F0F5FC] dark:bg-[#0E1B33] p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                    Manutenzione Server
+                  </p>
+                  <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] mt-0.5">
+                    Endpoint REST: <span className="font-mono">/api/action/gravity</span> ·{' '}
+                    <span className="font-mono">/api/action/restartdns</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="pihole-remote-gravity-btn"
+                    onClick={() => onPiHoleRemoteMaintenance('gravity')}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full border border-[#3B82F6]/50 bg-white dark:bg-[#142646] hover:bg-[#EDF4FC] dark:hover:bg-[#1E3764] text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#3B82F6]" aria-hidden="true" />
+                    <span>Aggiorna Gravity</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pihole-remote-restart-btn"
+                    onClick={() => onPiHoleRemoteMaintenance('restartdns')}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full border border-[#3B82F6]/50 bg-white dark:bg-[#142646] hover:bg-[#EDF4FC] dark:hover:bg-[#1E3764] text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <Server className="w-3.5 h-3.5 text-[#3B82F6]" aria-hidden="true" />
+                    <span>Riavvia FTL DNS</span>
+                  </button>
+                </div>
+
+                {config.piHoleRemote.lastActionMessage && (
+                  <p
+                    data-testid="pihole-remote-feedback"
+                    className="text-[11px] text-[#047857] dark:text-[#6EE7B7] font-medium"
+                  >
+                    {config.piHoleRemote.lastActionMessage}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
 
@@ -972,10 +1352,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
-                    Controllo Sicurezza DNS (DoH / IPv6)
+                    Controllo Sicurezza DNS (DoQ / DoH / IPv6)
                   </h2>
                   <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
-                    Verifica crittografia DoH, assenza di leak IPv6 su 5G e regole Wildcard.
+                    Verifica crittografia DoQ/DoH, assenza di leak IPv6 su 5G e regole Wildcard.
                   </p>
                 </div>
                 <button
@@ -1014,8 +1394,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
                           chk.status === 'ok'
-                            ? 'bg-[#0E3335] text-[#6EE7B7]'
-                            : 'bg-[#3A1B2E] text-[#FDA4AF]'
+                            ? 'bg-[#D1FAE5] dark:bg-[#0E3335] text-[#047857] dark:text-[#6EE7B7]'
+                            : 'bg-[#FFE4E6] dark:bg-[#3A1B2E] text-[#BE123C] dark:text-[#FDA4AF]'
                         }`}
                       >
                         {chk.status === 'ok' ? 'OK' : 'Avviso'}
@@ -1272,6 +1652,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
+      {/* SUB-TAB 2: DOQ BENCHMARK & PULIZIA LINK / ANTI-CNAME */}
+      {activeTab === 'dns_privacy' && (
+        <DoqAndPrivacyToolsView
+          config={config}
+          onChangeUpstreamDns={onChangeUpstreamDns}
+          onUpdateUpstreamBenchmark={onUpdateUpstreamBenchmark}
+          onUpdateLinkCleaner={onUpdateLinkCleaner}
+          onToggleCnameHostWhitelist={onToggleCnameHostWhitelist}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* SUB-TAB 3: COLOROS 16 & DNS */}
       {activeTab === 'coloros' && (
         <ColorOsCompatView
@@ -1279,6 +1671,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onUpdateColorOs={onUpdateColorOs}
           onChangeUpstreamDns={onChangeUpstreamDns}
           onChangeDnsBlockResponse={onChangeDnsBlockResponse}
+          onUpdateVpnCoexistence={onUpdateVpnCoexistence}
+          onUpdateCosmeticFilter={onUpdateCosmeticFilter}
+          onToggleColorOsTelemetryModule={onToggleColorOsTelemetryModule}
           onDownloadPac={onDownloadPac}
           onNotify={onNotify}
         />

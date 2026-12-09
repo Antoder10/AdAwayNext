@@ -66,6 +66,27 @@ export type PiHoleApiVersion = 'v6' | 'v5' | 'custom_url';
 
 export type PiHoleSyncIntervalHours = 6 | 12 | 24 | 72;
 
+export type PiHolePushAction = 'allow' | 'deny';
+
+export type PiHoleConflictPolicy = 'union' | 'phone_wins' | 'pihole_wins';
+
+export interface PiHolePendingChange {
+  id: string;
+  host: string;
+  action: PiHolePushAction;
+  createdAt: string;
+  source: 'phone_log' | 'custom_rule';
+}
+
+export interface PiHoleSyncHistoryItem {
+  id: string;
+  timestamp: string;
+  direction: 'push' | 'pull';
+  summary: string;
+  count: number;
+  success: boolean;
+}
+
 export interface PiHoleSyncSettings {
   enabled: boolean;
   baseUrl: string;
@@ -78,6 +99,51 @@ export interface PiHoleSyncSettings {
   mergeStrategy: 'merge' | 'replace';
   lastSyncedAt: string | null;
   lastSyncSummary: string | null;
+  twoWayPushEnabled: boolean;
+  autoPushOnHomeWifi: boolean;
+  conflictPolicy: PiHoleConflictPolicy;
+  pendingOutboundChanges: PiHolePendingChange[];
+  syncHistory: PiHoleSyncHistoryItem[];
+}
+
+export type DnsProtectionCategoryId = 'ads' | 'trackers' | 'coloros' | 'malware';
+
+export interface DnsProtectionProbeResult {
+  domain: string;
+  label: string;
+  category: DnsProtectionCategoryId;
+  blocked: boolean;
+  reason: string;
+  latencyMs: number;
+  recommendedSourceId?: string;
+}
+
+export interface DnsProtectionCategorySummary {
+  id: DnsProtectionCategoryId;
+  label: string;
+  blockedCount: number;
+  totalCount: number;
+  percent: number;
+}
+
+export interface DnsProtectionRecommendation {
+  id: string;
+  title: string;
+  detail: string;
+  actionType: 'enable_source' | 'enable_protection' | 'block_domain';
+  sourceId?: string;
+  domain?: string;
+  ctaLabel: string;
+}
+
+export interface DnsProtectionSuiteResult {
+  score: number;
+  blockedCount: number;
+  totalCount: number;
+  testedAt: string;
+  categories: DnsProtectionCategorySummary[];
+  probes: DnsProtectionProbeResult[];
+  recommendations: DnsProtectionRecommendation[];
 }
 
 export type SimulatedNetworkType = 'cellular_5g' | 'home_wifi' | 'public_wifi';
@@ -105,6 +171,34 @@ export interface TopTrackerItem {
   sharePercent: number;
 }
 
+export type TemporaryAllowDurationMinutes = 15 | 60 | 240;
+
+export interface TemporaryAllowRule {
+  id: string;
+  host: string;
+  durationMinutes: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface NoisyAppDomainItem {
+  domain: string;
+  count: number;
+}
+
+export interface NoisyAppStat {
+  packageName: string;
+  appName: string;
+  category: AppCategory;
+  bypassed: boolean;
+  blockedCount: number;
+  allowedCount: number;
+  sharePercent: number;
+  barPercent: number;
+  hourlyBuckets: HourlyStatBucket[];
+  topBlockedDomains: NoisyAppDomainItem[];
+}
+
 export interface ProtectionStatsSummary {
   range: StatsRange;
   totalBlocked: number;
@@ -115,6 +209,7 @@ export interface ProtectionStatsSummary {
   peakLabel: string;
   buckets: HourlyStatBucket[];
   topTrackers: TopTrackerItem[];
+  noisyApps: NoisyAppStat[];
 }
 
 export interface DnsSecurityCheckItem {
@@ -132,6 +227,225 @@ export interface DnsSecurityAuditResult {
   checks: DnsSecurityCheckItem[];
 }
 
+export type PiHoleRemotePauseMinutes = 5 | 15 | 30 | 60;
+export type PiHoleRemoteMaintenanceAction = 'gravity' | 'restartdns';
+
+export interface PiHoleRemoteState {
+  online: boolean;
+  blockingEnabled: boolean;
+  pausedUntilMs: number | null;
+  pausedDurationMinutes: number | null;
+  queriesToday: number;
+  blockedPercent: number;
+  activeClients: number;
+  lastGravityUpdate: string | null;
+  lastActionMessage: string | null;
+}
+
+export interface BatteryOptimizationSettings {
+  ultraSaverEnabled: boolean;
+  cacheTtlSeconds: number;
+  pauseLogsOnScreenOff: boolean;
+  http2ConnectionPool: boolean;
+}
+
+export interface HourlyDohReuseBucket {
+  label: string;
+  reused: number;
+  fresh: number;
+}
+
+export interface BatteryEfficiencyMetrics {
+  estimatedDailyDrainPercent: number;
+  cacheHitRatePercent: number;
+  radioWakeupsAvoided: number;
+  cpuIdlePercent: number;
+  dohReusedPercent: number;
+  ramFootprintMb: number;
+  activeCacheTtlSeconds: number;
+  homeWifiSavingsActive: boolean;
+  hourlyDohReuse: HourlyDohReuseBucket[];
+}
+
+export type UpstreamProtocol = 'doq' | 'doh' | 'dot';
+export type CustomDnsProfileProvider = 'none' | 'nextdns' | 'controld';
+
+export interface UpstreamBenchmarkSettings {
+  protocol: UpstreamProtocol;
+  failoverEnabled: boolean;
+  failoverUpstream: UpstreamDnsId;
+  customProfileProvider: CustomDnsProfileProvider;
+  customProfileId: string;
+  lastBenchmarkedAt: string | null;
+}
+
+export interface UpstreamBenchmarkEntry {
+  id: UpstreamDnsId | 'custom_profile';
+  name: string;
+  endpoint: string;
+  protocol: UpstreamProtocol;
+  latencyMs: number;
+  recommended: boolean;
+  isFailover: boolean;
+}
+
+export interface LinkCleanerSettings {
+  shareSheetEnabled: boolean;
+  cnameCloakingShield: boolean;
+  stripAmazonTags: boolean;
+  cleanedCount: number;
+}
+
+export interface LinkCleanResult {
+  originalUrl: string;
+  cleanedUrl: string;
+  removedParams: string[];
+  changed: boolean;
+  error?: string;
+}
+
+export interface CnameCloakingDetection {
+  id: string;
+  firstPartyHost: string;
+  cloakedTarget: string;
+  company: string;
+  blocked: boolean;
+}
+
+export interface PrivacyReportSettings {
+  sundayDigestNotification: boolean;
+}
+
+export interface CompanyTrackerBreakdown {
+  company: string;
+  blockedCount: number;
+  sharePercent: number;
+  barPercent: number;
+  accent: 'blue' | 'ice' | 'coral' | 'emerald';
+}
+
+export interface GeoTelemetryRegion {
+  id: 'us' | 'cn' | 'eu' | 'other';
+  label: string;
+  sharePercent: number;
+  blockedCount: number;
+}
+
+export interface WeeklyPrivacyReport {
+  totalBlockedWeek: number;
+  weekOverWeekDeltaPercent: number;
+  saved5gMegabytes: number;
+  savedBatteryMinutes: number;
+  companies: CompanyTrackerBreakdown[];
+  regions: GeoTelemetryRegion[];
+}
+
+export type ExternalVpnAppId = 'none' | 'wireguard' | 'tailscale' | 'proton' | 'mullvad';
+export type VpnCoexistenceFallbackMode = 'proxy_pac' | 'private_dns_dot' | 'auto_restore_vpn';
+
+export interface VpnCoexistenceSettings {
+  enabled: boolean;
+  fallbackMode: VpnCoexistenceFallbackMode;
+  privateDnsHostname: string;
+  autoRestoreOnDisconnect: boolean;
+  simulatedExternalVpn: ExternalVpnAppId;
+  recognizedApps: string[];
+}
+
+export interface VpnCoexistenceStatus {
+  externalVpnActive: boolean;
+  activeVpnLabel: string | null;
+  effectiveModeLabel: string;
+  badgeText: string;
+  detailText: string;
+}
+
+export type BrokenSiteCategory =
+  | 'Login / SSO'
+  | 'Pagamento'
+  | 'CDN / App'
+  | 'Tracker puro';
+
+export interface BrokenSiteCandidate {
+  domain: string;
+  appName: string;
+  probabilityPercent: number;
+  category: BrokenSiteCategory;
+  recommendedAction: 'try' | 'keep_blocked';
+  currentlyAllowed: boolean;
+  reason: string;
+}
+
+export interface ListOptimizationSettings {
+  preferWhitelistOnConflict: boolean;
+  compactedIndex: boolean;
+  lastCompactedAt: string | null;
+}
+
+export interface SourceOverlapMetric {
+  id: string;
+  name: string;
+  entryCount: number;
+  uniquePercent: number;
+  duplicatePercent: number;
+  overlapSummary: string;
+}
+
+export interface ListConflictItem {
+  host: string;
+  detail: string;
+}
+
+export interface ListOptimizationReport {
+  rawTotalEntries: number;
+  uniqueEntries: number;
+  duplicatesRemoved: number;
+  ramBeforeMb: number;
+  ramAfterMb: number;
+  activeRamMb: number;
+  conflicts: ListConflictItem[];
+  sourceOverlaps: SourceOverlapMetric[];
+}
+
+export type CosmeticListId = 'fanboy_annoyances' | 'cookie_shield_eu' | 'easylist_it';
+
+export interface CosmeticFilterSettings {
+  enabled: boolean;
+  hideCookieBanners: boolean;
+  collapseAdPlaceholders: boolean;
+  blockOpenInAppPopups: boolean;
+  blockChatAndAutoplay: boolean;
+  activeLists: CosmeticListId[];
+  popupsRemovedCount: number;
+}
+
+export type ColorOsTelemetryModuleId =
+  | 'heytap_analytics'
+  | 'app_market_ads'
+  | 'global_search_shelf'
+  | 'oppo_diagnostics'
+  | 'ota_security'
+  | 'wallet_volte_5g';
+
+export type ColorOsModuleSafety = 'sicuro' | 'consigliato' | 'protetto';
+
+export interface ColorOsTelemetryModule {
+  id: ColorOsTelemetryModuleId;
+  label: string;
+  description: string;
+  safety: ColorOsModuleSafety;
+  locked: boolean;
+  blocked: boolean;
+  domains: string[];
+}
+
+export interface ColorOsTelemetrySettings {
+  heytap_analytics: boolean;
+  app_market_ads: boolean;
+  global_search_shelf: boolean;
+  oppo_diagnostics: boolean;
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -140,11 +454,21 @@ export interface AdAwayConfig {
   sources: HostsSource[];
   blacklist: CustomRule[];
   whitelist: CustomRule[];
+  temporaryAllowlist: TemporaryAllowRule[];
   redirections: RedirectRule[];
   apps: ManagedApp[];
   colorOs: ColorOsSettings;
   piHoleSync: PiHoleSyncSettings;
   wifiAutomation: WifiAutomationSettings;
+  piHoleRemote: PiHoleRemoteState;
+  batteryOptimization: BatteryOptimizationSettings;
+  upstreamBenchmark: UpstreamBenchmarkSettings;
+  linkCleaner: LinkCleanerSettings;
+  privacyReport: PrivacyReportSettings;
+  vpnCoexistence: VpnCoexistenceSettings;
+  listOptimization: ListOptimizationSettings;
+  cosmeticFilter: CosmeticFilterSettings;
+  colorOsTelemetry: ColorOsTelemetrySettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

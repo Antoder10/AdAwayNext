@@ -1,6 +1,11 @@
 import { isValidDomainPattern, isValidSourceUrl, normalizeDomain } from './filterEngine';
 import type { ParsedImportBundle, ParsedSourceCandidate } from './listImporter';
-import type { PiHoleApiVersion, PiHoleSyncSettings } from './types';
+import type {
+  PiHoleApiVersion,
+  PiHolePendingChange,
+  PiHolePushAction,
+  PiHoleSyncSettings
+} from './types';
 
 export interface PiHoleEndpointPlan {
   normalizedBaseUrl: string;
@@ -281,3 +286,103 @@ export function buildPiHoleStudioPreviewBundle(settings: PiHoleSyncSettings): Pa
           : 'URL Pi-hole personalizzato'
   };
 }
+
+export interface PiHoleV6PushPayload {
+  endpointPath: '/api/domains/allow/exact' | '/api/domains/deny/exact';
+  body: {
+    domain: string;
+    comment: string;
+    enabled: boolean;
+  };
+}
+
+export interface PiHoleV5PushQuery {
+  list: 'white' | 'black';
+  domain: string;
+  queryString: string;
+}
+
+export function queuePiHoleOutboundChange(
+  current: PiHolePendingChange[],
+  rawHost: string,
+  action: PiHolePushAction,
+  source: 'phone_log' | 'custom_rule' = 'phone_log',
+  nowLabel: string = new Date().toTimeString().slice(0, 5)
+): PiHolePendingChange[] {
+  const host = normalizeDomain(rawHost).replace(/^\*\./, '');
+  if (!host || !isValidDomainPattern(host)) return current;
+  const filtered = current.filter((item) => item.host.toLowerCase() !== host.toLowerCase());
+  return [
+    {
+      id: `pq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      host,
+      action,
+      createdAt: nowLabel,
+      source
+    },
+    ...filtered
+  ].slice(0, 60);
+}
+
+export function removePiHoleOutboundChange(
+  current: PiHolePendingChange[],
+  idOrHost: string
+): PiHolePendingChange[] {
+  const needle = idOrHost.trim().toLowerCase();
+  return current.filter(
+    (item) => item.id.toLowerCase() !== needle && item.host.toLowerCase() !== needle
+  );
+}
+
+export function buildPiHoleV6PushPayloads(changes: PiHolePendingChange[]): PiHoleV6PushPayload[] {
+  return changes.map((item) => ({
+    endpointPath: item.action === 'allow' ? '/api/domains/allow/exact' : '/api/domains/deny/exact',
+    body: {
+      domain: item.host,
+      comment: 'NextShield OnePlus 15',
+      enabled: true
+    }
+  }));
+}
+
+export function buildPiHoleV5PushQueries(changes: PiHolePendingChange[]): PiHoleV5PushQuery[] {
+  return changes.map((item) => {
+    const list = item.action === 'allow' ? 'white' : 'black';
+    return {
+      list,
+      domain: item.host,
+      queryString: `/admin/api.php?list=${list}&add=${encodeURIComponent(item.host)}`
+    };
+  });
+}
+
+export function applyPiHolePushSuccess(
+  settings: PiHoleSyncSettings,
+  nowLabel: string = new Date().toTimeString().slice(0, 5)
+): PiHoleSyncSettings {
+  const count = settings.pendingOutboundChanges.length;
+  if (count === 0) return settings;
+  const allowCount = settings.pendingOutboundChanges.filter((c) => c.action === 'allow').length;
+  const denyCount = count - allowCount;
+  const apiTag = settings.apiVersion === 'v5' ? 'Pi-hole v5' : 'Pi-hole v6';
+  const summary = `Inviate ${count} ${count === 1 ? 'regola' : 'regole'} a ${apiTag} (+${allowCount} Consenti, +${denyCount} Blocca)`;
+
+  return {
+    ...settings,
+    lastSyncedAt: nowLabel,
+    lastSyncSummary: summary,
+    pendingOutboundChanges: [],
+    syncHistory: [
+      {
+        id: `sh-push-${Date.now()}`,
+        timestamp: nowLabel,
+        direction: 'push' as const,
+        summary,
+        count,
+        success: true
+      },
+      ...(settings.syncHistory ?? [])
+    ].slice(0, 12)
+  };
+}
+

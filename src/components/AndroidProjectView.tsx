@@ -137,7 +137,7 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
               <KeyRound className="w-4.5 h-4.5" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
                 APK firmato aggiornabile ad ogni Release (senza disinstallare)
               </h2>
               <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
@@ -269,7 +269,7 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
               <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
                 Audit pre-push GitHub Actions &amp; OnePlus 15
               </h2>
               <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
@@ -323,9 +323,9 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
         >
           {groupedFiles.map(([category, groupFiles]) => (
             <div key={category} className="space-y-1.5">
-              <h2 className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#4B6384] dark:text-[#8FB0DE]">
+              <h3 className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#4B6384] dark:text-[#8FB0DE]">
                 {category}
-              </h2>
+              </h3>
               <div className="space-y-1">
                 {groupFiles.map((file) => {
                   const fileName =

@@ -233,6 +233,7 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
       addedAt: '2026-12-01'
     }
   ],
+  temporaryAllowlist: [],
   redirections: [
     {
       id: 'rd-1',
@@ -345,7 +346,36 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     syncCustomDomains: true,
     mergeStrategy: 'merge',
     lastSyncedAt: null,
-    lastSyncSummary: null
+    lastSyncSummary: null,
+    twoWayPushEnabled: true,
+    autoPushOnHomeWifi: true,
+    conflictPolicy: 'union',
+    pendingOutboundChanges: [
+      {
+        id: 'pq-1',
+        host: 'ota.oneplus.com',
+        action: 'allow',
+        createdAt: '14:12',
+        source: 'custom_rule'
+      },
+      {
+        id: 'pq-2',
+        host: 'adx.ads.heytapmobile.com',
+        action: 'deny',
+        createdAt: '14:18',
+        source: 'phone_log'
+      }
+    ],
+    syncHistory: [
+      {
+        id: 'sh-1',
+        timestamp: '08:15',
+        direction: 'pull',
+        summary: 'Importate 5 liste e 2 regole da Pi-hole v6',
+        count: 7,
+        success: true
+      }
+    ]
   },
   wifiAutomation: {
     autoPauseOnHomeWifi: true,
@@ -354,6 +384,68 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     trustedSsids: ['Casa_5GHz', 'Casa_Mesh'],
     simulatedNetwork: 'cellular_5g',
     overrideForceShieldOnHomeWifi: false
+  },
+  piHoleRemote: {
+    online: true,
+    blockingEnabled: true,
+    pausedUntilMs: null,
+    pausedDurationMinutes: null,
+    queriesToday: 18420,
+    blockedPercent: 28.4,
+    activeClients: 14,
+    lastGravityUpdate: 'Oggi · 04:00',
+    lastActionMessage: null
+  },
+  batteryOptimization: {
+    ultraSaverEnabled: false,
+    cacheTtlSeconds: 120,
+    pauseLogsOnScreenOff: true,
+    http2ConnectionPool: true
+  },
+  upstreamBenchmark: {
+    protocol: 'doq',
+    failoverEnabled: true,
+    failoverUpstream: 'quad9',
+    customProfileProvider: 'none',
+    customProfileId: '',
+    lastBenchmarkedAt: null
+  },
+  linkCleaner: {
+    shareSheetEnabled: true,
+    cnameCloakingShield: true,
+    stripAmazonTags: true,
+    cleanedCount: 19
+  },
+  privacyReport: {
+    sundayDigestNotification: true
+  },
+  vpnCoexistence: {
+    enabled: true,
+    fallbackMode: 'proxy_pac',
+    privateDnsHostname: 'dns.adguard-dns.com',
+    autoRestoreOnDisconnect: true,
+    simulatedExternalVpn: 'none',
+    recognizedApps: ['WireGuard', 'Tailscale', 'Proton VPN', 'Mullvad']
+  },
+  listOptimization: {
+    preferWhitelistOnConflict: true,
+    compactedIndex: false,
+    lastCompactedAt: null
+  },
+  cosmeticFilter: {
+    enabled: true,
+    hideCookieBanners: true,
+    collapseAdPlaceholders: true,
+    blockOpenInAppPopups: true,
+    blockChatAndAutoplay: false,
+    activeLists: ['fanboy_annoyances', 'cookie_shield_eu', 'easylist_it'],
+    popupsRemovedCount: 342
+  },
+  colorOsTelemetry: {
+    heytap_analytics: true,
+    app_market_ads: true,
+    global_search_shelf: true,
+    oppo_diagnostics: true
   }
 };
 

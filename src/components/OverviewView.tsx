@@ -1,33 +1,48 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Ban,
   BatteryCharging,
   CheckCircle2,
+  Clock,
   CornerUpRight,
+  Filter,
+  Globe,
   Play,
   Plus,
   Search,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Waypoints,
-  Wifi
+  Wifi,
+  X
 } from 'lucide-react';
 import { UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
 import {
   evaluateDomain,
+  formatRemainingDuration,
   getActiveRuleCount,
+  getActiveTemporaryAllows,
   isValidDomainPattern,
   normalizeDomain
 } from '../engine/filterEngine';
+import { computeWeeklyPrivacyReport } from '../engine/nextGenShieldEngine';
+import { runDnsProtectionSuite } from '../engine/protectionTestEngine';
+import { computeBatteryEfficiencyMetrics } from '../engine/remoteAndBatteryEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
+import { BrokenSiteDebuggerCard } from './BrokenSiteDebuggerCard';
 import type {
   AdAwayConfig,
+  BatteryOptimizationSettings,
+  DnsProtectionCategoryId,
   EngineMode,
   FilterEvaluation,
   FilterVerdict,
+  PrivacyReportSettings,
   SimulatedNetworkType,
   StatsRange,
+  TemporaryAllowDurationMinutes,
   TrafficLogEntry,
   WifiAutomationSettings
 } from '../engine/types';
@@ -41,7 +56,22 @@ interface OverviewViewProps {
   onSimulatePacket: () => void;
   onClearLogs: () => void;
   onQuickAddRule: (list: 'blacklist' | 'whitelist', domain: string) => void;
-  onNavigateSection: (section: 'lists' | 'apps' | 'settings-pihole' | 'settings-import' | 'settings-coloros') => void;
+  onAddTemporaryAllow: (domain: string, durationMinutes: TemporaryAllowDurationMinutes) => void;
+  onRemoveTemporaryAllow: (domain: string) => void;
+  onToggleSource: (sourceId: string) => void;
+  onToggleAppBypass: (packageName: string) => void;
+  onToggleUltraBatterySaver: () => void;
+  onUpdateBatteryOptimization: (patch: Partial<BatteryOptimizationSettings>) => void;
+  onUpdatePrivacyReport: (patch: Partial<PrivacyReportSettings>) => void;
+  onNavigateSection: (
+    section:
+      | 'lists'
+      | 'apps'
+      | 'settings-pihole'
+      | 'settings-dns-privacy'
+      | 'settings-import'
+      | 'settings-coloros'
+  ) => void;
 }
 
 const EXAMPLE_TEST_DOMAINS = [
@@ -60,6 +90,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onSimulatePacket,
   onClearLogs,
   onQuickAddRule,
+  onAddTemporaryAllow,
+  onRemoveTemporaryAllow,
+  onToggleSource,
+  onToggleAppBypass,
+  onToggleUltraBatterySaver,
+  onUpdateBatteryOptimization,
+  onUpdatePrivacyReport,
   onNavigateSection
 }) => {
   const [testInput, setTestInput] = useState('');
@@ -68,6 +105,48 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [logSearch, setLogSearch] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<'all' | FilterVerdict>('all');
   const [statsRange, setStatsRange] = useState<StatsRange>('today');
+  const [selectedNoisyAppPkg, setSelectedNoisyAppPkg] = useState<string>('com.instagram.android');
+  const [timedPickerDomain, setTimedPickerDomain] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [suiteRunTick, setSuiteRunTick] = useState<number>(0);
+  const [suiteRunning, setSuiteRunning] = useState<boolean>(false);
+  const [probeCategoryFilter, setProbeCategoryFilter] = useState<'all' | DnsProtectionCategoryId>('all');
+  const trafficLogRef = useRef<HTMLElement | null>(null);
+
+  const protectionSuite = useMemo(() => {
+    void suiteRunTick;
+    return runDnsProtectionSuite(config);
+  }, [config, suiteRunTick]);
+
+  const filteredProbes = useMemo(() => {
+    if (probeCategoryFilter === 'all') return protectionSuite.probes;
+    return protectionSuite.probes.filter((p) => p.category === probeCategoryFilter);
+  }, [protectionSuite.probes, probeCategoryFilter]);
+
+  const batteryMetrics = useMemo(
+    () => computeBatteryEfficiencyMetrics(config, logs),
+    [config, logs]
+  );
+
+  const handleRunProtectionSuite = () => {
+    setSuiteRunning(true);
+    window.setTimeout(() => {
+      setSuiteRunTick((t) => t + 1);
+      setSuiteRunning(false);
+    }, 280);
+  };
+
+  useEffect(() => {
+    if (config.temporaryAllowlist.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [config.temporaryAllowlist.length]);
+
+  const activeTempAllows = useMemo(
+    () => getActiveTemporaryAllows(config, nowMs),
+    [config, nowMs]
+  );
 
   const provider =
     UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
@@ -83,12 +162,46 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [logs]
   );
 
-  const stats = useMemo(() => computeProtectionStats(logs, statsRange), [logs, statsRange]);
+  const stats = useMemo(
+    () => computeProtectionStats(logs, statsRange, config),
+    [logs, statsRange, config]
+  );
+  const weeklyReport = useMemo(
+    () => computeWeeklyPrivacyReport(config, logs),
+    [config, logs]
+  );
   const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
   const maxBucketTotal = useMemo(
     () => Math.max(1, ...stats.buckets.map((b) => b.allowed + b.blocked)),
     [stats.buckets]
   );
+
+  const selectedNoisyApp = useMemo(
+    () =>
+      stats.noisyApps.find((app) => app.packageName === selectedNoisyAppPkg) ??
+      stats.noisyApps[0] ??
+      null,
+    [stats.noisyApps, selectedNoisyAppPkg]
+  );
+
+  const maxNoisyAppBucket = useMemo(() => {
+    if (!selectedNoisyApp) return 1;
+    return Math.max(
+      1,
+      ...selectedNoisyApp.hourlyBuckets.map((b) => b.allowed + b.blocked)
+    );
+  }, [selectedNoisyApp]);
+
+  const totalNoisyAppBlocks = useMemo(
+    () => stats.noisyApps.reduce((sum, app) => sum + app.blockedCount, 0),
+    [stats.noisyApps]
+  );
+
+  const handleFilterLogByApp = (appName: string) => {
+    setLogSearch(appName);
+    setVerdictFilter('all');
+    trafficLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const filteredLogs = useMemo(() => {
     const query = logSearch.trim().toLowerCase();
@@ -167,7 +280,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-              <span>AdAway Next v7.1</span>
+              <span>NextShield v7.1</span>
               <span aria-hidden="true">·</span>
               <span>Android 16 (API 36)</span>
               <span aria-hidden="true">·</span>
@@ -272,7 +385,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#1E3764] p-4">
-            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">DoH &amp; Risposta</p>
+            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
+              {config.upstreamBenchmark.protocol.toUpperCase()} &amp; Risposta
+            </p>
             <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-[#0F1C2E] dark:text-white">
               {stats.avgDohLatencyMs} ms
             </p>
@@ -491,13 +606,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         {tracker.count.toLocaleString('it-IT')} blocchi
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onQuickAddRule('whitelist', tracker.domain)}
-                      className="px-2.5 py-1 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[11px] font-semibold shrink-0 cursor-pointer"
-                    >
-                      Consenti
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onAddTemporaryAllow(tracker.domain, 15)}
+                        title={`Consenti ${tracker.domain} per 15 minuti`}
+                        className="px-2 py-1 rounded-full bg-[#EEF4FC] dark:bg-[#1E3764] hover:bg-[#DCE8F8] dark:hover:bg-[#27467C] text-[#2563EB] dark:text-[#93C5FD] text-[10.5px] font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        15m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onQuickAddRule('whitelist', tracker.domain)}
+                        className="px-2.5 py-1 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Consenti
+                      </button>
+                    </div>
                   </div>
                   <div className="h-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#0B1528] overflow-hidden">
                     <div
@@ -512,6 +637,887 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
+      {/* Idea 04: Classifica "App più rumorose" (Tracker per App + Drill-Down) */}
+      <section
+        aria-label="Classifica App più rumorose"
+        data-testid="noisy-apps-section"
+        className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-full bg-[#E3ECF9] dark:bg-[#1E3764] text-[#2563EB] dark:text-[#93C5FD] inline-flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                App più rumorose (Tracker per App)
+              </h2>
+              <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
+                {totalNoisyAppBlocks.toLocaleString('it-IT')} tracker bloccati da{' '}
+                {stats.noisyApps.length} app · Seleziona un’app per vedere i domini e filtrarla
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Intervallo classifica app rumorose"
+            className="inline-flex p-1 rounded-full bg-[#EEF4FC] dark:bg-[#0E1B33] gap-1 self-start sm:self-auto"
+          >
+            {(
+              [
+                { id: 'today', label: 'Oggi' },
+                { id: '7d', label: '7g' },
+                { id: '30d', label: '30g' }
+              ] as { id: StatsRange; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStatsRange(opt.id)}
+                className={`px-3 py-1 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer ${
+                  statsRange === opt.id
+                    ? 'bg-[#C7DDFE] text-[#0B1528]'
+                    : 'text-[#52698A] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Left: Ranked Noisy Apps List */}
+          <div className="xl:col-span-6 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-2">
+            {stats.noisyApps.map((app, index) => {
+              const isSelected = selectedNoisyApp?.packageName === app.packageName;
+              return (
+                <button
+                  key={app.packageName}
+                  type="button"
+                  data-testid={`noisy-app-row-${app.packageName}`}
+                  onClick={() => setSelectedNoisyAppPkg(app.packageName)}
+                  className={`w-full text-left rounded-[14px] px-3.5 py-2.5 space-y-1.5 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#DCEAFE] dark:bg-[#1D3560] ring-1 ring-[#3B82F6]'
+                      : 'bg-white dark:bg-[#142646] hover:bg-[#F5F9FF] dark:hover:bg-[#192F56]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                        {index + 1}. {app.appName}
+                      </p>
+                      <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                        {app.category}
+                        {app.bypassed ? ' · Split Tunnel attivo' : ''}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono tabular-nums shrink-0">
+                      <p className="text-xs font-bold text-[#E11D48] dark:text-[#FDA4AF]">
+                        {app.blockedCount.toLocaleString('it-IT')}
+                      </p>
+                      <p className="text-[10.5px] text-[#52698A] dark:text-[#8CA8D4]">
+                        {app.sharePercent}%
+                      </p>
+                    </div>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#0B1528] overflow-hidden flex">
+                    <div
+                      className="h-full bg-[#FB7185]"
+                      style={{ width: `${Math.max(12, Math.round(app.barPercent * 0.55))}%` }}
+                    />
+                    <div
+                      className="h-full bg-[#3B82F6]"
+                      style={{ width: `${Math.max(8, Math.round(app.barPercent * 0.45))}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right: Selected App Detail Drill-down */}
+          {selectedNoisyApp && (
+            <div
+              data-testid="noisy-app-detail"
+              className="xl:col-span-6 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex flex-col justify-between gap-4"
+            >
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-white truncate">
+                      Dettaglio {selectedNoisyApp.appName}
+                    </h3>
+                    <p className="text-[11px] font-mono text-[#52698A] dark:text-[#8CA8D4] truncate">
+                      {selectedNoisyApp.packageName} ·{' '}
+                      {selectedNoisyApp.blockedCount.toLocaleString('it-IT')} bloccati (
+                      {selectedNoisyApp.sharePercent}%)
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD] shrink-0">
+                    {selectedNoisyApp.bypassed ? 'Bypass attivo' : 'Protetta'}
+                  </span>
+                </div>
+
+                {/* App Hourly Mini Chart */}
+                <div className="rounded-[14px] bg-white dark:bg-[#142646] p-3">
+                  <div className="h-24 flex items-end gap-1">
+                    {selectedNoisyApp.hourlyBuckets.map((bucket) => {
+                      const total = bucket.allowed + bucket.blocked;
+                      const heightPct = Math.max(14, Math.round((total / maxNoisyAppBucket) * 100));
+                      const blockedPct =
+                        total > 0 ? Math.round((bucket.blocked / total) * 100) : 0;
+                      return (
+                        <div
+                          key={bucket.label}
+                          title={`${bucket.label}:00 — ${bucket.blocked} bloccati, ${bucket.allowed} consentiti`}
+                          className="flex-1 h-full flex flex-col items-center justify-end gap-1"
+                        >
+                          <div
+                            className="w-full rounded-t bg-[#3B82F6] overflow-hidden flex flex-col justify-end"
+                            style={{ height: `${heightPct}%` }}
+                          >
+                            <div
+                              className="w-full bg-[#FB7185]"
+                              style={{ height: `${blockedPct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-[9px] text-[#52698A] dark:text-[#8CA8D4]">
+                            {bucket.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Top Blocked Domains for this App */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#A3BBE0]">
+                    Top domini bloccati per {selectedNoisyApp.appName}
+                  </p>
+                  {selectedNoisyApp.topBlockedDomains.slice(0, 4).map((item) => (
+                    <div
+                      key={item.domain}
+                      className="rounded-[12px] bg-white dark:bg-[#142646] px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs text-[#0F1C2E] dark:text-white truncate">
+                          {item.domain}
+                        </p>
+                        <p className="text-[10px] font-mono text-[#E11D48] dark:text-[#FDA4AF]">
+                          {item.count.toLocaleString('it-IT')} blocchi
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onAddTemporaryAllow(item.domain, 15)}
+                        className="px-2.5 py-1 rounded-full bg-[#EEF4FC] dark:bg-[#1E3764] hover:bg-[#DCE8F8] dark:hover:bg-[#27467C] text-[#2563EB] dark:text-[#93C5FD] text-[10.5px] font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+                      >
+                        Consenti 15m
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 2 Action Buttons matching Idea 04 Mockup */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="noisy-app-filter-log-btn"
+                  onClick={() => handleFilterLogByApp(selectedNoisyApp.appName)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <Filter className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Filtra nel Registro DNS</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="noisy-app-split-tunnel-btn"
+                  onClick={() => onToggleAppBypass(selectedNoisyApp.packageName)}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    selectedNoisyApp.bypassed
+                      ? 'bg-[#C7DDFE] text-[#0B1528] hover:bg-[#B2D1FD]'
+                      : 'bg-white dark:bg-[#142646] text-[#0F1C2E] dark:text-[#F1F5F9] border border-[#C6D4E8] dark:border-[#2A4370] hover:bg-[#E1ECFA] dark:hover:bg-[#1E3764]'
+                  }`}
+                >
+                  <Waypoints className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {selectedNoisyApp.bypassed
+                      ? 'Ripristina protezione'
+                      : 'Escludi con Split Tunnel'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Idea 03: Test Protezione DNS Integrato (0-100%) */}
+      <section
+        aria-label="Test Protezione DNS Integrato"
+        data-testid="dns-protection-test-section"
+        className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-full bg-[#E3ECF9] dark:bg-[#1E3764] text-[#2563EB] dark:text-[#93C5FD] inline-flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                Test Protezione DNS Integrato (0–100%)
+              </h2>
+              <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
+                {protectionSuite.blockedCount} su {protectionSuite.totalCount} sonde bloccate ·
+                Ultimo controllo {protectionSuite.testedAt}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="run-dns-protection-test-btn"
+            onClick={handleRunProtectionSuite}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{suiteRunning ? 'Analisi sonde...' : 'Avvia test completo'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Left: Score Ring + 4 Category Bars + 1-Tap Recommendations */}
+          <div className="xl:col-span-5 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-4">
+            <div className="flex items-center gap-4">
+              <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
+                <svg className="w-24 h-24 -rotate-90" viewBox="0 0 96 96" aria-hidden="true">
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="40"
+                    fill="none"
+                    strokeWidth="8"
+                    className="stroke-[#D7E4F8] dark:stroke-[#1E3764]"
+                  />
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="40"
+                    fill="none"
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={251.2}
+                    strokeDashoffset={251.2 * (1 - protectionSuite.score / 100)}
+                    className={
+                      protectionSuite.score >= 95
+                        ? 'stroke-[#10B981] transition-all duration-300'
+                        : protectionSuite.score >= 70
+                          ? 'stroke-[#3B82F6] transition-all duration-300'
+                          : 'stroke-[#FB7185] transition-all duration-300'
+                    }
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span
+                    data-testid="dns-protection-score"
+                    className="font-mono text-xl font-bold tabular-nums text-[#0F1C2E] dark:text-white"
+                  >
+                    {protectionSuite.score}%
+                  </span>
+                  <span className="text-[10px] text-[#52698A] dark:text-[#8CA8D4]">
+                    {protectionSuite.blockedCount}/{protectionSuite.totalCount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white">
+                  {protectionSuite.score === 100
+                    ? 'Copertura DNS completa'
+                    : protectionSuite.score >= 85
+                      ? 'Protezione molto alta'
+                      : 'Copertura migliorabile'}
+                </p>
+                <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] leading-relaxed">
+                  Valutazione diretta sul motore locale NextShield senza siti esterni né script del
+                  browser.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {protectionSuite.categories.map((cat) => (
+                <div key={cat.id} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#0F1C2E] dark:text-[#F1F5F9]">
+                      {cat.label}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#4B6384] dark:text-[#C7DDFE]">
+                      {cat.blockedCount}/{cat.totalCount} ({cat.percent}%)
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#DCE6F5] dark:bg-[#142646] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        cat.percent === 100
+                          ? 'bg-[#10B981]'
+                          : cat.percent >= 70
+                            ? 'bg-[#3B82F6]'
+                            : 'bg-[#FB7185]'
+                      }`}
+                      style={{ width: `${cat.percent}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {protectionSuite.recommendations.length > 0 && (
+              <div className="space-y-2 pt-1">
+                {protectionSuite.recommendations.map((rec) => (
+                  <div
+                    key={rec.id}
+                    data-testid={`dns-test-rec-${rec.id}`}
+                    className="rounded-[16px] bg-white dark:bg-[#142646] border border-[#C6D4E8] dark:border-[#2A4370] p-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                        {rec.title}
+                      </p>
+                      <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] mt-0.5">
+                        {rec.detail}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`dns-test-rec-btn-${rec.id}`}
+                      onClick={() => {
+                        if (rec.actionType === 'enable_source' && rec.sourceId) {
+                          onToggleSource(rec.sourceId);
+                        } else if (rec.actionType === 'enable_protection') {
+                          onToggleProtection();
+                        } else if (rec.actionType === 'block_domain' && rec.domain) {
+                          onQuickAddRule('blacklist', rec.domain);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {rec.ctaLabel}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Probe Breakdown List */}
+          <div className="xl:col-span-7 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                Dettaglio Sonde DNS ({filteredProbes.length})
+              </p>
+              <div className="inline-flex flex-wrap gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'Tutte' },
+                    { id: 'ads', label: 'Annunci' },
+                    { id: 'trackers', label: 'SDK' },
+                    { id: 'coloros', label: 'ColorOS' },
+                    { id: 'malware', label: 'Malware' }
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setProbeCategoryFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                      probeCategoryFilter === tab.id
+                        ? 'bg-[#C7DDFE] text-[#0B1528]'
+                        : 'bg-white dark:bg-[#142646] text-[#52698A] dark:text-[#A3BBE0]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-0.5">
+              {filteredProbes.map((probe) => (
+                <div
+                  key={probe.domain}
+                  className="rounded-[14px] bg-white dark:bg-[#142646] px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="font-mono text-[11.5px] font-medium text-[#0F1C2E] dark:text-white truncate">
+                      {probe.domain}
+                    </p>
+                    <p className="text-[10.5px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                      {probe.label} · {probe.blocked ? `Bloccato ${probe.latencyMs}ms` : 'Non bloccato'}
+                    </p>
+                  </div>
+                  {probe.blocked ? (
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#047857] dark:text-[#6EE7B7] shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      OK
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onQuickAddRule('blacklist', probe.domain)}
+                      className="px-2.5 py-1 rounded-full bg-[#FB7185] hover:bg-[#F43F5E] text-[#0B1528] text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Blocca
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Idea 03: Monitor Batteria & Modalità Ultra-Risparmio */}
+      <section
+        aria-label="Monitor Batteria e Modalità Ultra-Risparmio"
+        data-testid="battery-efficiency-card"
+        className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-full bg-[#D1FAE5] dark:bg-[#0E3335] flex items-center justify-center text-[#047857] dark:text-[#6EE7B7] shrink-0">
+              <BatteryCharging className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                Monitor Batteria &amp; Efficienza
+              </h2>
+              <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
+                Impatto reale su OnePlus 15 · ColorOS 16 · RAM indice ~{batteryMetrics.ramFootprintMb} MB
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D1FAE5] dark:bg-[#0E3335] text-[#047857] dark:text-[#6EE7B7] text-xs font-semibold self-start sm:self-auto">
+            {batteryMetrics.homeWifiSavingsActive
+              ? 'Risparmio Wi-Fi Casa attivo'
+              : config.batteryOptimization.ultraSaverEnabled
+                ? 'Ultra-Risparmio attivo'
+                : 'Profilo bilanciato'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Left: Circular Drain Gauge + 3 Core Efficiency Metrics */}
+          <div className="xl:col-span-6 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex flex-col sm:flex-row items-center gap-5">
+            <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90" aria-hidden="true">
+                <circle
+                  cx="50"
+                  cy="50"
+                  r="42"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="9"
+                  className="text-[#D5E4FA] dark:text-[#1E3764]"
+                />
+                <circle
+                  cx="50"
+                  cy="50"
+                  r="42"
+                  fill="none"
+                  stroke="#34D399"
+                  strokeWidth="9"
+                  strokeLinecap="round"
+                  strokeDasharray={264}
+                  strokeDashoffset={
+                    264 -
+                    (264 * Math.min(96, Math.max(15, 100 - batteryMetrics.estimatedDailyDrainPercent * 10))) /
+                      100
+                  }
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span
+                  data-testid="battery-drain-estimate"
+                  className="font-mono text-lg font-bold text-[#0F1C2E] dark:text-white leading-none"
+                >
+                  {batteryMetrics.estimatedDailyDrainPercent.toFixed(1).replace('.', ',')}%
+                </span>
+                <span className="text-[10px] text-[#52698A] dark:text-[#A3BBE0] mt-1">
+                  / giorno
+                </span>
+              </div>
+            </div>
+
+            <div className="flex-1 w-full space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-2">
+                <span className="text-xs text-[#52698A] dark:text-[#A3BBE0]">Cache DNS Hit</span>
+                <span
+                  data-testid="battery-cache-hit-rate"
+                  className="font-mono text-sm font-bold text-[#047857] dark:text-[#6EE7B7]"
+                >
+                  {batteryMetrics.cacheHitRatePercent}% · TTL {batteryMetrics.activeCacheTtlSeconds}s
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-2">
+                <span className="text-xs text-[#52698A] dark:text-[#A3BBE0]">Risvegli 5G evitati</span>
+                <span
+                  data-testid="battery-wakeups-avoided"
+                  className="font-mono text-sm font-bold text-[#0F1C2E] dark:text-white"
+                >
+                  {batteryMetrics.radioWakeupsAvoided.toLocaleString('it-IT')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-2">
+                <span className="text-xs text-[#52698A] dark:text-[#A3BBE0]">CPU Idle (tun.read)</span>
+                <span className="font-mono text-sm font-bold text-[#047857] dark:text-[#6EE7B7]">
+                  {batteryMetrics.cpuIdlePercent.toFixed(1).replace('.', ',')}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: HTTP/2 Connection Reuse Chart + Ultra-Saver Switch */}
+          <div className="xl:col-span-6 flex flex-col gap-3">
+            <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                  Connessioni DoH riutilizzate (HTTP/2)
+                </p>
+                <span className="font-mono text-xs font-bold text-[#2563EB] dark:text-[#93C5FD]">
+                  {batteryMetrics.dohReusedPercent}% riuso TLS
+                </span>
+              </div>
+              <div className="grid grid-cols-12 items-end gap-1.5 h-20 pt-2">
+                {batteryMetrics.hourlyDohReuse.map((bucket) => {
+                  const maxVal = 185;
+                  const hPct = Math.max(12, Math.min(100, Math.round((bucket.reused / maxVal) * 100)));
+                  return (
+                    <div
+                      key={bucket.label}
+                      title={`${bucket.label}:00 — ${bucket.reused} riutilizzate, ${bucket.fresh} nuove`}
+                      className="flex flex-col items-center gap-1 h-full justify-end"
+                    >
+                      <div
+                        className="w-full rounded-t-[4px] bg-[#3B82F6]"
+                        style={{ height: `${hPct}%` }}
+                      />
+                      <span className="text-[9px] font-mono text-[#52698A] dark:text-[#8CA8D4]">
+                        {bucket.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white">
+                  Modalità Ultra-Risparmio
+                </p>
+                <p className="text-[11.5px] text-[#52698A] dark:text-[#A3BBE0] mt-0.5">
+                  Cache DNS 5 min · Pausa log UI a schermo spento · Risparmio modem 5G
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="ultra-saver-toggle"
+                aria-checked={config.batteryOptimization.ultraSaverEnabled}
+                aria-label="Attiva o disattiva Modalità Ultra-Risparmio"
+                onClick={onToggleUltraBatterySaver}
+                className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  config.batteryOptimization.ultraSaverEnabled
+                    ? 'bg-[#3B82F6]'
+                    : 'bg-[#CBD5E1] dark:bg-[#233963]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-6 w-6 rounded-full bg-white transition-transform ${
+                    config.batteryOptimization.ultraSaverEnabled ? 'translate-x-7' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.batteryOptimization.pauseLogsOnScreenOff}
+                onClick={() =>
+                  onUpdateBatteryOptimization({
+                    pauseLogsOnScreenOff: !config.batteryOptimization.pauseLogsOnScreenOff
+                  })
+                }
+                className="px-3.5 py-2 rounded-[14px] bg-[#EEF4FC] dark:bg-[#0E1B33] flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <span className="text-[11px] font-medium text-[#0F1C2E] dark:text-[#E2ECFA]">
+                  Stop log a schermo spento
+                </span>
+                <span
+                  className={`text-[10.5px] font-semibold ${
+                    config.batteryOptimization.pauseLogsOnScreenOff
+                      ? 'text-[#047857] dark:text-[#6EE7B7]'
+                      : 'text-[#52698A] dark:text-[#8CA8D4]'
+                  }`}
+                >
+                  {config.batteryOptimization.pauseLogsOnScreenOff ? 'ON' : 'OFF'}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.batteryOptimization.http2ConnectionPool}
+                onClick={() =>
+                  onUpdateBatteryOptimization({
+                    http2ConnectionPool: !config.batteryOptimization.http2ConnectionPool
+                  })
+                }
+                className="px-3.5 py-2 rounded-[14px] bg-[#EEF4FC] dark:bg-[#0E1B33] flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <span className="text-[11px] font-medium text-[#0F1C2E] dark:text-[#E2ECFA]">
+                  Pool DoH HTTP/2
+                </span>
+                <span
+                  className={`text-[10.5px] font-semibold ${
+                    config.batteryOptimization.http2ConnectionPool
+                      ? 'text-[#047857] dark:text-[#6EE7B7]'
+                      : 'text-[#52698A] dark:text-[#8CA8D4]'
+                  }`}
+                >
+                  {config.batteryOptimization.http2ConnectionPool ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Idea 05: Report Privacy Settimanale & Mappa Geografica Tracker */}
+      <section
+        aria-label="Report Privacy Settimanale e Mappa Geografica Tracker"
+        data-testid="weekly-privacy-report-card"
+        className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-full bg-[#E3ECF9] dark:bg-[#1E3764] text-[#2563EB] dark:text-[#93C5FD] inline-flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                Report Privacy Settimanale &amp; Mappa Tracker
+              </h2>
+              <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
+                Ultimi 7 giorni ·{' '}
+                <span className="font-semibold text-[#047857] dark:text-[#6EE7B7]">
+                  {weeklyReport.weekOverWeekDeltaPercent}% tracker
+                </span>{' '}
+                rispetto alla scorsa settimana
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            data-testid="sunday-digest-toggle"
+            aria-checked={config.privacyReport.sundayDigestNotification}
+            onClick={() =>
+              onUpdatePrivacyReport({
+                sundayDigestNotification: !config.privacyReport.sundayDigestNotification
+              })
+            }
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EEF4FC] dark:bg-[#0E1B33] text-xs font-medium text-[#0F1C2E] dark:text-[#DCE8FA] self-start sm:self-auto cursor-pointer"
+          >
+            <span>Notifica domenica</span>
+            <span
+              className={`font-semibold ${
+                config.privacyReport.sundayDigestNotification
+                  ? 'text-[#047857] dark:text-[#6EE7B7]'
+                  : 'text-[#52698A] dark:text-[#8CA8D4]'
+              }`}
+            >
+              {config.privacyReport.sundayDigestNotification ? 'ON' : 'OFF'}
+            </span>
+          </button>
+        </div>
+
+        {/* 3 Weekly KPI Tiles */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] px-4 py-3.5 text-center">
+            <p
+              data-testid="weekly-report-trackers"
+              className="font-mono text-2xl font-bold tabular-nums text-[#0F1C2E] dark:text-white"
+            >
+              {weeklyReport.totalBlockedWeek.toLocaleString('it-IT')}
+            </p>
+            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] mt-0.5">Tracker fermati (7g)</p>
+          </div>
+          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] px-4 py-3.5 text-center">
+            <p className="font-mono text-2xl font-bold tabular-nums text-[#2563EB] dark:text-[#93C5FD]">
+              {weeklyReport.saved5gMegabytes.toFixed(1).replace('.', ',')} MB
+            </p>
+            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] mt-0.5">5G risparmiati</p>
+          </div>
+          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] px-4 py-3.5 text-center">
+            <p className="font-mono text-2xl font-bold tabular-nums text-[#047857] dark:text-[#6EE7B7]">
+              +{weeklyReport.savedBatteryMinutes} min
+            </p>
+            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] mt-0.5">Batteria stimata</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Company Breakdown */}
+          <div className="xl:col-span-6 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-3">
+            <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+              Reti traccianti bloccate per azienda
+            </p>
+            <div className="space-y-2.5">
+              {weeklyReport.companies.map((item) => {
+                const barColor =
+                  item.accent === 'coral'
+                    ? 'bg-[#FB7185]'
+                    : item.accent === 'ice'
+                      ? 'bg-[#93C5FD]'
+                      : item.accent === 'emerald'
+                        ? 'bg-[#6EE7B7]'
+                        : 'bg-[#3B82F6]';
+                return (
+                  <div key={item.company} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-[#0F1C2E] dark:text-[#F1F5F9]">
+                        {item.company}
+                      </span>
+                      <span className="font-mono tabular-nums text-[#52698A] dark:text-[#A3BBE0]">
+                        {item.blockedCount.toLocaleString('it-IT')} ({item.sharePercent}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-white dark:bg-[#142646] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${barColor}`}
+                        style={{ width: `${item.barPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Minimal Geographic Telemetry Map */}
+          <div className="xl:col-span-6 rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-3 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                Destinazione geografica telemetria bloccata
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateSection('settings-dns-privacy')}
+                className="text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD] hover:underline whitespace-nowrap cursor-pointer"
+              >
+                DoQ &amp; Pulizia Link →
+              </button>
+            </div>
+
+            <div className="relative rounded-[16px] bg-[#0B1528] p-3 overflow-hidden">
+              <svg
+                viewBox="0 0 360 140"
+                className="w-full h-32"
+                role="img"
+                aria-label="Mappa sintetica destinazioni geografiche telemetria bloccata"
+              >
+                {/* Stylized continent silhouettes */}
+                <path
+                  d="M28,36 L76,26 L104,44 L94,68 L68,78 L52,96 L38,72 Z"
+                  fill="#193058"
+                />
+                <path
+                  d="M72,88 L94,86 L106,108 L92,130 L76,120 Z"
+                  fill="#193058"
+                />
+                <path
+                  d="M150,28 L206,24 L214,50 L182,58 L156,52 Z"
+                  fill="#1D3663"
+                />
+                <path
+                  d="M158,60 L204,60 L214,92 L192,124 L168,108 L154,84 Z"
+                  fill="#193058"
+                />
+                <path
+                  d="M214,32 L298,28 L314,58 L286,84 L244,78 L218,62 Z"
+                  fill="#1D3663"
+                />
+                <path
+                  d="M278,96 L318,94 L326,118 L296,124 L276,114 Z"
+                  fill="#193058"
+                />
+
+                {/* USA Pin */}
+                <circle cx="68" cy="52" r="14" fill="#3B82F6" fillOpacity="0.25" />
+                <circle cx="68" cy="52" r="6" fill="#3B82F6" />
+                <text x="68" y="34" textAnchor="middle" fill="#C7DDFE" fontSize="10" fontWeight="700">
+                  USA {weeklyReport.regions.find((r) => r.id === 'us')?.sharePercent ?? 54}%
+                </text>
+
+                {/* UE Pin */}
+                <circle cx="182" cy="42" r="11" fill="#C7DDFE" fillOpacity="0.22" />
+                <circle cx="182" cy="42" r="5" fill="#C7DDFE" />
+                <text x="182" y="25" textAnchor="middle" fill="#F1F5F9" fontSize="10" fontWeight="700">
+                  UE {weeklyReport.regions.find((r) => r.id === 'eu')?.sharePercent ?? 12}%
+                </text>
+
+                {/* Cina Pin */}
+                <circle cx="272" cy="58" r="13" fill="#FB7185" fillOpacity="0.25" />
+                <circle cx="272" cy="58" r="5.5" fill="#FB7185" />
+                <text x="272" y="40" textAnchor="middle" fill="#FDA4AF" fontSize="10" fontWeight="700">
+                  Cina {weeklyReport.regions.find((r) => r.id === 'cn')?.sharePercent ?? 30}%
+                </text>
+
+                {/* Altro Pin */}
+                <circle cx="298" cy="108" r="9" fill="#6EE7B7" fillOpacity="0.22" />
+                <circle cx="298" cy="108" r="4" fill="#6EE7B7" />
+                <text x="298" y="94" textAnchor="middle" fill="#6EE7B7" fontSize="9.5" fontWeight="700">
+                  Altro {weeklyReport.regions.find((r) => r.id === 'other')?.sharePercent ?? 4}%
+                </text>
+              </svg>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-center">
+              {weeklyReport.regions.map((region) => (
+                <div
+                  key={region.id}
+                  className="rounded-xl bg-white dark:bg-[#142646] px-2 py-1.5"
+                >
+                  <p className="font-mono text-xs font-bold text-[#0F1C2E] dark:text-white">
+                    {region.sharePercent}%
+                  </p>
+                  <p className="text-[10.5px] text-[#52698A] dark:text-[#A3BBE0]">{region.label}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Diagnostica "Sito Rotto?" & Diff DNS 15s */}
+      <BrokenSiteDebuggerCard
+        config={config}
+        logs={logs}
+        onAddTemporaryAllow={onAddTemporaryAllow}
+        onRemoveTemporaryAllow={onRemoveTemporaryAllow}
+        onQuickAddRule={onQuickAddRule}
+      />
+
       {/* Material 3 Tonal Card 2: Split Tunnel & ColorOS 16 Status (Exact Stile 02 Home hierarchy) */}
       <section
         aria-label="Stato Split Tunnel e ColorOS 16"
@@ -523,10 +1529,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </h2>
           <button
             type="button"
-            onClick={() => onNavigateSection('settings-pihole')}
+            onClick={() => onNavigateSection('settings-coloros')}
             className="text-xs font-semibold text-[#2563EB] dark:text-[#93C5FD] hover:underline cursor-pointer"
           >
-            Auto-Sync Pi-hole &amp; Import →
+            Coesistenza VPN &amp; ColorOS →
           </button>
         </div>
 
@@ -583,7 +1589,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             Verifica dominio in tempo reale
           </h2>
           <p className="mt-0.5 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-            Testa come il motore AdAway Next risolve qualsiasi host rispetto a whitelist,
+            Testa come il motore NextShield risolve qualsiasi host rispetto a whitelist,
             reindirizzamenti e liste importate.
           </p>
         </div>
@@ -654,31 +1660,64 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">{testResult.reason}</p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {testResult.verdict === 'blocked' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onQuickAddRule('whitelist', testResult.normalizedDomain);
-                    setTestResult(
-                      evaluateDomain(testResult.normalizedDomain, {
-                        ...config,
-                        whitelist: [
-                          ...config.whitelist,
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddTemporaryAllow(testResult.normalizedDomain, 15);
+                      const now = Date.now();
+                      setTestResult(
+                        evaluateDomain(
+                          testResult.normalizedDomain,
                           {
-                            id: 'preview',
-                            host: testResult.normalizedDomain,
-                            addedAt: new Date().toISOString().slice(0, 10)
-                          }
-                        ]
-                      })
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#C7DDFE] text-[#0B1528] cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Aggiungi ai Consentiti
-                </button>
+                            ...config,
+                            temporaryAllowlist: [
+                              {
+                                id: 'preview-tmp',
+                                host: testResult.normalizedDomain,
+                                durationMinutes: 15,
+                                createdAtMs: now,
+                                expiresAtMs: now + 15 * 60_000
+                              },
+                              ...config.temporaryAllowlist
+                            ]
+                          },
+                          undefined,
+                          now
+                        )
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#3B82F6] text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                    Consenti 15m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onQuickAddRule('whitelist', testResult.normalizedDomain);
+                      setTestResult(
+                        evaluateDomain(testResult.normalizedDomain, {
+                          ...config,
+                          whitelist: [
+                            ...config.whitelist,
+                            {
+                              id: 'preview',
+                              host: testResult.normalizedDomain,
+                              addedAt: new Date().toISOString().slice(0, 10)
+                            }
+                          ]
+                        })
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full bg-[#C7DDFE] text-[#0B1528] cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Consenti sempre
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
@@ -709,8 +1748,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         )}
       </section>
 
-      {/* Live DNS / Proxy Traffic Log */}
+      {/* Live DNS / Proxy Traffic Log + Idea 01 Whitelist a Tempo */}
       <section
+        ref={trafficLogRef}
+        id="traffic-log-section"
         aria-label="Registro richieste DNS e Proxy"
         className="rounded-[26px] bg-white dark:bg-[#142646] overflow-hidden"
       >
@@ -721,7 +1762,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Registro traffico filtrato (OnePlus 15)
               </h2>
               <p className="mt-0.5 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-                Valutazione live con le sorgenti e le eccezioni configurate.
+                Valutazione live · Tocca Consenti su un dominio bloccato per sbloccarlo 15m, 1h, 4h o sempre.
               </p>
             </div>
 
@@ -746,6 +1787,122 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Active Temporary Whitelist Countdown Strip (Idea 01) */}
+          {activeTempAllows.length > 0 && (
+            <div
+              data-testid="active-temp-allows-panel"
+              className="rounded-[18px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                  <Clock className="w-4 h-4 text-[#3B82F6] shrink-0" aria-hidden="true" />
+                  <span>Sblocchi a tempo attivi ({activeTempAllows.length})</span>
+                </div>
+                <span className="text-[11px] text-[#52698A] dark:text-[#8CA8D4]">
+                  Ri-blocco automatico a scadenza
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {activeTempAllows.map((rule) => {
+                  const totalMs = Math.max(1000, rule.durationMinutes * 60_000);
+                  const remainingMs = Math.max(0, rule.expiresAtMs - nowMs);
+                  const progressPct = Math.max(2, Math.min(100, Math.round((remainingMs / totalMs) * 100)));
+                  return (
+                    <div
+                      key={rule.id}
+                      data-testid={`temp-allow-card-${rule.host}`}
+                      className="rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                            {rule.host}
+                          </p>
+                          <p className="font-mono tabular-nums text-[11px] text-[#2563EB] dark:text-[#93C5FD]">
+                            {formatRemainingDuration(rule.expiresAtMs, nowMs)} rimanenti
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTemporaryAllow(rule.host)}
+                          className="px-3 py-1 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[11px] font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+                        >
+                          Ri-blocca ora
+                        </button>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#0B1528] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#3B82F6] transition-all"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Quick Timed Whitelist Action Sheet for Selected Blocked Domain */}
+          {timedPickerDomain && (
+            <div
+              data-testid="timed-allow-picker-bar"
+              className="rounded-[18px] bg-[#E3EEFD] dark:bg-[#1E3764] p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+                  Gestisci{' '}
+                  <span className="font-mono text-[#2563EB] dark:text-[#C7DDFE]">
+                    {timedPickerDomain}
+                  </span>
+                </p>
+                <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+                  Scegli per quanto tempo consentire il dominio prima del ri-blocco automatico.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(
+                  [
+                    { mins: 15, label: 'Consenti 15 min' },
+                    { mins: 60, label: 'Consenti 1 ora' },
+                    { mins: 240, label: 'Consenti 4 ore' }
+                  ] as { mins: TemporaryAllowDurationMinutes; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.mins}
+                    type="button"
+                    onClick={() => {
+                      onAddTemporaryAllow(timedPickerDomain, opt.mins);
+                      setTimedPickerDomain(null);
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQuickAddRule('whitelist', timedPickerDomain);
+                    setTimedPickerDomain(null);
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Consenti sempre
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimedPickerDomain(null)}
+                  aria-label="Chiudi menu sblocco a tempo"
+                  className="p-1.5 rounded-full text-[#52698A] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="relative w-full sm:w-64">
@@ -859,11 +2016,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       {entry.verdict === 'blocked' ? (
                         <button
                           type="button"
-                          onClick={() => onQuickAddRule('whitelist', entry.domain)}
+                          onClick={() => setTimedPickerDomain(entry.domain)}
                           aria-label={`Consenti ${entry.domain}`}
                           className="text-xs font-semibold text-[#2563EB] dark:text-[#93C5FD] hover:underline cursor-pointer"
                         >
-                          Consenti
+                          Consenti ▾
+                        </button>
+                      ) : entry.verdict === 'allowed' &&
+                        activeTempAllows.some(
+                          (r) => normalizeDomain(r.host) === normalizeDomain(entry.domain)
+                        ) ? (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTemporaryAllow(entry.domain)}
+                          aria-label={`Ri-blocca ${entry.domain}`}
+                          className="text-xs font-semibold text-[#E11D48] dark:text-[#FDA4AF] hover:underline cursor-pointer"
+                        >
+                          Ri-blocca
                         </button>
                       ) : entry.verdict === 'allowed' ? (
                         <button

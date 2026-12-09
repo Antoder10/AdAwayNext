@@ -5,15 +5,22 @@ import { generatePacScript } from '../engine/filterEngine';
 import type {
   AdAwayConfig,
   ColorOsSettings,
+  ColorOsTelemetrySettings,
+  CosmeticFilterSettings,
   DnsBlockResponse,
-  UpstreamDnsId
+  UpstreamDnsId,
+  VpnCoexistenceSettings
 } from '../engine/types';
+import { PowerShieldPanels } from './PowerShieldPanels';
 
 interface ColorOsCompatViewProps {
   config: AdAwayConfig;
   onUpdateColorOs: (patch: Partial<ColorOsSettings>) => void;
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onChangeDnsBlockResponse: (mode: DnsBlockResponse) => void;
+  onUpdateVpnCoexistence: (patch: Partial<VpnCoexistenceSettings>) => void;
+  onUpdateCosmeticFilter: (patch: Partial<CosmeticFilterSettings>) => void;
+  onToggleColorOsTelemetryModule: (key: keyof ColorOsTelemetrySettings) => void;
   onDownloadPac: () => void;
   onNotify: (msg: string) => void;
 }
@@ -83,25 +90,25 @@ const ONEPLUS_SETUP_STEPS = [
     id: 'step-battery',
     title: 'Disattiva ottimizzazione batteria ColorOS 16',
     detail:
-      'Impostazioni > Batteria > Gestione batteria app > AdAway Next > attiva "Consenti attività in background" e "Consenti avvio automatico".'
+      'Impostazioni > Batteria > Gestione batteria app > NextShield > attiva "Consenti attività in background" e "Consenti avvio automatico".'
   },
   {
     id: 'step-recents',
-    title: 'Blocca AdAway Next nella schermata Recenti',
+    title: 'Blocca NextShield nella schermata Recenti',
     detail:
-      'Apri il selettore app recenti su OnePlus 15, tocca i tre puntini sopra AdAway Next e seleziona "Blocca" per impedire la pulizia RAM aggressiva.'
+      'Apri il selettore app recenti su OnePlus 15, tocca i tre puntini sopra NextShield e seleziona "Blocca" per impedire la pulizia RAM aggressiva.'
   },
   {
     id: 'step-alwayson',
     title: 'Abilita VPN sempre attiva (solo in modalità VPN Locale)',
     detail:
-      'Impostazioni > Connessione e condivisione > VPN > AdAway Next > attiva "VPN sempre attiva". Lascia disattivato "Blocca connessioni senza VPN" durante gli aggiornamenti.'
+      'Impostazioni > Connessione e condivisione > VPN > NextShield > attiva "VPN sempre attiva". Lascia disattivato "Blocca connessioni senza VPN" durante gli aggiornamenti.'
   },
   {
     id: 'step-proxy',
     title: 'Modalità Proxy Locale (se usi già WireGuard / ProtonVPN)',
     detail:
-      'Impostazioni > Wi-Fi > (i) sulla rete > Proxy > Manuale (127.0.0.1 e porta configurata) oppure Configurazione automatica con adaway-next.pac.'
+      'Impostazioni > Wi-Fi > (i) sulla rete > Proxy > Manuale (127.0.0.1 e porta configurata) oppure Configurazione automatica con nextshield.pac.'
   }
 ];
 
@@ -110,6 +117,9 @@ export const ColorOsCompatView: React.FC<ColorOsCompatViewProps> = ({
   onUpdateColorOs,
   onChangeUpstreamDns,
   onChangeDnsBlockResponse,
+  onUpdateVpnCoexistence,
+  onUpdateCosmeticFilter,
+  onToggleColorOsTelemetryModule,
   onDownloadPac,
   onNotify
 }) => {
@@ -142,15 +152,14 @@ export const ColorOsCompatView: React.FC<ColorOsCompatViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-          Compatibilità ColorOS 16 e Android 16 (API 36)
-        </h1>
-        <p className="mt-1 text-sm text-[#4B6384] dark:text-[#A3BBE0]">
-          Ottimizzazioni specifiche per OnePlus 15, gestione energetica Oplus e conformità rigorosa
-          alle API di sistema Android 16 senza permessi di root.
-        </p>
-      </div>
+      {/* Coesistenza VPN, Filtro Cosmetico Anti-Cookie & Scudo Telemetria ColorOS 16 */}
+      <PowerShieldPanels
+        config={config}
+        onUpdateVpnCoexistence={onUpdateVpnCoexistence}
+        onUpdateCosmeticFilter={onUpdateCosmeticFilter}
+        onToggleColorOsTelemetryModule={onToggleColorOsTelemetryModule}
+        onNotify={onNotify}
+      />
 
       {/* API 36 & ColorOS 16 Safeguards */}
       <section

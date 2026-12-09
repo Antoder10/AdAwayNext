@@ -133,7 +133,10 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
       </div>
 
       {/* App List Container */}
-      <div className="bg-white dark:bg-[#142646] rounded-[26px] p-4 sm:p-5 space-y-2.5">
+      <section
+        aria-label="Elenco applicazioni Split Tunnel"
+        className="bg-white dark:bg-[#142646] rounded-[26px] p-4 sm:p-5 space-y-2.5"
+      >
         {filteredApps.map((app) => (
           <div
             key={app.packageName}
@@ -141,9 +144,9 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
           >
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
                   {app.appName}
-                </h2>
+                </h3>
                 <span className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
                   · {app.category}
                   {app.recommendedBypass ? ' · Consigliato' : ''}
@@ -176,7 +179,7 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
             Nessuna applicazione corrisponde alla ricerca.
           </div>
         )}
-      </div>
+      </section>
 
       {/* Add Custom Package */}
       <form
@@ -184,9 +187,9 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
         noValidate
         className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
       >
-        <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+        <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
           Aggiungi pacchetto Android personalizzato
-        </h3>
+        </h2>
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-3">
             <label

@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, X } from 'lucide-react';
-import idea01StatsImg from '../assets/images/idea_01_stats_dashboard_1796731697379.jpg';
-import idea02ProfilesImg from '../assets/images/idea_02_profiles_categories_1796731701293.jpg';
-import idea03WifiAutoImg from '../assets/images/idea_03_wifi_automation_1796731704244.jpg';
-import idea04WidgetsNotifImg from '../assets/images/idea_04_widgets_notification_1796731706634.jpg';
-import idea05DnsPowerImg from '../assets/images/idea_05_dns_power_rules_1796731709775.jpg';
+import idea01VpnCoexistImg from '../assets/images/idea_vpn_coexistence_mode_1796835321478.jpg';
+import idea02BrokenSiteImg from '../assets/images/idea_broken_site_debugger_1796835322981.jpg';
+import idea03ListOptimizerImg from '../assets/images/idea_list_optimizer_ram_1796835324298.jpg';
+import idea04CookieShieldImg from '../assets/images/idea_cookie_cosmetic_shield_1796835348290.jpg';
+import idea05ColorOsShieldImg from '../assets/images/idea_coloros_telemetry_catalog_1796835327070.jpg';
 
 export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
 
@@ -16,6 +16,7 @@ export interface MockupProposalSpec {
   summary: string;
   highlights: string[];
   url: string;
+  implemented?: boolean;
 }
 
 export const NORDIC_SAPPHIRE_SWATCHES = ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#FB7185'];
@@ -24,72 +25,77 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
     id: 'idea01',
     code: '01',
-    name: 'Statistiche & Top Tracker',
-    styleTag: 'Grafico orario · % Blocco · MB risparmiati · Classifica tracker',
+    name: 'Coesistenza VPN (WireGuard, Tailscale & VPN Esterne)',
+    styleTag: 'Zero conflitto slot VPN Android · Fallback automatico Proxy :8118 o DNS Privato DoT',
     summary:
-      'Dashboard analitica integrata in stile Nordic Sapphire con selettore Oggi / 7 giorni / 30 giorni, grafico orario Consentiti vs Bloccati, metriche di traffico (% Blocco, MB risparmiati, latenza DoH) e classifica dei domini più bloccati con sblocco rapido 1-tap.',
+      'Su Android senza root puoi tenere attiva una sola VPN alla volta: quando accendi WireGuard, Tailscale, Proton o Mullvad, NextShield rileva la VPN esterna e passa automaticamente al Proxy Loopback (:8118 + PAC) o al DNS Privato Android 16, riattivando lo scudo locale appena chiudi la VPN.',
     highlights: [
-      'Grafico orario blu/corallo con filtro Oggi, 7 giorni e 30 giorni',
-      'KPI di impatto reale: % Blocco, MB risparmiati e latenza media DoH',
-      'Classifica Top Tracker con barre di peso e pulsante 1-tap Consenti'
+      'Rilevamento automatico di WireGuard, Tailscale, Proton VPN e Mullvad',
+      'Passaggio istantaneo a Proxy Loopback :8118 o DNS Privato DoT senza perdere il blocco',
+      'Ripristino automatico del tunnel VpnService NextShield alla chiusura della VPN esterna'
     ],
-    url: idea01StatsImg
+    url: idea01VpnCoexistImg,
+    implemented: true
   },
   {
     id: 'idea02',
     code: '02',
-    name: 'Profili Rapidi & Blocco Categorie',
-    styleTag: 'Standard · Massima Privacy · Focus programmabile · Famiglia',
+    name: 'Diagnostica "Sito Rotto?" & Sblocco Intelligente (Diff DNS 15s)',
+    styleTag: 'Finestra cattura 15s · Classifica probabili cause (Login/SSO/Pagamenti) · Prova & Salva',
     summary:
-      'Cambia livello di protezione con un solo tocco tra 4 profili preconfigurati (inclusa Modalità Focus con fascia oraria automatica) e interruttori dedicati per bloccare intere categorie: Telemetria OnePlus/ColorOS, Social, Pubblicità, Phishing/Malware, Crypto-miner e SafeSearch.',
+      'Quando un’app bancaria, un checkout o uno streaming non carica con liste aggressive, avvia una finestra di cattura di 15 secondi: NextShield isola solo i domini bloccati per quell’app, li ordina per probabilità di rottura (SSO, pagamenti, CDN) e ti permette di testarli e salvarli in Whitelist + coda Pi-hole in 1 tap.',
     highlights: [
-      '4 profili istantanei (Standard, Massima Privacy, Focus, Famiglia)',
-      'Interruttore dedicato per la telemetria OEM OnePlus / ColorOS',
-      'Blocco Social programmabile (es. TikTok/Instagram in orario lavoro)'
+      'Isola solo i domini bloccati negli ultimi 15 secondi per l’app in primo piano',
+      'Punteggio intelligente tra domini funzionali (SSO, Stripe, CDN) e tracker puri',
+      'Flusso Prova → Ha funzionato? → Salva in Whitelist + Pi-hole oppure Riblocca subito'
     ],
-    url: idea02ProfilesImg
+    url: idea02BrokenSiteImg,
+    implemented: true
   },
   {
     id: 'idea03',
     code: '03',
-    name: 'Automazione Wi-Fi di Casa (Pi-hole)',
-    styleTag: 'Pausa automatica su Wi-Fi fidati · Riattivazione 5G · Sync al rientro',
+    name: 'Ottimizzatore Liste: Duplicati, Conflitti & Impatto RAM',
+    styleTag: 'Deduplica tra HaGeZi/OISD/Pi-hole · Risparmio RAM reale · Risoluzione conflitti',
     summary:
-      'Riconosce automaticamente il Wi-Fi di casa dove hai già Pi-hole attivo: mette in pausa lo Scudo locale per risparmiare batteria e non fare doppio filtraggio, lo riattiva istantaneamente appena passi al 5G o a Wi-Fi esterni e sincronizza le liste dal Pi-hole al rientro.',
+      'Analizza tutte le sorgenti attive per mostrare quanta sovrapposizione esiste (es. OISD vs HaGeZi vs AdAway Default), compatta l’indice in memoria rimuovendo i domini duplicati per ridurre l’impronta RAM e segnala eventuali conflitti tra Blacklist e Whitelist.',
     highlights: [
-      'Lista reti Wi-Fi fidate con pausa automatica quando sei sotto Pi-hole',
-      'Riattivazione istantanea dello Scudo su 5G o Wi-Fi pubblici',
-      'Auto-sync silenzioso delle liste Pi-hole appena rientri in casa'
+      'Analisi sovrapposizione per singola lista con percentuale di domini unici vs duplicati',
+      'Compattazione indice in memoria con riduzione misurabile della RAM su OnePlus 15',
+      'Risoluzione automatica dei conflitti Blacklist vs Whitelist con report trasparente'
     ],
-    url: idea03WifiAutoImg
+    url: idea03ListOptimizerImg,
+    implemented: true
   },
   {
     id: 'idea04',
     code: '04',
-    name: 'Widget Home Screen & Notifica Interattiva',
-    styleTag: 'Widget 4×1 / 4×2 OnePlus 15 · Azioni rapide in tendina · Quick Tile',
+    name: 'Scudo Anti-Cookie GDPR & Filtro Cosmetico (Proxy :8118)',
+    styleTag: 'Rimozione popup cookie · Collasso spazi vuoti · Blocco "Apri in App" e auto-play',
     summary:
-      'Controlla NextShield senza mai aprire l’app: widget Nordic Sapphire 4×1 e 4×2 sulla Home di OnePlus 15 con contatore bloccati e pulsante pausa, più tasti rapidi Pausa 15m / Pausa 1h / Spegni direttamente nella notifica persistente e nel pannello Impostazioni Rapide.',
+      'Completa il blocco DNS eliminando ciò che il solo DNS non può toccare: nasconde i banner Cookie GDPR ripetitivi, collassa i riquadri bianchi lasciati dagli annunci bloccati e blocca i popup "Apri nell’app" tramite il motore cosmetico Proxy :8118 e liste dedicate.',
     highlights: [
-      'Widget Home 4×1 compatto e 4×2 con stato, contatore e pausa rapida',
-      'Azioni dirette in notifica: Pausa 15m, Pausa 1h e Spegni Scudo',
-      'Quick Tile dedicato nella tendina ColorOS 16 per pausa 1-tap'
+      'Interruttori separati per Cookie GDPR, spazi pubblicitari vuoti e popup Apri in App',
+      'Supporto liste Fanboy Annoyances, Cookie Shield EU ed EasyList IT',
+      'Contatore in tempo reale dei popup e degli elementi cosmetici rimossi'
     ],
-    url: idea04WidgetsNotifImg
+    url: idea04CookieShieldImg,
+    implemented: true
   },
   {
     id: 'idea05',
     code: '05',
-    name: 'Redirect LAN, Wildcard & Backup Completo',
-    styleTag: 'DNS locali (nas.casa) · Regole wildcard · Export .json · Test DoH',
+    name: 'Scudo Telemetria OnePlus 15 · Catalogo Moduli ColorOS 16',
+    styleTag: 'Moduli sistema OPPO/HeyTap granulari · Semaforo Sicuro/Protetto · OTA & 5G intatti',
     summary:
-      'Strumenti avanzati per power-user: reindirizzamenti DNS locali per la tua LAN (es. nas.casa → 192.168.1.50, pihole.lan → 192.168.1.10), regole wildcard (*.tracker.com), backup/ripristino completo in un unico file .json e test integrato di sicurezza DoH / IPv6.',
+      'Un pannello su misura per OnePlus 15 con ColorOS 16 che separa la telemetria di sistema in moduli sicuri attivabili uno per uno (HeyTap Analytics, App Market Ads, Global Search/Shelf, Crash Log OPPO) blindando invece in sola-lettura gli endpoint critici (OTA, Wallet NFC, VoLTE/5G).',
     highlights: [
-      'DNS Rewrites locali per accedere a NAS, Pi-hole e servizi LAN per nome',
-      'Gestione regole Wildcard e Whitelist con ricerca immediata',
-      'Export/Import completo .json e controllo sicurezza DNS/DoH/IPv6'
+      'Moduli ColorOS 16 dedicati con semaforo di sicurezza (Sicuro · Consigliato · Protetto)',
+      'Blocca pubblicità e tracciamento HeyTap, App Market, Global Search e Shelf',
+      'Protezione bloccata contro errori su Aggiornamenti OTA, Wallet NFC e VoLTE 5G'
     ],
-    url: idea05DnsPowerImg
+    url: idea05ColorOsShieldImg,
+    implemented: true
   }
 ];
 
@@ -122,10 +128,10 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#93B0D8]">
-            <span>NextShield · Palette attuale Nordic Sapphire</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#A3BBE0]">
+            <span>NextShield · Palette Nordic Sapphire</span>
             <span aria-hidden="true">·</span>
-            <span>5 Nuove Funzionalità Rootless</span>
+            <span>5 Moduli Rootless Attivi</span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
               {NORDIC_SAPPHIRE_SWATCHES.map((hex) => (
@@ -133,63 +139,65 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                   key={hex}
                   title={hex}
                   style={{ backgroundColor: hex }}
-                  className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block"
+                  className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25 inline-block"
                 />
               ))}
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-            5 Nuove Idee per NextShield (Nordic Sapphire)
+          <h1 className="text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
+            Galleria Funzioni NextShield (Nordic Sapphire)
           </h1>
-          <p className="text-xs sm:text-sm text-[#475D7C] dark:text-[#9FB4D1]">
-            Cinque funzionalità ad alto impatto progettate per <strong>Android 16 / OnePlus 15</strong>{' '}
-            senza root, già coerenti con il Layout 01 e i colori attuali dell’app.
+          <p className="text-sm text-[#4B6384] dark:text-[#A3BBE0]">
+            Tutte e cinque le funzioni rootless per <strong>Android 16 / OnePlus 15</strong> sono
+            già integrate nella Console Live e nel progetto Kotlin.
           </p>
         </div>
 
         <button
           type="button"
           onClick={onOpenLiveConsole}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C6D4E8] dark:border-[#243B61] bg-white dark:bg-[#12213D] text-[#0F1C2E] dark:text-[#F1F5F9] hover:bg-[#EDF3FB] dark:hover:bg-[#192C50] whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white whitespace-nowrap shrink-0 cursor-pointer transition-colors"
         >
-          <span>Console Live</span>
+          <span>Apri Console Live</span>
           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Large Featured Preview of Selected Proposal */}
+      {/* Large Featured Preview of Selected Module */}
       <section
-        aria-label={`Idea selezionata ${activeProposal.name}`}
-        className="bg-[#0B1528] border border-[#3B82F6]/60 rounded-2xl overflow-hidden text-[#F1F5F9]"
+        aria-label={`Modulo selezionato ${activeProposal.name}`}
+        className="bg-white dark:bg-[#142646] rounded-[26px] overflow-hidden"
       >
-        <div className="p-4 sm:p-5 border-b border-[#22375C] flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <p className="text-[11px] font-mono text-[#60A5FA]">
-              Idea {activeProposal.code} / 05 · {activeProposal.styleTag}
+        <div className="p-5 sm:p-6 pb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-xs font-mono text-[#2563EB] dark:text-[#93C5FD]">
+              Modulo {activeProposal.code} / 05 · {activeProposal.styleTag}
             </p>
-            <h2 className="text-lg font-semibold text-white">{activeProposal.name}</h2>
+            <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+              {activeProposal.name}
+            </h2>
           </div>
 
           <button
             type="button"
             onClick={() => setZoomedProposal(activeProposal)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#192C50] hover:bg-[#233D6E] border border-[#2A4370] text-white whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full bg-[#E3ECF9] dark:bg-[#1E3764] hover:bg-[#D5E4FA] dark:hover:bg-[#27467C] text-[#0F1C2E] dark:text-[#F1F5F9] whitespace-nowrap cursor-pointer transition-colors"
           >
             <Expand className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Ingrandisci</span>
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4">
+        <div className="px-5 sm:px-6 pb-6 space-y-4">
           <button
             type="button"
             onClick={() => setZoomedProposal(activeProposal)}
-            className="w-full block rounded-xl overflow-hidden border border-[#243B61] bg-[#070E1C] cursor-zoom-in"
+            className="w-full block rounded-[20px] overflow-hidden bg-[#0B1528] cursor-zoom-in"
           >
             {!failedUrls[activeProposal.url] ? (
               <img
                 src={activeProposal.url}
-                alt={`Idea ${activeProposal.code} — ${activeProposal.name}`}
+                alt={`Modulo ${activeProposal.code} — ${activeProposal.name}`}
                 referrerPolicy="no-referrer"
                 onError={() =>
                   setFailedUrls((prev) => ({ ...prev, [activeProposal.url]: true }))
@@ -203,18 +211,18 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             )}
           </button>
 
-          <p className="text-xs sm:text-sm text-[#B8CCE8] leading-relaxed">
+          <p className="text-xs sm:text-sm text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
             {activeProposal.summary}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {activeProposal.highlights.map((item) => (
               <div
                 key={item}
-                className="px-3 py-2.5 rounded-xl bg-[#12213D] border border-[#22375C] text-xs text-[#DCE8F8] flex items-start gap-2"
+                className="px-3.5 py-3 rounded-[18px] bg-[#F0F5FC] dark:bg-[#0E1B33] text-xs text-[#0F1C2E] dark:text-[#DCE8F8] flex items-start gap-2"
               >
                 <CheckCircle2
-                  className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5"
+                  className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <span>{item}</span>
@@ -224,10 +232,10 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
         </div>
       </section>
 
-      {/* All 5 Feature Ideas Grid */}
+      {/* All 5 Feature Modules Grid */}
       <div
         role="radiogroup"
-        aria-label="Confronta tutte e 5 le nuove idee Nordic Sapphire per NextShield"
+        aria-label="Confronta tutti e 5 i moduli Nordic Sapphire di NextShield"
         className="grid grid-cols-1 lg:grid-cols-2 gap-4"
       >
         {SAPPHIRE_UI_PROPOSALS.map((proposal) => {
@@ -235,10 +243,8 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           return (
             <div
               key={proposal.id}
-              className={`rounded-2xl border overflow-hidden flex flex-col bg-[#0B1528] transition-colors ${
-                isSelected
-                  ? 'border-[#3B82F6] ring-1 ring-[#3B82F6]/60'
-                  : 'border-[#22375C] hover:border-[#3B82F6]/60'
+              className={`rounded-[26px] overflow-hidden flex flex-col bg-white dark:bg-[#142646] transition-colors ${
+                isSelected ? 'ring-2 ring-[#3B82F6]' : ''
               }`}
             >
               <button
@@ -248,60 +254,69 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                 onClick={() => handleChoose(proposal)}
                 className="text-left flex-1 flex flex-col cursor-pointer"
               >
-                <div className="px-4 py-3 bg-[#12213D] border-b border-[#22375C] flex items-start justify-between gap-2 w-full">
+                <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-2 w-full">
                   <div className="min-w-0">
-                    <span className="font-mono text-[11px] text-[#60A5FA]">
-                      Idea {proposal.code}
-                    </span>
-                    <h3 className="text-sm font-semibold text-white leading-snug mt-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD]">
+                        Modulo {proposal.code}
+                      </span>
+                      {proposal.implemented && (
+                        <span className="text-[10.5px] font-semibold text-[#047857] dark:text-[#6EE7B7]">
+                          · Attivo
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] leading-snug mt-0.5">
                       {proposal.name}
                     </h3>
-                    <p className="text-[11px] text-[#93A9C8] mt-0.5 leading-snug">
+                    <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] mt-0.5 leading-snug">
                       {proposal.styleTag}
                     </p>
                   </div>
                   {isSelected && (
                     <CheckCircle2
-                      className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5"
+                      className="w-4 h-4 text-[#3B82F6] dark:text-[#60A5FA] shrink-0 mt-0.5"
                       aria-hidden="true"
                     />
                   )}
                 </div>
 
-                <div className="p-3 bg-[#081020] w-full">
+                <div className="px-4 pb-3 w-full">
                   {!failedUrls[proposal.url] ? (
                     <img
                       src={proposal.url}
-                      alt={`Idea ${proposal.code} — ${proposal.name}`}
+                      alt={`Modulo ${proposal.code} — ${proposal.name}`}
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedUrls((prev) => ({ ...prev, [proposal.url]: true }))
                       }
-                      className="w-full aspect-[4/3] object-cover rounded-xl border border-[#243B61]"
+                      className="w-full aspect-[4/3] object-cover rounded-[18px] bg-[#0B1528]"
                     />
                   ) : (
-                    <div className="w-full aspect-[4/3] flex items-center justify-center text-xs text-[#93A9C8] bg-[#0B1528] rounded-xl">
+                    <div className="w-full aspect-[4/3] flex items-center justify-center text-xs text-[#93A9C8] bg-[#0B1528] rounded-[18px]">
                       {proposal.name}
                     </div>
                   )}
                 </div>
               </button>
 
-              <div className="px-4 py-2.5 bg-[#12213D] border-t border-[#22375C] flex items-center justify-between gap-2">
+              <div className="px-5 py-3 bg-[#F0F5FC] dark:bg-[#0E1B33] flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => handleChoose(proposal)}
-                  className={`text-xs font-medium cursor-pointer ${
-                    isSelected ? 'text-[#93C5FD]' : 'text-[#60A5FA] hover:text-white'
+                  className={`text-xs font-semibold cursor-pointer ${
+                    isSelected
+                      ? 'text-[#2563EB] dark:text-[#93C5FD]'
+                      : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                   }`}
                 >
-                  {isSelected ? 'Selezionata in alto' : 'Esplora idea'}
+                  {isSelected ? 'Selezionato in alto' : 'Seleziona anteprima'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoomedProposal(proposal)}
-                  aria-label={`Ingrandisci Idea ${proposal.code} ${proposal.name}`}
-                  className="inline-flex items-center gap-1 text-xs text-[#9FB4D1] hover:text-white cursor-pointer"
+                  aria-label={`Ingrandisci Modulo ${proposal.code} ${proposal.name}`}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white dark:bg-[#142646] text-xs font-medium text-[#4B6384] dark:text-[#C7DDFE] hover:text-[#0F1C2E] dark:hover:text-white cursor-pointer"
                 >
                   <Expand className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Zoom</span>
@@ -322,16 +337,16 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           onClick={() => setZoomedProposal(null)}
         >
           <div
-            className="max-w-5xl w-full bg-[#0B1528] border border-[#2A4370] rounded-2xl overflow-hidden"
+            className="max-w-5xl w-full bg-[#142646] rounded-[26px] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-[#22375C] flex items-center justify-between gap-3 text-xs text-white">
+            <div className="px-5 py-4 border-b border-[#22375C] flex items-center justify-between gap-3 text-xs text-white">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono text-[#60A5FA] shrink-0">
-                  Idea {zoomedProposal.code}
+                <span className="font-mono text-[#93C5FD] shrink-0">
+                  Modulo {zoomedProposal.code}
                 </span>
                 <span className="font-semibold truncate">{zoomedProposal.name}</span>
-                <span className="text-[#93A9C8] hidden sm:inline truncate">
+                <span className="text-[#A3BBE0] hidden sm:inline truncate">
                   · {zoomedProposal.styleTag}
                 </span>
               </div>
@@ -339,20 +354,20 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                 type="button"
                 onClick={() => setZoomedProposal(null)}
                 aria-label="Chiudi anteprima ingrandita"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#192C50] hover:bg-[#243F70] cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1E3764] hover:bg-[#27467C] font-semibold cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Chiudi</span>
               </button>
             </div>
-            <div className="p-4 flex flex-col items-center gap-3 max-h-[86vh] overflow-auto">
+            <div className="p-5 flex flex-col items-center gap-3 max-h-[86vh] overflow-auto bg-[#0B1528]">
               <img
                 src={zoomedProposal.url}
-                alt={`Idea ${zoomedProposal.code} — ${zoomedProposal.name}`}
+                alt={`Modulo ${zoomedProposal.code} — ${zoomedProposal.name}`}
                 referrerPolicy="no-referrer"
-                className="max-h-[72vh] w-auto max-w-full rounded-xl border border-[#2A4370]"
+                className="max-h-[72vh] w-auto max-w-full rounded-[20px]"
               />
-              <p className="text-xs text-[#B8CCE8] text-center max-w-2xl">
+              <p className="text-xs text-[#C7DDFE] text-center max-w-2xl">
                 {zoomedProposal.summary}
               </p>
             </div>

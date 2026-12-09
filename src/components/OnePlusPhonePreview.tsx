@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   BatteryCharging,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   FileText,
   Home,
@@ -18,11 +20,27 @@ import {
   Wifi
 } from 'lucide-react';
 import { SAVED_WIFI_NETWORKS, UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
-import { getActiveRuleCount } from '../engine/filterEngine';
+import {
+  formatRemainingDuration,
+  getActiveRuleCount,
+  getActiveTemporaryAllows,
+  normalizeDomain
+} from '../engine/filterEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
+import { computeWeeklyPrivacyReport } from '../engine/nextGenShieldEngine';
+import {
+  analyzeListOptimization,
+  countBlockedColorOsModules,
+  evaluateVpnCoexistence
+} from '../engine/powerShieldEngine';
+import { runDnsProtectionSuite } from '../engine/protectionTestEngine';
+import { computeBatteryEfficiencyMetrics } from '../engine/remoteAndBatteryEngine';
 import type {
   AdAwayConfig,
   EngineMode,
+  PiHoleRemoteMaintenanceAction,
+  PiHoleRemotePauseMinutes,
+  TemporaryAllowDurationMinutes,
   TrafficLogEntry,
   UpstreamDnsId,
   WifiAutomationSettings
@@ -46,13 +64,21 @@ interface OnePlusPhonePreviewProps {
   onToggleAppBypass: (packageName: string) => void;
   onTogglePiHoleAutoSync: () => void;
   onSyncFromPiHoleNow: () => void;
+  onPushToPiHoleNow: () => void;
+  onPausePiHoleRemote: (minutes: PiHoleRemotePauseMinutes) => void;
+  onResumePiHoleRemote: () => void;
+  onPiHoleRemoteMaintenance: (action: PiHoleRemoteMaintenanceAction) => void;
+  onToggleUltraBatterySaver: () => void;
   onQuickAddRule: (list: 'blacklist' | 'whitelist', domain: string) => void;
+  onAddTemporaryAllow: (domain: string, durationMinutes: TemporaryAllowDurationMinutes) => void;
+  onRemoveTemporaryAllow: (domain: string) => void;
   onClearLogs: () => void;
   onOpenSettingsTab: (tab: SettingsSubTab) => void;
   onOpenSection: (section: 'overview' | 'lists' | 'apps') => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onExportFullBackup: () => void;
+  onCompactListIndex: () => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -80,20 +106,34 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onToggleAppBypass,
   onTogglePiHoleAutoSync,
   onSyncFromPiHoleNow,
+  onPushToPiHoleNow,
+  onPausePiHoleRemote,
+  onResumePiHoleRemote,
+  onPiHoleRemoteMaintenance,
+  onToggleUltraBatterySaver,
   onQuickAddRule,
+  onAddTemporaryAllow,
+  onRemoveTemporaryAllow,
   onClearLogs,
   onOpenSettingsTab,
   onOpenSection,
   onUpdateWifiAutomation,
   onChangeUpstreamDns,
-  onExportFullBackup
+  onExportFullBackup,
+  onCompactListIndex
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
   const [logSubTab, setLogSubTab] = useState<'live' | 'stats'>('live');
+  const [statsMode, setStatsMode] = useState<'domains' | 'apps'>('domains');
+  const [phoneSelectedAppPkg, setPhoneSelectedAppPkg] = useState<string | null>(null);
+  const [phoneTempSheetDomain, setPhoneTempSheetDomain] = useState<string | null>(null);
+  const [phoneDnsTestOpen, setPhoneDnsTestOpen] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [listsSubTab, setListsSubTab] = useState<'sources' | 'wildcard'>('sources');
   const [phoneWifiPickerOpen, setPhoneWifiPickerOpen] = useState(false);
   const [updatingLists, setUpdatingLists] = useState(false);
+  const phoneProtectionSuite = useMemo(() => runDnsProtectionSuite(config), [config]);
 
   // Interactive multi-duration pause timer state (Layout 01)
   const [pauseMinutes, setPauseMinutes] = useState<number>(0);
@@ -104,6 +144,18 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   // Dedicated Registro DNS tab state (Layout 01)
   const [logSearch, setLogSearch] = useState<string>('');
   const [logFilter, setLogFilter] = useState<'all' | 'blocked' | 'allowed'>('all');
+
+  useEffect(() => {
+    if (config.temporaryAllowlist.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [config.temporaryAllowlist.length]);
+
+  const activePhoneTempAllows = useMemo(
+    () => getActiveTemporaryAllows(config, nowMs),
+    [config, nowMs]
+  );
 
   useEffect(() => {
     if (!config.protectionEnabled) {
@@ -161,7 +213,13 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
       const isBlocked = entry.verdict === 'blocked';
       if (logFilter === 'blocked' && !isBlocked) return false;
       if (logFilter === 'allowed' && isBlocked) return false;
-      if (q && !entry.domain.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !entry.domain.toLowerCase().includes(q) &&
+        !entry.appName.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [logs, logSearch, logFilter]);
@@ -183,10 +241,17 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   }, [activeRuleCount]);
 
   const wifiState = useMemo(() => evaluateWifiAutomationState(config), [config]);
-  const phoneStats = useMemo(() => computeProtectionStats(logs, 'today'), [logs]);
+  const vpnCoexistStatus = useMemo(() => evaluateVpnCoexistence(config), [config]);
+  const listOptReport = useMemo(() => analyzeListOptimization(config), [config]);
+  const colorOsBlockedCount = useMemo(() => countBlockedColorOsModules(config), [config]);
+  const phoneStats = useMemo(() => computeProtectionStats(logs, 'today', config), [logs, config]);
   const maxPhoneBucket = useMemo(
     () => Math.max(1, ...phoneStats.buckets.map((b) => b.allowed + b.blocked)),
     [phoneStats]
+  );
+  const selectedPhoneNoisyApp = useMemo(
+    () => phoneStats.noisyApps.find((a) => a.packageName === phoneSelectedAppPkg) ?? null,
+    [phoneStats.noisyApps, phoneSelectedAppPkg]
   );
 
   const handlePhoneUpdateLists = () => {
@@ -213,7 +278,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
             OnePlus 15 · ColorOS 16
           </span>
           <span className="font-mono text-[10px] text-[#52698A] dark:text-[#8EB0DF] shrink-0">
-            Layout 01 · API 36
+            Android 16 · API 36
           </span>
         </div>
 
@@ -398,6 +463,29 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </div>
                         )}
 
+                      {vpnCoexistStatus.externalVpnActive && (
+                        <div
+                          data-testid="phone-vpn-coexistence-banner"
+                          className="rounded-[14px] bg-[#0E1B33] p-2.5 flex items-center justify-between gap-2 ring-1 ring-[#3B82F6]/40"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[9.5px] font-semibold text-[#6EE7B7] truncate">
+                              {vpnCoexistStatus.badgeText}
+                            </p>
+                            <p className="text-[8.5px] text-[#A3BBE0] truncate">
+                              {vpnCoexistStatus.effectiveModeLabel}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSettingsTab('coloros')}
+                            className="px-2 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[8.5px] font-semibold shrink-0 cursor-pointer"
+                          >
+                            Gestisci
+                          </button>
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
                         <button
                           type="button"
@@ -539,10 +627,130 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       )}
                     </div>
 
+                    {/* Compact Battery Efficiency + Ultra-Saver Card (Idea 03) */}
+                    {(() => {
+                      const phoneBattery = computeBatteryEfficiencyMetrics(config, logs);
+                      return (
+                        <div
+                          data-testid="phone-battery-card"
+                          className="rounded-[20px] bg-[#142646] p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-white">
+                              Batteria · {phoneBattery.estimatedDailyDrainPercent.toFixed(1).replace('.', ',')}%/g
+                            </p>
+                            <p className="text-[9.5px] text-[#6EE7B7]">
+                              Cache Hit {phoneBattery.cacheHitRatePercent}% · TTL {phoneBattery.activeCacheTtlSeconds}s
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="phone-ultra-saver-toggle"
+                            onClick={onToggleUltraBatterySaver}
+                            className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                              config.batteryOptimization.ultraSaverEnabled
+                                ? 'bg-[#34D399] text-[#0B1528]'
+                                : 'bg-[#0E1B33] border border-[#2D4B82] text-[#C7DDFE]'
+                            }`}
+                          >
+                            {config.batteryOptimization.ultraSaverEnabled ? 'Ultra ON' : 'Ultra OFF'}
+                          </button>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Compact Weekly Privacy Report + DoQ Pill (Ideas 02 & 05) */}
+                    {(() => {
+                      const phoneWeekly = computeWeeklyPrivacyReport(config, logs);
+                      return (
+                        <button
+                          type="button"
+                          data-testid="phone-weekly-report-card"
+                          onClick={() => onOpenSection('overview')}
+                          className="w-full rounded-[20px] bg-[#142646] hover:bg-[#1A315A] p-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-white">
+                              Report 7g · {phoneWeekly.totalBlockedWeek.toLocaleString('it-IT')} tracker
+                            </p>
+                            <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                              {phoneWeekly.saved5gMegabytes.toFixed(0)} MB 5G · +{phoneWeekly.savedBatteryMinutes}m · {config.upstreamBenchmark.protocol.toUpperCase()}
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[9.5px] font-bold shrink-0">
+                            {phoneWeekly.weekOverWeekDeltaPercent}%
+                          </span>
+                        </button>
+                      );
+                    })()}
+
+                    {/* Compact DNS Protection Test launcher + inline report (Idea 03) */}
+                    <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                      <button
+                        type="button"
+                        data-testid="phone-open-dns-test-btn"
+                        onClick={() => setPhoneDnsTestOpen((prev) => !prev)}
+                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-white">
+                            Test Protezione DNS
+                          </p>
+                          <p className="text-[9.5px] text-[#A3BBE0]">
+                            {phoneProtectionSuite.blockedCount}/{phoneProtectionSuite.totalCount} sonde bloccate
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] font-mono text-[10.5px] font-bold shrink-0">
+                          {phoneProtectionSuite.score}%
+                        </span>
+                      </button>
+
+                      {phoneDnsTestOpen && (
+                        <div className="pt-1.5 border-t border-[#1E3764] space-y-1.5">
+                          {phoneProtectionSuite.categories.map((cat) => (
+                            <div key={cat.id} className="space-y-0.5">
+                              <div className="flex items-center justify-between text-[9.5px] text-[#C7DDFE]">
+                                <span>{cat.label}</span>
+                                <span className="font-mono">
+                                  {cat.blockedCount}/{cat.totalCount}
+                                </span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-[#0E1B33] overflow-hidden">
+                                <div
+                                  className={cat.percent === 100 ? 'h-full bg-[#10B981]' : 'h-full bg-[#3B82F6]'}
+                                  style={{ width: `${cat.percent}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                          {phoneProtectionSuite.recommendations[0] && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const rec = phoneProtectionSuite.recommendations[0];
+                                if (rec.actionType === 'enable_source' && rec.sourceId) {
+                                  onToggleSource(rec.sourceId);
+                                } else if (rec.actionType === 'enable_protection') {
+                                  onToggleProtection();
+                                } else if (rec.actionType === 'block_domain' && rec.domain) {
+                                  onQuickAddRule('blacklist', rec.domain);
+                                }
+                              }}
+                              className="w-full mt-1 py-1.5 px-2.5 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-semibold cursor-pointer"
+                            >
+                              {phoneProtectionSuite.recommendations[0].title}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     {/* Compact Pi-hole / Auto-Update strip + Split Tunnel */}
                     <div className="rounded-[16px] bg-[#142646] px-3 py-2 text-[9.5px] text-[#A3BBE0] truncate">
-                      Pi-hole {config.piHoleSync.enabled ? 'sincronizzato' : 'manuale'} · Auto-update
-                      liste attivo
+                      Pi-hole {config.piHoleSync.enabled ? 'sincronizzato' : 'manuale'} ·{' '}
+                      {config.piHoleSync.pendingOutboundChanges.length > 0
+                        ? `${config.piHoleSync.pendingOutboundChanges.length} modifiche da inviare`
+                        : 'Auto-update liste attivo'}
                     </div>
 
                     <div className="rounded-[22px] bg-[#142646] p-3 space-y-2">
@@ -645,102 +853,318 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
 
                     {logSubTab === 'stats' ? (
                       <div className="space-y-2.5" data-testid="phone-stats-view">
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
-                            <p className="font-mono text-[12px] font-bold text-[#FB7185] tabular-nums">
-                              {phoneStats.blockRatePercent}%
-                            </p>
-                            <p className="text-[9px] text-[#A3BBE0]">Blocco</p>
-                          </div>
-                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
-                            <p className="font-mono text-[12px] font-bold text-[#93C5FD] tabular-nums">
-                              {phoneStats.savedMegabytes} MB
-                            </p>
-                            <p className="text-[9px] text-[#A3BBE0]">Risparmio</p>
-                          </div>
-                          <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
-                            <p className="font-mono text-[12px] font-bold text-white tabular-nums">
-                              {phoneStats.avgDohLatencyMs} ms
-                            </p>
-                            <p className="text-[9px] text-[#A3BBE0]">DoH</p>
-                          </div>
+                        <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStatsMode('domains');
+                              setPhoneSelectedAppPkg(null);
+                            }}
+                            className={`py-1 rounded-full text-[9px] font-semibold cursor-pointer ${
+                              statsMode === 'domains'
+                                ? 'bg-[#1E3764] text-[#C7DDFE]'
+                                : 'text-[#8EA9D4] hover:text-white'
+                            }`}
+                          >
+                            Top Domini
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="phone-stats-noisy-apps-tab"
+                            onClick={() => setStatsMode('apps')}
+                            className={`py-1 rounded-full text-[9px] font-semibold cursor-pointer ${
+                              statsMode === 'apps'
+                                ? 'bg-[#1E3764] text-[#C7DDFE]'
+                                : 'text-[#8EA9D4] hover:text-white'
+                            }`}
+                          >
+                            App rumorose
+                          </button>
                         </div>
 
-                        <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10.5px] font-semibold text-white">
-                              Attività oraria
-                            </span>
-                            <span className="text-[9px] font-mono text-[#A3BBE0]">
-                              Picco {phoneStats.peakLabel}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-12 gap-1 items-end h-20 pt-1">
-                            {phoneStats.buckets.map((bucket) => {
-                              const total = bucket.allowed + bucket.blocked;
-                              const barHeight = Math.max(
-                                10,
-                                Math.round((total / maxPhoneBucket) * 100)
-                              );
-                              const blockedPct =
-                                total > 0 ? Math.round((bucket.blocked / total) * 100) : 0;
-                              return (
-                                <div
-                                  key={bucket.label}
-                                  className="flex flex-col items-center justify-end h-full gap-1"
-                                >
+                        {statsMode === 'apps' ? (
+                          selectedPhoneNoisyApp ? (
+                            <div className="rounded-[20px] bg-[#142646] p-3 space-y-2.5">
+                              <button
+                                type="button"
+                                onClick={() => setPhoneSelectedAppPkg(null)}
+                                className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-[#93C5FD] cursor-pointer"
+                              >
+                                <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                                <span>Tutte le app</span>
+                              </button>
+                              <div>
+                                <p className="text-[11.5px] font-semibold text-white truncate">
+                                  {selectedPhoneNoisyApp.appName}
+                                </p>
+                                <p className="text-[9px] font-mono text-[#FDA4AF]">
+                                  {selectedPhoneNoisyApp.blockedCount} bloccati (
+                                  {selectedPhoneNoisyApp.sharePercent}%)
+                                </p>
+                              </div>
+                              <div className="space-y-1.5">
+                                {selectedPhoneNoisyApp.topBlockedDomains.slice(0, 3).map((d) => (
                                   <div
-                                    className="w-full rounded-t-[4px] overflow-hidden flex flex-col justify-end bg-[#0E1B33]"
-                                    style={{ height: `${barHeight}%` }}
+                                    key={d.domain}
+                                    className="rounded-[12px] bg-[#0E1B33] px-2.5 py-1.5 flex items-center justify-between gap-1.5"
                                   >
+                                    <span className="text-[9px] font-mono text-white truncate">
+                                      {d.domain}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onAddTemporaryAllow(d.domain, 15)}
+                                      className="px-1.5 py-0.5 rounded-full bg-[#3B82F6] text-white text-[8px] font-semibold shrink-0 cursor-pointer"
+                                    >
+                                      15m
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="space-y-1.5 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLogSearch(selectedPhoneNoisyApp.appName);
+                                    setLogFilter('all');
+                                    setLogSubTab('live');
+                                  }}
+                                  className="w-full py-1.5 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-semibold cursor-pointer"
+                                >
+                                  Filtra nel Registro DNS
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleAppBypass(selectedPhoneNoisyApp.packageName)}
+                                  className="w-full py-1.5 rounded-full bg-[#0E1B33] border border-[#2D4B82] text-[#C7DDFE] text-[9.5px] font-semibold cursor-pointer"
+                                >
+                                  {selectedPhoneNoisyApp.bypassed
+                                    ? 'Ripristina protezione'
+                                    : 'Escludi con Split Tunnel'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                              <span className="text-[10.5px] font-semibold text-white block">
+                                App più rumorose
+                              </span>
+                              {phoneStats.noisyApps.slice(0, 5).map((app) => (
+                                <button
+                                  key={app.packageName}
+                                  type="button"
+                                  onClick={() => setPhoneSelectedAppPkg(app.packageName)}
+                                  className="w-full text-left rounded-[12px] bg-[#0E1B33] hover:bg-[#1A2F57] px-2.5 py-2 space-y-1 cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[10px] font-medium text-white truncate">
+                                      {app.appName}
+                                    </span>
+                                    <span className="text-[9.5px] font-mono text-[#FDA4AF] shrink-0">
+                                      {app.blockedCount} ({app.sharePercent}%)
+                                    </span>
+                                  </div>
+                                  <div className="h-1 rounded-full bg-[#0B1528] overflow-hidden flex">
                                     <div
-                                      className="w-full bg-[#FB7185]"
-                                      style={{ height: `${blockedPct}%` }}
+                                      className="h-full bg-[#FB7185]"
+                                      style={{ width: `${Math.round(app.barPercent * 0.55)}%` }}
                                     />
                                     <div
-                                      className="w-full bg-[#3B82F6]"
-                                      style={{ height: `${100 - blockedPct}%` }}
+                                      className="h-full bg-[#3B82F6]"
+                                      style={{ width: `${Math.round(app.barPercent * 0.45)}%` }}
                                     />
                                   </div>
-                                  <span className="text-[7.5px] font-mono text-[#8EA9D4]">
-                                    {bucket.label}
-                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                                <p className="font-mono text-[12px] font-bold text-[#FB7185] tabular-nums">
+                                  {phoneStats.blockRatePercent}%
+                                </p>
+                                <p className="text-[9px] text-[#A3BBE0]">Blocco</p>
+                              </div>
+                              <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                                <p className="font-mono text-[12px] font-bold text-[#93C5FD] tabular-nums">
+                                  {phoneStats.savedMegabytes} MB
+                                </p>
+                                <p className="text-[9px] text-[#A3BBE0]">Risparmio</p>
+                              </div>
+                              <div className="rounded-[16px] bg-[#142646] py-2 px-1 text-center">
+                                <p className="font-mono text-[12px] font-bold text-white tabular-nums">
+                                  {phoneStats.avgDohLatencyMs} ms
+                                </p>
+                                <p className="text-[9px] text-[#A3BBE0]">DoH</p>
+                              </div>
+                            </div>
+
+                            <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10.5px] font-semibold text-white">
+                                  Attività oraria
+                                </span>
+                                <span className="text-[9px] font-mono text-[#A3BBE0]">
+                                  Picco {phoneStats.peakLabel}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-12 gap-1 items-end h-20 pt-1">
+                                {phoneStats.buckets.map((bucket) => {
+                                  const total = bucket.allowed + bucket.blocked;
+                                  const barHeight = Math.max(
+                                    10,
+                                    Math.round((total / maxPhoneBucket) * 100)
+                                  );
+                                  const blockedPct =
+                                    total > 0 ? Math.round((bucket.blocked / total) * 100) : 0;
+                                  return (
+                                    <div
+                                      key={bucket.label}
+                                      className="flex flex-col items-center justify-end h-full gap-1"
+                                    >
+                                      <div
+                                        className="w-full rounded-t-[4px] overflow-hidden flex flex-col justify-end bg-[#0E1B33]"
+                                        style={{ height: `${barHeight}%` }}
+                                      >
+                                        <div
+                                          className="w-full bg-[#FB7185]"
+                                          style={{ height: `${blockedPct}%` }}
+                                        />
+                                        <div
+                                          className="w-full bg-[#3B82F6]"
+                                          style={{ height: `${100 - blockedPct}%` }}
+                                        />
+                                      </div>
+                                      <span className="text-[7.5px] font-mono text-[#8EA9D4]">
+                                        {bucket.label}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                              <span className="text-[10.5px] font-semibold text-white block">
+                                Top Tracker Bloccati
+                              </span>
+                              {phoneStats.topTrackers.slice(0, 4).map((tracker) => (
+                                <div key={tracker.domain} className="space-y-1">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[9.5px] font-mono text-white truncate">
+                                      {tracker.domain}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onAddTemporaryAllow(tracker.domain, 15)}
+                                      className="px-1.5 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[8.5px] font-semibold shrink-0 cursor-pointer"
+                                    >
+                                      15m
+                                    </button>
+                                  </div>
+                                  <div className="h-1 rounded-full bg-[#0E1B33] overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#FB7185] rounded-full"
+                                      style={{ width: `${tracker.sharePercent}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {activePhoneTempAllows.length > 0 && (
+                          <div className="rounded-[18px] bg-[#142646] p-2.5 space-y-2 border border-[#3B82F6]/40">
+                            <div className="flex items-center gap-1.5 text-[9.5px] font-semibold text-[#C7DDFE]">
+                              <Clock className="w-3 h-3 text-[#60A5FA] shrink-0" aria-hidden="true" />
+                              <span>Sblocchi a tempo ({activePhoneTempAllows.length})</span>
+                            </div>
+                            {activePhoneTempAllows.slice(0, 3).map((rule) => {
+                              const totalMs = Math.max(1000, rule.durationMinutes * 60_000);
+                              const pct = Math.max(
+                                4,
+                                Math.min(100, Math.round(((rule.expiresAtMs - nowMs) / totalMs) * 100))
+                              );
+                              return (
+                                <div key={rule.id} className="rounded-[12px] bg-[#0E1B33] p-2 space-y-1">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[9.5px] font-mono text-white truncate">
+                                      {rule.host}
+                                    </span>
+                                    <span className="text-[9px] font-mono tabular-nums text-[#93C5FD] shrink-0">
+                                      {formatRemainingDuration(rule.expiresAtMs, nowMs)}
+                                    </span>
+                                  </div>
+                                  <div className="h-1 rounded-full bg-[#0B1528] overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#3B82F6]"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onRemoveTemporaryAllow(rule.host)}
+                                    className="w-full py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9px] font-semibold cursor-pointer"
+                                  >
+                                    Ri-blocca ora
+                                  </button>
                                 </div>
                               );
                             })}
                           </div>
-                        </div>
+                        )}
 
-                        <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
-                          <span className="text-[10.5px] font-semibold text-white block">
-                            Top Tracker Bloccati
-                          </span>
-                          {phoneStats.topTrackers.slice(0, 4).map((tracker) => (
-                            <div key={tracker.domain} className="space-y-1">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[9.5px] font-mono text-white truncate">
-                                  {tracker.domain}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => onQuickAddRule('whitelist', tracker.domain)}
-                                  className="px-1.5 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[8.5px] font-semibold shrink-0 cursor-pointer"
-                                >
-                                  Consenti
-                                </button>
-                              </div>
-                              <div className="h-1 rounded-full bg-[#0E1B33] overflow-hidden">
-                                <div
-                                  className="h-full bg-[#FB7185] rounded-full"
-                                  style={{ width: `${tracker.sharePercent}%` }}
-                                />
-                              </div>
+                        {phoneTempSheetDomain && (
+                          <div className="rounded-[18px] bg-[#1E3764] p-3 space-y-1.5 border border-[#3B82F6]/60">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] font-semibold text-white truncate">
+                                Gestisci {phoneTempSheetDomain}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setPhoneTempSheetDomain(null)}
+                                className="text-[9px] text-[#A3BBE0] cursor-pointer"
+                              >
+                                Chiudi
+                              </button>
                             </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <>
+                            {(
+                              [
+                                { mins: 15, label: 'Consenti 15 min' },
+                                { mins: 60, label: 'Consenti 1 ora' },
+                                { mins: 240, label: 'Consenti 4 ore' }
+                              ] as { mins: TemporaryAllowDurationMinutes; label: string }[]
+                            ).map((opt) => (
+                              <button
+                                key={opt.mins}
+                                type="button"
+                                onClick={() => {
+                                  onAddTemporaryAllow(phoneTempSheetDomain, opt.mins);
+                                  setPhoneTempSheetDomain(null);
+                                }}
+                                className="w-full py-1.5 rounded-full bg-[#0E1B33] border border-[#3B82F6]/70 text-[#F1F5F9] text-[9.5px] font-semibold cursor-pointer"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onQuickAddRule('whitelist', phoneTempSheetDomain);
+                                setPhoneTempSheetDomain(null);
+                              }}
+                              className="w-full py-1.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9.5px] font-semibold cursor-pointer"
+                            >
+                              Consenti sempre
+                            </button>
+                          </div>
+                        )}
+
                         <div className="relative">
                           <Search
                             className="w-3.5 h-3.5 text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -750,8 +1174,8 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             type="text"
                             value={logSearch}
                             onChange={(e) => setLogSearch(e.target.value)}
-                            placeholder="Cerca dominio..."
-                            aria-label="Cerca dominio nel registro DNS"
+                            placeholder="Cerca dominio o app..."
+                            aria-label="Cerca dominio o app nel registro DNS"
                             className="w-full pl-8 pr-3 py-2 rounded-full bg-[#142646] text-[10.5px] text-white placeholder-[#8EA9D4] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
                           />
                         </div>
@@ -787,6 +1211,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           <div className="space-y-2">
                             {filteredLogs.slice(0, 12).map((entry) => {
                               const isBlocked = entry.verdict === 'blocked';
+                              const isTempAllowed =
+                                !isBlocked &&
+                                activePhoneTempAllows.some(
+                                  (r) => normalizeDomain(r.host) === normalizeDomain(entry.domain)
+                                );
                               return (
                                 <div
                                   key={entry.id}
@@ -797,28 +1226,44 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                       {entry.domain}
                                     </p>
                                     <p
-                                      className={`text-[9.5px] font-mono ${
-                                        isBlocked ? 'text-[#FDA4AF]' : 'text-[#6EE7B7]'
+                                      className={`text-[9.5px] font-mono truncate ${
+                                        isBlocked
+                                          ? 'text-[#FDA4AF]'
+                                          : isTempAllowed
+                                            ? 'text-[#93C5FD]'
+                                            : 'text-[#6EE7B7]'
                                       }`}
                                     >
-                                      {entry.timestamp} · {isBlocked ? 'Bloccato' : 'Consentito'}
+                                      {entry.appName} ·{' '}
+                                      {isBlocked
+                                        ? 'Bloccato'
+                                        : isTempAllowed
+                                          ? 'A tempo'
+                                          : 'Consentito'}
                                     </p>
                                   </div>
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      onQuickAddRule(
-                                        isBlocked ? 'whitelist' : 'blacklist',
-                                        entry.domain
-                                      )
-                                    }
+                                    onClick={() => {
+                                      if (isBlocked) {
+                                        setPhoneTempSheetDomain(entry.domain);
+                                      } else if (isTempAllowed) {
+                                        onRemoveTemporaryAllow(entry.domain);
+                                      } else {
+                                        onQuickAddRule('blacklist', entry.domain);
+                                      }
+                                    }}
                                     className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
                                       isBlocked
                                         ? 'bg-[#C7DDFE] text-[#0B1528]'
                                         : 'bg-[#FB7185] text-[#0B1528]'
                                     }`}
                                   >
-                                    {isBlocked ? 'Consenti' : 'Blocca'}
+                                    {isBlocked
+                                      ? 'Consenti'
+                                      : isTempAllowed
+                                        ? 'Ri-blocca'
+                                        : 'Blocca'}
                                   </button>
                                 </div>
                               );
@@ -922,6 +1367,35 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               ? ` · Pi-hole Auto-Sync (${config.piHoleSync.intervalHours}h)`
                               : ''}
                           </p>
+                        </div>
+
+                        <div
+                          data-testid="phone-list-optimizer-card"
+                          className="rounded-[20px] bg-[#142646] p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[10.5px] font-semibold text-white truncate">
+                              Ottimizzatore RAM ·{' '}
+                              {config.listOptimization.compactedIndex
+                                ? `${listOptReport.ramAfterMb.toFixed(1).replace('.', ',')} MB`
+                                : `${listOptReport.ramBeforeMb.toFixed(1).replace('.', ',')} → ${listOptReport.ramAfterMb.toFixed(1).replace('.', ',')} MB`}
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0] truncate">
+                              {listOptReport.duplicatesRemoved.toLocaleString('it-IT')} duplicati ·{' '}
+                              {listOptReport.conflicts.length} conflitti
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onCompactListIndex}
+                            className={`px-2.5 py-1 rounded-full text-[9px] font-semibold shrink-0 cursor-pointer ${
+                              config.listOptimization.compactedIndex
+                                ? 'bg-[#0E3335] text-[#6EE7B7]'
+                                : 'bg-[#C7DDFE] text-[#0B1528]'
+                            }`}
+                          >
+                            {config.listOptimization.compactedIndex ? 'Ottimale' : 'Compatta'}
+                          </button>
                         </div>
 
                         <div className="rounded-[24px] bg-[#142646] p-3.5 space-y-2">
@@ -1084,6 +1558,99 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             <RefreshCw className="w-3 h-3 shrink-0" aria-hidden="true" />
                             <span>Sincronizza da Pi-hole</span>
                           </button>
+
+                          {config.piHoleSync.twoWayPushEnabled && (
+                            <div className="pt-1.5 border-t border-[#1E3764] space-y-1.5">
+                              <div className="flex items-center justify-between text-[9.5px]">
+                                <span className="text-[#C7DDFE] font-semibold">
+                                  Sync Bidirezionale (Push)
+                                </span>
+                                <span className="font-mono text-[#93C5FD]">
+                                  {config.piHoleSync.pendingOutboundChanges.length} pronte
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="phone-pihole-push-btn"
+                                disabled={config.piHoleSync.pendingOutboundChanges.length === 0}
+                                onClick={() => {
+                                  onPushToPiHoleNow();
+                                  onOpenSettingsTab('pihole');
+                                }}
+                                className="w-full py-1.5 px-3 rounded-full bg-[#C7DDFE] disabled:opacity-45 text-[#0B1528] text-[10px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                              >
+                                <Upload className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>Invia modifiche a Pi-hole</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Card 1A: Controllo Remoto Pi-hole da Tasca (Idea 02) */}
+                        <div
+                          data-testid="phone-pihole-remote-card"
+                          className="rounded-[24px] bg-[#142646] p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-display text-[12.5px] font-semibold text-white truncate">
+                              Controllo Remoto Pi-hole
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-semibold shrink-0 ${
+                                config.piHoleRemote.blockingEnabled
+                                  ? 'bg-[#0E3335] text-[#6EE7B7]'
+                                  : 'bg-[#3A1B2E] text-[#FDA4AF]'
+                              }`}
+                            >
+                              {config.piHoleRemote.blockingEnabled ? 'Online' : 'In pausa'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5 text-center">
+                            <div className="rounded-[12px] bg-[#0E1B33] py-1.5 px-1">
+                              <p className="font-mono text-[10.5px] font-bold text-white">
+                                {(config.piHoleRemote.queriesToday / 1000).toFixed(1)}k
+                              </p>
+                              <p className="text-[8.5px] text-[#A3BBE0]">Query</p>
+                            </div>
+                            <div className="rounded-[12px] bg-[#0E1B33] py-1.5 px-1">
+                              <p className="font-mono text-[10.5px] font-bold text-[#93C5FD]">
+                                {config.piHoleRemote.blockedPercent.toFixed(1)}%
+                              </p>
+                              <p className="text-[8.5px] text-[#A3BBE0]">Blocco</p>
+                            </div>
+                            <div className="rounded-[12px] bg-[#0E1B33] py-1.5 px-1">
+                              <p className="font-mono text-[10.5px] font-bold text-white">
+                                {config.piHoleRemote.activeClients}
+                              </p>
+                              <p className="text-[8.5px] text-[#A3BBE0]">Client</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {config.piHoleRemote.blockingEnabled ? (
+                              <button
+                                type="button"
+                                onClick={() => onPausePiHoleRemote(15)}
+                                className="py-1.5 px-2 rounded-full bg-[#FB7185] text-[#0B1528] text-[9.5px] font-bold cursor-pointer"
+                              >
+                                Pausa 15m
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={onResumePiHoleRemote}
+                                className="py-1.5 px-2 rounded-full bg-[#34D399] text-[#0B1528] text-[9.5px] font-bold cursor-pointer"
+                              >
+                                Riprendi DNS
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onPiHoleRemoteMaintenance('gravity')}
+                              className="py-1.5 px-2 rounded-full bg-[#1E3764] text-[#C7DDFE] text-[9.5px] font-semibold cursor-pointer"
+                            >
+                              Gravity
+                            </button>
+                          </div>
                         </div>
 
                         {/* Card 1B: Automazione Wi-Fi di Casa (Idea 03 — Multi-Select Salvate) */}
@@ -1199,6 +1766,61 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </button>
                         </div>
 
+                        {/* Card 2.5: DoQ Benchmark, Pulizia Link & Anti-CNAME (Ideas 02 & 04) */}
+                        <div
+                          data-testid="phone-doq-link-card"
+                          className="rounded-[24px] bg-[#142646] p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-display text-[13px] font-semibold text-white">
+                              DoQ &amp; Pulizia Link
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[9px] font-bold uppercase">
+                              {config.upstreamBenchmark.protocol}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-[#A3BBE0]">
+                            Failover: {config.upstreamBenchmark.failoverEnabled ? config.upstreamBenchmark.failoverUpstream : 'OFF'} · Anti-CNAME:{' '}
+                            {config.linkCleaner.cnameCloakingShield ? 'ON' : 'OFF'} · {config.linkCleaner.cleanedCount} URL puliti
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSettingsTab('dns_privacy')}
+                            className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-[#B2D1FD] text-[#0B1528] text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            Apri Benchmark &amp; Pulizia Link
+                          </button>
+                        </div>
+
+                        {/* Card 2.6: Coesistenza VPN, Anti-Cookie & ColorOS 16 */}
+                        <div
+                          data-testid="phone-power-shield-card"
+                          className="rounded-[24px] bg-[#142646] p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-display text-[12.5px] font-semibold text-white">
+                              VPN, Cookie &amp; ColorOS 16
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[9px] font-bold shrink-0">
+                              {colorOsBlockedCount.blocked}/{colorOsBlockedCount.total}
+                            </span>
+                          </div>
+                          <p className="text-[9.5px] text-[#A3BBE0] leading-relaxed">
+                            {vpnCoexistStatus.externalVpnActive
+                              ? `${vpnCoexistStatus.activeVpnLabel} · Fallback`
+                              : 'WireGuard/Tailscale pronto'}{' '}
+                            · Anti-Cookie {config.cosmeticFilter.enabled ? 'ON' : 'OFF'} ·{' '}
+                            {colorOsBlockedCount.blocked}/{colorOsBlockedCount.total} ColorOS
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSettingsTab('coloros')}
+                            className="w-full py-2 px-3 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            Configura Coesistenza &amp; ColorOS
+                          </button>
+                        </div>
+
                         {/* Card 3: DNS Upstream (DoH) — Full-width vertical list (never clipped) */}
                         <div
                           data-testid="phone-dns-upstream-card"
@@ -1206,7 +1828,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-display text-[13px] font-semibold text-white">
-                              DNS Upstream (DoH)
+                              DNS Upstream ({config.upstreamBenchmark.protocol.toUpperCase()})
                             </span>
                             <button
                               type="button"

@@ -1,5 +1,5 @@
 import { UPSTREAM_DNS_PROVIDERS } from './defaults';
-import type { AdAwayConfig, FilterEvaluation } from './types';
+import type { AdAwayConfig, FilterEvaluation, TemporaryAllowRule } from './types';
 
 const DOMAIN_REGEX = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const IPV4_REGEX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -51,6 +51,30 @@ export function matchesHostPattern(domain: string, pattern: string): boolean {
   return cleanDomain === cleanPattern || cleanDomain.endsWith(`.${cleanPattern}`);
 }
 
+export function getActiveTemporaryAllows(
+  config: AdAwayConfig,
+  nowMs: number = Date.now()
+): TemporaryAllowRule[] {
+  const list = Array.isArray(config.temporaryAllowlist) ? config.temporaryAllowlist : [];
+  return list
+    .filter((rule) => rule.expiresAtMs > nowMs && Boolean(normalizeDomain(rule.host)))
+    .sort((a, b) => a.expiresAtMs - b.expiresAtMs);
+}
+
+export function formatRemainingDuration(
+  expiresAtMs: number,
+  nowMs: number = Date.now()
+): string {
+  const remainingSec = Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000));
+  const hours = Math.floor(remainingSec / 3600);
+  const minutes = Math.floor((remainingSec % 3600) / 60);
+  const seconds = remainingSec % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 function deterministicLatency(domain: string, base: number): number {
   let hash = 0;
   for (let i = 0; i < domain.length; i += 1) {
@@ -70,16 +94,19 @@ export function getActiveRuleCount(config: AdAwayConfig): number {
  * Evaluates a domain using AdAway's exact precedence hierarchy:
  * 1. Engine disabled -> Allowed (direct)
  * 2. Package in split-tunnel bypass -> Bypassed
- * 3. Custom Whitelist -> Allowed (overrides blacklist & hosts sources)
- * 4. Custom Redirections -> Redirected to target IP
- * 5. Custom Blacklist -> Blocked (0.0.0.0 or NXDOMAIN)
- * 6. Enabled Hosts Sources -> Blocked (0.0.0.0 or NXDOMAIN)
- * 7. Default -> Allowed via configured upstream DoH resolver
+ * 3. Active Temporary Whitelist (not expired) -> Allowed until countdown ends
+ * 4. Custom Whitelist -> Allowed (overrides blacklist & hosts sources)
+ * 5. External Allowlist Sources -> Allowed
+ * 6. Custom Redirections -> Redirected to target IP
+ * 7. Custom Blacklist -> Blocked (0.0.0.0 or NXDOMAIN)
+ * 8. Enabled Hosts Sources -> Blocked (0.0.0.0 or NXDOMAIN)
+ * 9. Default -> Allowed via configured upstream DoH resolver
  */
 export function evaluateDomain(
   rawDomain: string,
   config: AdAwayConfig,
-  packageName?: string
+  packageName?: string,
+  nowMs: number = Date.now()
 ): FilterEvaluation {
   const normalizedDomain = normalizeDomain(rawDomain);
   const provider =
@@ -109,6 +136,21 @@ export function evaluateDomain(
         latencyMs: deterministicLatency(normalizedDomain, 12)
       };
     }
+  }
+
+  const tempAllowMatch = getActiveTemporaryAllows(config, nowMs).find((rule) =>
+    matchesHostPattern(normalizedDomain, rule.host)
+  );
+  if (tempAllowMatch) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'allowed',
+      reason: `Sblocco a tempo (${formatRemainingDuration(tempAllowMatch.expiresAtMs, nowMs)} rimanenti)`,
+      matchedSource: 'Whitelist a Tempo',
+      resolvedIp: provider.ipv4,
+      latencyMs: deterministicLatency(normalizedDomain, 11)
+    };
   }
 
   const allowedMatch = config.whitelist.find((rule) =>
@@ -235,13 +277,13 @@ export function parseHostsText(rawText: string): string[] {
 
 /**
  * Generates an Auto-Configuration PAC script for ColorOS 16 Wi-Fi Proxy mode
- * so users can run AdAway Next alongside another commercial VPN (e.g. WireGuard/Proton).
+ * so users can run NextShield alongside another commercial VPN (e.g. WireGuard/Proton).
  */
 export function generatePacScript(config: AdAwayConfig): string {
   const port = config.colorOs.proxyPort;
   const whitelistDomains = config.whitelist.map((w) => normalizeDomain(w.host));
 
-  return `// AdAway Next (Android 16 / ColorOS 16) — Proxy Auto-Config (PAC)
+  return `// NextShield (Android 16 / ColorOS 16) — Proxy Auto-Config (PAC)
 // Configurazione Wi-Fi ColorOS: Impostazioni > Wi-Fi > (i) > Proxy > Configurazione automatica
 function FindProxyForURL(url, host) {
   var h = host.toLowerCase();
@@ -258,7 +300,7 @@ function FindProxyForURL(url, host) {
     return "DIRECT";
   }
 
-  // Lista Consentiti sincronizzata da AdAway Next
+  // Lista Consentiti sincronizzata da NextShield
   var allowed = ${JSON.stringify(whitelistDomains, null, 2)};
   for (var i = 0; i < allowed.length; i++) {
     var rule = allowed[i].replace(/^\\*\\./, "");
@@ -267,7 +309,7 @@ function FindProxyForURL(url, host) {
     }
   }
 
-  // Inoltra il resto al Proxy Locale AdAway Next con fallback DIRECT
+  // Inoltra il resto al Proxy Locale NextShield con fallback DIRECT
   return "PROXY 127.0.0.1:${port}; DIRECT";
 }
 `;

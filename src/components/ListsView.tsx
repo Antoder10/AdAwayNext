@@ -13,7 +13,8 @@ import {
   isValidSourceUrl,
   normalizeDomain
 } from '../engine/filterEngine';
-import type { AdAwayConfig } from '../engine/types';
+import type { AdAwayConfig, ListOptimizationSettings } from '../engine/types';
+import { ListOptimizerCard } from './ListOptimizerCard';
 
 interface ListsViewProps {
   config: AdAwayConfig;
@@ -24,6 +25,9 @@ interface ListsViewProps {
   onAddRule: (list: 'blacklist' | 'whitelist', host: string, note?: string) => void;
   onDeleteRule: (list: 'blacklist' | 'whitelist', id: string) => void;
   onOpenImportSettings: () => void;
+  onCompactListIndex: () => void;
+  onResolveListConflicts: () => void;
+  onUpdateListOptimization: (patch: Partial<ListOptimizationSettings>) => void;
 }
 
 type ListTab = 'sources' | 'blacklist' | 'whitelist';
@@ -36,7 +40,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
   onSyncSources,
   onAddRule,
   onDeleteRule,
-  onOpenImportSettings
+  onOpenImportSettings,
+  onCompactListIndex,
+  onResolveListConflicts,
+  onUpdateListOptimization
 }) => {
   const [activeTab, setActiveTab] = useState<ListTab>('sources');
   const [isUpdating, setIsUpdating] = useState(false);
@@ -158,7 +165,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Live Sync Summary Banner (Material 3 Tonal Card) */}
       <section
         aria-label="Stato aggiornamento liste hosts"
-        className="bg-white dark:bg-[#142646] rounded-[24px] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+        className="bg-white dark:bg-[#142646] rounded-[26px] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
       >
         <div className="flex items-center gap-3.5 min-w-0">
           <span className="w-10 h-10 rounded-full bg-[#C7DDFE] text-[#0B1528] inline-flex items-center justify-center shrink-0">
@@ -186,6 +193,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
           Controlla aggiornamenti
         </button>
       </section>
+
+      {/* Ottimizzatore Liste: Duplicati, Conflitti & Impatto RAM */}
+      <ListOptimizerCard
+        config={config}
+        onCompactListIndex={onCompactListIndex}
+        onResolveListConflicts={onResolveListConflicts}
+        onUpdateListOptimization={onUpdateListOptimization}
+      />
 
       {/* Material 3 Expressive Pill Sub-Navigation */}
       <div
@@ -234,9 +249,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+                    <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
                       {src.label}
-                    </h2>
+                    </h3>
                     <span className="text-xs text-[#4B6384] dark:text-[#A3BBE0]">
                       · {src.listType === 'allow' ? 'Allowlist (Consentiti)' : src.category}
                     </span>
@@ -282,9 +297,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
             noValidate
             className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
           >
-            <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+            <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
               Aggiungi URL lista hosts manuale
-            </h3>
+            </h2>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-4">
                 <label
@@ -345,7 +360,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             noValidate
             className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-4"
           >
-            <h2 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
+            <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
               {activeTab === 'blacklist'
                 ? 'Aggiungi dominio alla Lista Bloccati (supporta wildcard *)'
                 : 'Aggiungi dominio alla Lista Consentiti (priorità assoluta)'}

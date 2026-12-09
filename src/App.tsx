@@ -13,23 +13,49 @@ import { OverviewView } from './components/OverviewView';
 import { SettingsView, type SettingsSubTab } from './components/SettingsView';
 import { generateAndroidProject } from './engine/androidProjectGenerator';
 import { DEFAULT_CONFIG, SIMULATED_TRAFFIC_SEEDS } from './engine/defaults';
-import { evaluateDomain, generatePacScript } from './engine/filterEngine';
+import { evaluateDomain, generatePacScript, normalizeDomain } from './engine/filterEngine';
 import {
   applyImportBundle,
   previewImportDiff,
   type ImportMergeStrategy,
   type ParsedImportBundle
 } from './engine/listImporter';
-import { buildPiHoleStudioPreviewBundle } from './engine/piholeSync';
+import {
+  applyPiHolePushSuccess,
+  buildPiHoleStudioPreviewBundle,
+  queuePiHoleOutboundChange,
+  removePiHoleOutboundChange
+} from './engine/piholeSync';
+import {
+  analyzeListOptimization,
+  COLOROS_TELEMETRY_CATALOG
+} from './engine/powerShieldEngine';
+import {
+  applyPiHoleRemoteMaintenance,
+  pausePiHoleRemote,
+  resumePiHoleRemote,
+  toggleUltraBatterySaver
+} from './engine/remoteAndBatteryEngine';
 import type {
   AdAwayConfig,
   AppCategory,
+  BatteryOptimizationSettings,
   ColorOsSettings,
+  ColorOsTelemetrySettings,
+  CosmeticFilterSettings,
   DnsBlockResponse,
   EngineMode,
+  LinkCleanerSettings,
+  ListOptimizationSettings,
+  PiHoleRemoteMaintenanceAction,
+  PiHoleRemotePauseMinutes,
   PiHoleSyncSettings,
+  PrivacyReportSettings,
+  TemporaryAllowDurationMinutes,
   TrafficLogEntry,
+  UpstreamBenchmarkSettings,
   UpstreamDnsId,
+  VpnCoexistenceSettings,
   WifiAutomationSettings
 } from './engine/types';
 import { buildZipArchive } from './engine/zipBuilder';
@@ -57,17 +83,67 @@ function loadInitialConfig(): AdAwayConfig {
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
+      temporaryAllowlist: Array.isArray(parsed.temporaryAllowlist)
+        ? parsed.temporaryAllowlist.filter(
+            (r) => r && typeof r.host === 'string' && typeof r.expiresAtMs === 'number' && r.expiresAtMs > Date.now()
+          )
+        : [],
       colorOs: {
         ...DEFAULT_CONFIG.colorOs,
         ...(parsed.colorOs ?? {})
       },
       piHoleSync: {
         ...DEFAULT_CONFIG.piHoleSync,
-        ...(parsed.piHoleSync ?? {})
+        ...(parsed.piHoleSync ?? {}),
+        pendingOutboundChanges: Array.isArray(parsed.piHoleSync?.pendingOutboundChanges)
+          ? parsed.piHoleSync.pendingOutboundChanges
+          : DEFAULT_CONFIG.piHoleSync.pendingOutboundChanges,
+        syncHistory: Array.isArray(parsed.piHoleSync?.syncHistory)
+          ? parsed.piHoleSync.syncHistory
+          : DEFAULT_CONFIG.piHoleSync.syncHistory
       },
       wifiAutomation: {
         ...DEFAULT_CONFIG.wifiAutomation,
         ...(parsed.wifiAutomation ?? {})
+      },
+      piHoleRemote: {
+        ...DEFAULT_CONFIG.piHoleRemote,
+        ...(parsed.piHoleRemote ?? {})
+      },
+      batteryOptimization: {
+        ...DEFAULT_CONFIG.batteryOptimization,
+        ...(parsed.batteryOptimization ?? {})
+      },
+      upstreamBenchmark: {
+        ...DEFAULT_CONFIG.upstreamBenchmark,
+        ...(parsed.upstreamBenchmark ?? {})
+      },
+      linkCleaner: {
+        ...DEFAULT_CONFIG.linkCleaner,
+        ...(parsed.linkCleaner ?? {})
+      },
+      privacyReport: {
+        ...DEFAULT_CONFIG.privacyReport,
+        ...(parsed.privacyReport ?? {})
+      },
+      vpnCoexistence: {
+        ...DEFAULT_CONFIG.vpnCoexistence,
+        ...(parsed.vpnCoexistence ?? {})
+      },
+      listOptimization: {
+        ...DEFAULT_CONFIG.listOptimization,
+        ...(parsed.listOptimization ?? {})
+      },
+      cosmeticFilter: {
+        ...DEFAULT_CONFIG.cosmeticFilter,
+        ...(parsed.cosmeticFilter ?? {}),
+        activeLists: Array.isArray(parsed.cosmeticFilter?.activeLists)
+          ? parsed.cosmeticFilter.activeLists
+          : DEFAULT_CONFIG.cosmeticFilter.activeLists
+      },
+      colorOsTelemetry: {
+        ...DEFAULT_CONFIG.colorOsTelemetry,
+        ...(parsed.colorOsTelemetry ?? {})
       }
     };
   } catch {
@@ -158,6 +234,32 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
   }, []);
 
+  useEffect(() => {
+    if (config.temporaryAllowlist.length === 0) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setConfig((prev) => {
+        const remaining = prev.temporaryAllowlist.filter((item) => item.expiresAtMs > now);
+        if (remaining.length === prev.temporaryAllowlist.length) return prev;
+        const next = { ...prev, temporaryAllowlist: remaining };
+        setLogs((prevLogs) =>
+          prevLogs.map((entry) => {
+            const res = evaluateDomain(entry.domain, next, entry.packageName, now);
+            return {
+              ...entry,
+              verdict: res.verdict,
+              reason: res.reason,
+              resolvedIp: res.resolvedIp,
+              latencyMs: res.latencyMs
+            };
+          })
+        );
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [config.temporaryAllowlist.length]);
+
   const navigateTo = (section: NavSection, subTab?: SettingsSubTab) => {
     setActiveNav(section);
     if (section !== 'mockup') {
@@ -243,6 +345,7 @@ export default function App() {
       return;
     }
     const today = new Date().toISOString().slice(0, 10);
+    const pushAction = list === 'whitelist' ? 'allow' : 'deny';
     updateConfigAndLogs((prev) => ({
       ...prev,
       [list]: [
@@ -253,12 +356,23 @@ export default function App() {
           addedAt: today
         },
         ...prev[list]
-      ]
+      ],
+      piHoleSync: prev.piHoleSync.twoWayPushEnabled
+        ? {
+            ...prev.piHoleSync,
+            pendingOutboundChanges: queuePiHoleOutboundChange(
+              prev.piHoleSync.pendingOutboundChanges,
+              host,
+              pushAction,
+              note ? 'custom_rule' : 'phone_log'
+            )
+          }
+        : prev.piHoleSync
     }));
     showToast(
       list === 'whitelist'
-        ? `${host} aggiunto alla Lista Consentiti.`
-        : `${host} aggiunto alla Lista Bloccati.`
+        ? `${host} aggiunto alla Lista Consentiti${config.piHoleSync.twoWayPushEnabled ? ' (in coda per Pi-hole)' : ''}.`
+        : `${host} aggiunto alla Lista Bloccati${config.piHoleSync.twoWayPushEnabled ? ' (in coda per Pi-hole)' : ''}.`
     );
   };
 
@@ -267,6 +381,45 @@ export default function App() {
       ...prev,
       [list]: prev[list].filter((r) => r.id !== id)
     }));
+  };
+
+  const handleAddTemporaryAllow = (
+    host: string,
+    durationMinutes: TemporaryAllowDurationMinutes
+  ) => {
+    const clean = normalizeDomain(host);
+    if (!clean) return;
+    const now = Date.now();
+    const expiresAtMs = now + durationMinutes * 60_000;
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      temporaryAllowlist: [
+        {
+          id: `tmp-${now}-${clean}`,
+          host: clean,
+          durationMinutes,
+          createdAtMs: now,
+          expiresAtMs
+        },
+        ...prev.temporaryAllowlist.filter((r) => normalizeDomain(r.host) !== clean)
+      ]
+    }));
+    const label =
+      durationMinutes === 15
+        ? '15 minuti'
+        : durationMinutes === 60
+          ? '1 ora'
+          : '4 ore';
+    showToast(`${clean} consentito temporaneamente per ${label}.`);
+  };
+
+  const handleRemoveTemporaryAllow = (host: string) => {
+    const clean = normalizeDomain(host);
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      temporaryAllowlist: prev.temporaryAllowlist.filter((r) => normalizeDomain(r.host) !== clean)
+    }));
+    showToast(`${clean} ri-bloccato immediatamente.`);
   };
 
   const handleToggleSource = (sourceId: string) => {
@@ -339,14 +492,26 @@ export default function App() {
 
   const handleUpdateWifiAutomation = (patch: Partial<WifiAutomationSettings>) => {
     const nextAuto: WifiAutomationSettings = { ...config.wifiAutomation, ...patch };
+    const shouldAutoPush =
+      patch.simulatedNetwork === 'home_wifi' &&
+      config.piHoleSync.twoWayPushEnabled &&
+      config.piHoleSync.autoPushOnHomeWifi &&
+      config.piHoleSync.pendingOutboundChanges.length > 0;
+    const pendingPushCount = config.piHoleSync.pendingOutboundChanges.length;
+
     updateConfigAndLogs((prev) => ({
       ...prev,
-      wifiAutomation: { ...prev.wifiAutomation, ...patch }
+      wifiAutomation: { ...prev.wifiAutomation, ...patch },
+      piHoleSync: shouldAutoPush ? applyPiHolePushSuccess(prev.piHoleSync) : prev.piHoleSync
     }));
 
     if (patch.simulatedNetwork === 'home_wifi') {
       const ssid = nextAuto.trustedSsids[0] ?? 'Wi-Fi Casa';
-      if (nextAuto.autoPauseOnHomeWifi && !nextAuto.overrideForceShieldOnHomeWifi) {
+      if (shouldAutoPush) {
+        showToast(
+          `Rientro su ${ssid}: inviate automaticamente ${pendingPushCount} modifiche al Pi-hole LAN.`
+        );
+      } else if (nextAuto.autoPauseOnHomeWifi && !nextAuto.overrideForceShieldOnHomeWifi) {
         showToast(
           nextAuto.autoSyncPiHoleOnReturn
             ? `Connesso a ${ssid}: scudo locale in pausa (Pi-hole LAN attivo) + sync liste pronto.`
@@ -372,8 +537,37 @@ export default function App() {
     showToast(`Backup completo ripristinato: ${summary}.`);
   };
 
+  const handlePushToPiHoleNow = () => {
+    const count = config.piHoleSync.pendingOutboundChanges.length;
+    if (count === 0) {
+      showToast('Nessuna modifica in coda da inviare al Pi-hole.');
+      return;
+    }
+    const apiTag = config.piHoleSync.apiVersion === 'v5' ? 'Pi-hole v5' : 'Pi-hole v6';
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      piHoleSync: applyPiHolePushSuccess(prev.piHoleSync)
+    }));
+    showToast(
+      `Push verso ${apiTag} completato: ${count} ${count === 1 ? 'regola sincronizzata' : 'regole sincronizzate'}.`
+    );
+  };
+
+  const handleRemovePendingPiHoleChange = (idOrHost: string) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      piHoleSync: {
+        ...prev.piHoleSync,
+        pendingOutboundChanges: removePiHoleOutboundChange(
+          prev.piHoleSync.pendingOutboundChanges,
+          idOrHost
+        )
+      }
+    }));
+  };
+
   const handleSyncFromPiHoleNow = () => {
-    const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const now = new Date().toTimeString().slice(0, 5);
     const bundle = buildPiHoleStudioPreviewBundle(config.piHoleSync);
     const diff = previewImportDiff(config, bundle, config.piHoleSync.mergeStrategy);
     const parts: string[] = [];
@@ -381,6 +575,7 @@ export default function App() {
     if (diff.newBlocked > 0) parts.push(`+${diff.newBlocked} bloccati`);
     if (diff.newAllowed > 0) parts.push(`+${diff.newAllowed} consentiti`);
     const summaryText = parts.length > 0 ? parts.join(', ') : 'tutto già sincronizzato';
+    const totalNew = diff.newSources + diff.newBlocked + diff.newAllowed;
 
     updateConfigAndLogs((prev) => {
       const merged = applyImportBundle(prev, bundle, prev.piHoleSync.mergeStrategy);
@@ -389,11 +584,77 @@ export default function App() {
         piHoleSync: {
           ...merged.piHoleSync,
           lastSyncedAt: now,
-          lastSyncSummary: summaryText
+          lastSyncSummary: summaryText,
+          syncHistory: [
+            {
+              id: `sh-pull-${Date.now()}`,
+              timestamp: now,
+              direction: 'pull' as const,
+              summary: `Importate da Pi-hole (${prev.piHoleSync.apiVersion.toUpperCase()}): ${summaryText}`,
+              count: totalNew,
+              success: true
+            },
+            ...(merged.piHoleSync.syncHistory ?? [])
+          ].slice(0, 12)
         }
       };
     });
     showToast(`Sync Pi-hole (${config.piHoleSync.apiVersion.toUpperCase()}) completato: ${summaryText}.`);
+  };
+
+  const handlePausePiHoleRemote = (minutes: PiHoleRemotePauseMinutes) => {
+    setConfig((prev) => ({
+      ...prev,
+      piHoleRemote: pausePiHoleRemote(prev.piHoleRemote, minutes)
+    }));
+    const label = minutes === 60 ? '1 ora' : `${minutes} minuti`;
+    showToast(`Pi-hole domestico in pausa per ${label} su tutta la rete LAN.`);
+  };
+
+  const handleResumePiHoleRemote = () => {
+    setConfig((prev) => ({
+      ...prev,
+      piHoleRemote: resumePiHoleRemote(prev.piHoleRemote)
+    }));
+    showToast('Protezione DNS Pi-hole domestico riattivata.');
+  };
+
+  const handlePiHoleRemoteMaintenance = (action: PiHoleRemoteMaintenanceAction) => {
+    const nowLabel = new Date().toTimeString().slice(0, 5);
+    setConfig((prev) => ({
+      ...prev,
+      piHoleRemote: applyPiHoleRemoteMaintenance(prev.piHoleRemote, action, nowLabel)
+    }));
+    showToast(
+      action === 'gravity'
+        ? 'Comando Update Gravity inviato a Pi-hole v6.'
+        : 'Servizio FTL DNS riavviato su Pi-hole v6.'
+    );
+  };
+
+  const handleToggleUltraBatterySaver = () => {
+    setConfig((prev) => {
+      const nextUltra = !prev.batteryOptimization.ultraSaverEnabled;
+      return {
+        ...prev,
+        batteryOptimization: toggleUltraBatterySaver(prev.batteryOptimization, nextUltra)
+      };
+    });
+    showToast(
+      !config.batteryOptimization.ultraSaverEnabled
+        ? 'Modalità Ultra-Risparmio attivata: cache DNS 5 min e pausa log a schermo spento.'
+        : 'Modalità batteria standard ripristinata (cache DNS 2 min).'
+    );
+  };
+
+  const handleUpdateBatteryOptimization = (patch: Partial<BatteryOptimizationSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      batteryOptimization: {
+        ...prev.batteryOptimization,
+        ...patch
+      }
+    }));
   };
 
   const handleToggleAppBypass = (packageName: string) => {
@@ -437,6 +698,120 @@ export default function App() {
     updateConfigAndLogs((prev) => ({ ...prev, dnsBlockResponse }));
   };
 
+  const handleUpdateUpstreamBenchmark = (patch: Partial<UpstreamBenchmarkSettings>) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      upstreamBenchmark: { ...prev.upstreamBenchmark, ...patch }
+    }));
+  };
+
+  const handleUpdateLinkCleaner = (patch: Partial<LinkCleanerSettings>) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      linkCleaner: { ...prev.linkCleaner, ...patch }
+    }));
+  };
+
+  const handleToggleCnameHostWhitelist = (host: string, currentlyBlocked: boolean) => {
+    const clean = normalizeDomain(host);
+    if (!clean) return;
+    if (currentlyBlocked) {
+      handleAddRule('whitelist', clean, 'Eccezione CNAME Cloaking');
+    } else {
+      updateConfigAndLogs((prev) => ({
+        ...prev,
+        whitelist: prev.whitelist.filter((r) => normalizeDomain(r.host) !== clean)
+      }));
+      showToast(`CNAME ${clean} ri-bloccato.`);
+    }
+  };
+
+  const handleUpdatePrivacyReport = (patch: Partial<PrivacyReportSettings>) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      privacyReport: { ...prev.privacyReport, ...patch }
+    }));
+  };
+
+  const handleCompactListIndex = () => {
+    const nowLabel = new Date().toTimeString().slice(0, 5);
+    const report = analyzeListOptimization(config);
+    const savedMb = Math.max(0, report.ramBeforeMb - report.ramAfterMb);
+    setConfig((prev) => ({
+      ...prev,
+      listOptimization: {
+        ...prev.listOptimization,
+        compactedIndex: true,
+        lastCompactedAt: nowLabel
+      }
+    }));
+    showToast(
+      `Indice DNS compattato: -${savedMb.toFixed(1).replace('.', ',')} MB RAM (${report.ramBeforeMb.toFixed(1).replace('.', ',')} → ${report.ramAfterMb.toFixed(1).replace('.', ',')} MB).`
+    );
+  };
+
+  const handleResolveListConflicts = () => {
+    const report = analyzeListOptimization(config);
+    if (report.conflicts.length === 0) {
+      showToast('Nessun conflitto attivo tra Blacklist e Whitelist.');
+      return;
+    }
+    const conflictHosts = new Set(report.conflicts.map((c) => normalizeDomain(c.host)));
+    const preferWhitelist = config.listOptimization.preferWhitelistOnConflict;
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      blacklist: preferWhitelist
+        ? prev.blacklist.filter((r) => !conflictHosts.has(normalizeDomain(r.host)))
+        : prev.blacklist,
+      whitelist: !preferWhitelist
+        ? prev.whitelist.filter((r) => !conflictHosts.has(normalizeDomain(r.host)))
+        : prev.whitelist
+    }));
+    showToast(
+      preferWhitelist
+        ? `${report.conflicts.length} conflitti risolti mantenendo la priorità Whitelist.`
+        : `${report.conflicts.length} conflitti risolti mantenendo la priorità Blacklist.`
+    );
+  };
+
+  const handleUpdateListOptimization = (patch: Partial<ListOptimizationSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      listOptimization: { ...prev.listOptimization, ...patch }
+    }));
+  };
+
+  const handleUpdateVpnCoexistence = (patch: Partial<VpnCoexistenceSettings>) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      vpnCoexistence: { ...prev.vpnCoexistence, ...patch }
+    }));
+  };
+
+  const handleUpdateCosmeticFilter = (patch: Partial<CosmeticFilterSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      cosmeticFilter: { ...prev.cosmeticFilter, ...patch }
+    }));
+  };
+
+  const handleToggleColorOsTelemetryModule = (key: keyof ColorOsTelemetrySettings) => {
+    const mod = COLOROS_TELEMETRY_CATALOG.find((m) => m.id === key);
+    const nextBlocked = !config.colorOsTelemetry[key];
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      colorOsTelemetry: {
+        ...prev.colorOsTelemetry,
+        [key]: !prev.colorOsTelemetry[key]
+      }
+    }));
+    if (mod) {
+      showToast(
+        `${mod.label}: ${nextBlocked ? 'telemetria bloccata su ColorOS 16.' : 'ripristinato in modalità consentita.'}`
+      );
+    }
+  };
+
   const handleDownloadAndroidZip = () => {
     const projectFiles = generateAndroidProject(config);
     const archiveBytes = buildZipArchive(
@@ -450,8 +825,8 @@ export default function App() {
   const handleDownloadPac = () => {
     const pac = generatePacScript(config);
     const blob = new Blob([pac], { type: 'application/x-ns-proxy-autoconfig' });
-    triggerFileDownload(blob, 'adaway-next.pac');
-    showToast('File adaway-next.pac scaricato per ColorOS 16 Wi-Fi Proxy.');
+    triggerFileDownload(blob, 'nextshield.pac');
+    showToast('File nextshield.pac scaricato per ColorOS 16 Wi-Fi Proxy.');
   };
 
   const handleExportJsonBackup = () => {
@@ -501,7 +876,7 @@ export default function App() {
               <Shield className="w-4 h-4" aria-hidden="true" />
             </span>
             <span className="font-display text-base font-bold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-              AdAway Next
+              NextShield
             </span>
           </button>
         </div>
@@ -588,7 +963,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0]'
                 }`}
               >
-                Nuove Idee (5)
+                Galleria Funzioni
               </button>
             </div>
           </aside>
@@ -615,7 +990,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Console Live · Stile 02
+                Console Live
               </button>
               <button
                 type="button"
@@ -627,7 +1002,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Nuove Idee (5)
+                Galleria Funzioni
               </button>
             </div>
 
@@ -677,9 +1052,17 @@ export default function App() {
               onSimulatePacket={handleSimulatePacket}
               onClearLogs={handleClearLogs}
               onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+              onAddTemporaryAllow={handleAddTemporaryAllow}
+              onRemoveTemporaryAllow={handleRemoveTemporaryAllow}
+              onToggleSource={handleToggleSource}
+              onToggleAppBypass={handleToggleAppBypass}
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
+              onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
+              onUpdateBatteryOptimization={handleUpdateBatteryOptimization}
+              onUpdatePrivacyReport={handleUpdatePrivacyReport}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
+                else if (section === 'settings-dns-privacy') navigateTo('settings', 'dns_privacy');
                 else if (section === 'settings-import') navigateTo('settings', 'import');
                 else if (section === 'settings-coloros') navigateTo('settings', 'coloros');
                 else navigateTo(section);
@@ -697,6 +1080,9 @@ export default function App() {
               onAddRule={handleAddRule}
               onDeleteRule={handleDeleteRule}
               onOpenImportSettings={() => navigateTo('settings', 'import')}
+              onCompactListIndex={handleCompactListIndex}
+              onResolveListConflicts={handleResolveListConflicts}
+              onUpdateListOptimization={handleUpdateListOptimization}
             />
           )}
 
@@ -715,6 +1101,17 @@ export default function App() {
               initialTab={settingsSubTab}
               onUpdatePiHoleSync={handleUpdatePiHoleSync}
               onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+              onPushToPiHoleNow={handlePushToPiHoleNow}
+              onRemovePendingPiHoleChange={handleRemovePendingPiHoleChange}
+              onPausePiHoleRemote={handlePausePiHoleRemote}
+              onResumePiHoleRemote={handleResumePiHoleRemote}
+              onPiHoleRemoteMaintenance={handlePiHoleRemoteMaintenance}
+              onUpdateUpstreamBenchmark={handleUpdateUpstreamBenchmark}
+              onUpdateLinkCleaner={handleUpdateLinkCleaner}
+              onToggleCnameHostWhitelist={handleToggleCnameHostWhitelist}
+              onUpdateVpnCoexistence={handleUpdateVpnCoexistence}
+              onUpdateCosmeticFilter={handleUpdateCosmeticFilter}
+              onToggleColorOsTelemetryModule={handleToggleColorOsTelemetryModule}
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onApplyImportBundle={handleApplyImportBundle}
               onExportFullBackup={handleExportJsonBackup}
@@ -763,13 +1160,21 @@ export default function App() {
               handleUpdatePiHoleSync({ enabled: !config.piHoleSync.enabled })
             }
             onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+            onPushToPiHoleNow={handlePushToPiHoleNow}
+            onPausePiHoleRemote={handlePausePiHoleRemote}
+            onResumePiHoleRemote={handleResumePiHoleRemote}
+            onPiHoleRemoteMaintenance={handlePiHoleRemoteMaintenance}
+            onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
             onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+            onAddTemporaryAllow={handleAddTemporaryAllow}
+            onRemoveTemporaryAllow={handleRemoveTemporaryAllow}
             onClearLogs={handleClearLogs}
             onOpenSettingsTab={(tab) => navigateTo('settings', tab)}
             onOpenSection={(section) => navigateTo(section)}
             onUpdateWifiAutomation={handleUpdateWifiAutomation}
             onChangeUpstreamDns={handleChangeUpstreamDns}
             onExportFullBackup={handleExportJsonBackup}
+            onCompactListIndex={handleCompactListIndex}
           />
         </aside>
       </div>
@@ -812,7 +1217,14 @@ export default function App() {
                 handleUpdatePiHoleSync({ enabled: !config.piHoleSync.enabled })
               }
               onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
+              onPushToPiHoleNow={handlePushToPiHoleNow}
+              onPausePiHoleRemote={handlePausePiHoleRemote}
+              onResumePiHoleRemote={handleResumePiHoleRemote}
+              onPiHoleRemoteMaintenance={handlePiHoleRemoteMaintenance}
+              onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
               onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+              onAddTemporaryAllow={handleAddTemporaryAllow}
+              onRemoveTemporaryAllow={handleRemoveTemporaryAllow}
               onClearLogs={handleClearLogs}
               onOpenSettingsTab={(tab) => {
                 setPhoneDrawerOpen(false);
@@ -825,6 +1237,7 @@ export default function App() {
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onChangeUpstreamDns={handleChangeUpstreamDns}
               onExportFullBackup={handleExportJsonBackup}
+              onCompactListIndex={handleCompactListIndex}
             />
           </aside>
         </div>

@@ -133,7 +133,7 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
     },
     {
       id: 'm3-nordic-sapphire-ui',
-      label: 'UI Layout 01 Expressive, Timer Pausa Multi-durata & Tab Registro DNS',
+      label: 'UI Nordic Sapphire Expressive, Timer Pausa Multi-durata & Tab Registro DNS',
       passed:
         mainKt.includes('0xFF0B1528') &&
         mainKt.includes('0xFF142646') &&
@@ -150,7 +150,7 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         byPath.has('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_log.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
-      detail: 'Layout 01 Nordic Sapphire: timer pausa multi-durata (5m/15m/30m/1h/Altro), tab Registro DNS dedicato nella bottom bar con ricerca/filtri e 1-tap Consenti/Blocca.'
+      detail: 'UI Nordic Sapphire: timer pausa multi-durata (5m/15m/30m/1h/Altro), tab Registro DNS dedicato nella bottom bar con ricerca/filtri e 1-tap Consenti/Blocca.'
     },
     {
       id: 'ideas-1-3-5-native',
