@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Menu, Moon, Shield, Smartphone, Sun, X } from 'lucide-react';
 import { AndroidProjectView } from './components/AndroidProjectView';
-import { AppsSplitTunnelView } from './components/AppsSplitTunnelView';
+import { AppsSplitTunnelView, type AppsSubTab } from './components/AppsSplitTunnelView';
 import { ListsView } from './components/ListsView';
 import {
   MockupProposalView,
@@ -9,7 +9,7 @@ import {
   type MockupConceptId
 } from './components/MockupProposalView';
 import { OnePlusPhonePreview, type PhonePreviewMode } from './components/OnePlusPhonePreview';
-import { OverviewView } from './components/OverviewView';
+import { OverviewView, type OverviewSubTab } from './components/OverviewView';
 import { SettingsView, type SettingsSubTab } from './components/SettingsView';
 import { generateAndroidProject } from './engine/androidProjectGenerator';
 import { DEFAULT_CONFIG, SIMULATED_TRAFFIC_SEEDS } from './engine/defaults';
@@ -36,6 +36,11 @@ import {
   resumePiHoleRemote,
   toggleUltraBatterySaver
 } from './engine/remoteAndBatteryEngine';
+import {
+  addSimulatedSentinelApp,
+  blockAllSentinelSdks,
+  markSentinelAppTrusted
+} from './engine/sentinelLeakBurstEngine';
 import type {
   AdAwayConfig,
   AppCategory,
@@ -44,14 +49,17 @@ import type {
   ColorOsTelemetrySettings,
   CosmeticFilterSettings,
   DnsBlockResponse,
+  DnsLeakCheckRow,
   EngineMode,
   LinkCleanerSettings,
   ListOptimizationSettings,
+  NewAppSentinelSettings,
   PiHoleRemoteMaintenanceAction,
   PiHoleRemotePauseMinutes,
   PiHoleSyncSettings,
   PrivacyReportSettings,
   TemporaryAllowDurationMinutes,
+  TrackerBurstAlertSettings,
   TrafficLogEntry,
   UpstreamBenchmarkSettings,
   UpstreamDnsId,
@@ -70,7 +78,7 @@ const DEFAULT_MOCKUP_URL = SAPPHIRE_UI_PROPOSALS[0].url;
 const PRIMARY_NAV_ITEMS: { id: Exclude<NavSection, 'mockup'>; label: string }[] = [
   { id: 'overview', label: 'Panoramica' },
   { id: 'lists', label: 'Liste' },
-  { id: 'apps', label: 'Split Tunnel' },
+  { id: 'apps', label: 'App & Sentinel' },
   { id: 'settings', label: 'Impostazioni' },
   { id: 'android', label: 'Progetto CI' }
 ];
@@ -144,6 +152,24 @@ function loadInitialConfig(): AdAwayConfig {
       colorOsTelemetry: {
         ...DEFAULT_CONFIG.colorOsTelemetry,
         ...(parsed.colorOsTelemetry ?? {})
+      },
+      newAppSentinel: {
+        ...DEFAULT_CONFIG.newAppSentinel,
+        ...(parsed.newAppSentinel ?? {}),
+        observedApps: Array.isArray(parsed.newAppSentinel?.observedApps)
+          ? parsed.newAppSentinel.observedApps
+          : DEFAULT_CONFIG.newAppSentinel.observedApps
+      },
+      dnsLeakDiagnostic: {
+        ...DEFAULT_CONFIG.dnsLeakDiagnostic,
+        ...(parsed.dnsLeakDiagnostic ?? {})
+      },
+      trackerBurstAlert: {
+        ...DEFAULT_CONFIG.trackerBurstAlert,
+        ...(parsed.trackerBurstAlert ?? {}),
+        mitigatedAppPackages: Array.isArray(parsed.trackerBurstAlert?.mitigatedAppPackages)
+          ? parsed.trackerBurstAlert.mitigatedAppPackages
+          : DEFAULT_CONFIG.trackerBurstAlert.mitigatedAppPackages
       }
     };
   } catch {
@@ -187,12 +213,17 @@ function triggerFileDownload(blob: Blob, filename: string): void {
 
 export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
-  const [activeNav, setActiveNav] = useState<NavSection>('mockup');
-  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('mockup');
+  const [activeNav, setActiveNav] = useState<NavSection>('overview');
+  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
   const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
+  const sentinelSimCursorRef = useRef<number>(0);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
+  const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('split_tunnel');
+  const [appsViewKey, setAppsViewKey] = useState<number>(0);
+  const [overviewSubTab, setOverviewSubTab] = useState<OverviewSubTab>('live');
+  const [overviewViewKey, setOverviewViewKey] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false);
   const [logs, setLogs] = useState<TrafficLogEntry[]>(() => buildInitialLogs(loadInitialConfig()));
@@ -260,7 +291,11 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [config.temporaryAllowlist.length]);
 
-  const navigateTo = (section: NavSection, subTab?: SettingsSubTab) => {
+  const navigateTo = (
+    section: NavSection,
+    subTab?: SettingsSubTab,
+    extraTab?: { apps?: AppsSubTab; overview?: OverviewSubTab }
+  ) => {
     setActiveNav(section);
     if (section === 'mockup') {
       setPhonePreviewMode('mockup');
@@ -270,6 +305,14 @@ export default function App() {
     if (section === 'settings' && subTab) {
       setSettingsSubTab(subTab);
       setSettingsViewKey((k) => k + 1);
+    }
+    if (section === 'apps' && extraTab?.apps) {
+      setAppsSubTab(extraTab.apps);
+      setAppsViewKey((k) => k + 1);
+    }
+    if (section === 'overview' && extraTab?.overview) {
+      setOverviewSubTab(extraTab.overview);
+      setOverviewViewKey((k) => k + 1);
     }
     setMobileMenuOpen(false);
   };
@@ -814,6 +857,162 @@ export default function App() {
     }
   };
 
+  const handleUpdateNewAppSentinel = (patch: Partial<NewAppSentinelSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      newAppSentinel: { ...prev.newAppSentinel, ...patch }
+    }));
+  };
+
+  const handleBlockSentinelSdks = (appId: string) => {
+    const target = config.newAppSentinel.observedApps.find((a) => a.id === appId);
+    updateConfigAndLogs((prev) => blockAllSentinelSdks(prev, appId));
+    if (target) {
+      showToast(
+        `${target.appName}: ${target.trackerDomains.length} domini SDK bloccati nella Blacklist.`
+      );
+    }
+  };
+
+  const handleTrustSentinelApp = (appId: string) => {
+    const target = config.newAppSentinel.observedApps.find((a) => a.id === appId);
+    setConfig((prev) => markSentinelAppTrusted(prev, appId));
+    if (target) {
+      showToast(`${target.appName} contrassegnata come app consentita.`);
+    }
+  };
+
+  const handleSplitTunnelSentinelApp = (packageName: string, appName: string) => {
+    updateConfigAndLogs((prev) => {
+      const exists = prev.apps.some((a) => a.packageName === packageName);
+      if (exists) {
+        return {
+          ...prev,
+          apps: prev.apps.map((a) =>
+            a.packageName === packageName ? { ...a, bypassed: !a.bypassed } : a
+          )
+        };
+      }
+      return {
+        ...prev,
+        apps: [
+          {
+            packageName,
+            appName,
+            category: 'Media e Browser',
+            bypassed: true,
+            reason: 'Aggiunta allo Split Tunnel da Sentinel Nuove App (24h).'
+          },
+          ...prev.apps
+        ]
+      };
+    });
+    showToast(`${appName}: stato Split Tunnel aggiornato.`);
+  };
+
+  const handleSimulateNewAppInstall = () => {
+    const cursor = sentinelSimCursorRef.current;
+    sentinelSimCursorRef.current += 1;
+    setConfig((prev) => addSimulatedSentinelApp(prev, cursor));
+    showToast('Nuova app rilevata da Sentinel 24h: monitoraggio primo avvio avviato.');
+  };
+
+  const handleApplyDnsLeakFix = (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => {
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    if (fixActionId === 'enable_protection') {
+      updateConfigAndLogs((prev) => ({
+        ...prev,
+        protectionEnabled: true,
+        dnsLeakDiagnostic: { ...prev.dnsLeakDiagnostic, lastRunAt: nowTime }
+      }));
+      showToast('Protezione DNS riattivata: leak IPv4 chiuso.');
+    } else if (fixActionId === 'enable_ipv6') {
+      setConfig((prev) => ({
+        ...prev,
+        colorOs: { ...prev.colorOs, ipv6DualStack: true },
+        dnsLeakDiagnostic: { ...prev.dnsLeakDiagnostic, lastRunAt: nowTime }
+      }));
+      showToast('Dual-Stack IPv6 (::/0) attivato: fuga DNS 5G chiusa.');
+    } else if (fixActionId === 'close_browser_doh') {
+      setConfig((prev) => ({
+        ...prev,
+        dnsLeakDiagnostic: {
+          ...prev.dnsLeakDiagnostic,
+          chromeDohBypassClosed: true,
+          braveDohBypassClosed: true,
+          lastRunAt: nowTime
+        }
+      }));
+      showToast('Bypass DoH Chrome/Brave chiuso: 0 Leak DNS verificati.');
+    } else if (fixActionId === 'block_quic') {
+      setConfig((prev) => ({
+        ...prev,
+        colorOs: { ...prev.colorOs, blockQuicHttp3Ads: true },
+        dnsLeakDiagnostic: {
+          ...prev.dnsLeakDiagnostic,
+          blockWebRtcCarrierDns: true,
+          lastRunAt: nowTime
+        }
+      }));
+      showToast('Blocco QUIC UDP 443 e DNS Operatore attivati.');
+    }
+  };
+
+  const handleRerunDnsLeakDiagnostic = () => {
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    setConfig((prev) => ({
+      ...prev,
+      dnsLeakDiagnostic: { ...prev.dnsLeakDiagnostic, lastRunAt: nowTime }
+    }));
+    showToast('Diagnostica Leak DNS, IPv6 e Bypass Browser aggiornata.');
+  };
+
+  const handleUpdateTrackerBurstAlert = (patch: Partial<TrackerBurstAlertSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      trackerBurstAlert: { ...prev.trackerBurstAlert, ...patch }
+    }));
+  };
+
+  const handleMitigateAppBurst = (packageName: string, appName: string) => {
+    setConfig((prev) => {
+      const nextList = prev.trackerBurstAlert.mitigatedAppPackages.includes(packageName)
+        ? prev.trackerBurstAlert.mitigatedAppPackages
+        : [...prev.trackerBurstAlert.mitigatedAppPackages, packageName];
+      return {
+        ...prev,
+        dnsBlockResponse:
+          prev.trackerBurstAlert.antiLoopPolicy === 'nxdomain_fast'
+            ? 'nxdomain'
+            : prev.dnsBlockResponse,
+        trackerBurstAlert: {
+          ...prev.trackerBurstAlert,
+          mitigatedAppPackages: nextList
+        }
+      };
+    });
+    showToast(`${appName}: risposta Anti-Loop applicata, picco retry attenuato.`);
+  };
+
+  const handleMitigateAllBursts = () => {
+    setConfig((prev) => ({
+      ...prev,
+      dnsBlockResponse:
+        prev.trackerBurstAlert.antiLoopPolicy === 'nxdomain_fast'
+          ? 'nxdomain'
+          : prev.dnsBlockResponse,
+      trackerBurstAlert: {
+        ...prev.trackerBurstAlert,
+        mitigatedAppPackages: [
+          'com.instagram.android',
+          'com.heytap.market',
+          'com.einnovation.temu'
+        ]
+      }
+    }));
+    showToast('Tutti i loop di retry in background sono stati attenuati.');
+  };
+
   const handleDownloadAndroidZip = () => {
     const projectFiles = generateAndroidProject(config);
     const archiveBytes = buildZipArchive(
@@ -1048,8 +1247,10 @@ export default function App() {
 
           {activeNav === 'overview' && (
             <OverviewView
+              key={`overview-${overviewViewKey}`}
               config={config}
               logs={logs}
+              initialTab={overviewSubTab}
               onToggleProtection={handleToggleProtection}
               onChangeEngineMode={handleChangeEngineMode}
               onSimulatePacket={handleSimulatePacket}
@@ -1063,11 +1264,18 @@ export default function App() {
               onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
               onUpdateBatteryOptimization={handleUpdateBatteryOptimization}
               onUpdatePrivacyReport={handleUpdatePrivacyReport}
+              onApplyDnsLeakFix={handleApplyDnsLeakFix}
+              onRerunDnsLeakDiagnostic={handleRerunDnsLeakDiagnostic}
+              onUpdateTrackerBurstAlert={handleUpdateTrackerBurstAlert}
+              onMitigateAppBurst={handleMitigateAppBurst}
+              onMitigateAllBursts={handleMitigateAllBursts}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
                 else if (section === 'settings-dns-privacy') navigateTo('settings', 'dns_privacy');
                 else if (section === 'settings-import') navigateTo('settings', 'import');
                 else if (section === 'settings-coloros') navigateTo('settings', 'coloros');
+                else if (section === 'apps-sentinel') navigateTo('apps', undefined, { apps: 'sentinel' });
+                else if (section === 'apps') navigateTo('apps', undefined, { apps: 'split_tunnel' });
                 else navigateTo(section);
               }}
             />
@@ -1091,9 +1299,16 @@ export default function App() {
 
           {activeNav === 'apps' && (
             <AppsSplitTunnelView
+              key={`apps-${appsViewKey}`}
               config={config}
+              initialTab={appsSubTab}
               onToggleAppBypass={handleToggleAppBypass}
               onAddApp={handleAddApp}
+              onUpdateNewAppSentinel={handleUpdateNewAppSentinel}
+              onBlockSentinelSdks={handleBlockSentinelSdks}
+              onTrustSentinelApp={handleTrustSentinelApp}
+              onSplitTunnelSentinelApp={handleSplitTunnelSentinelApp}
+              onSimulateNewAppInstall={handleSimulateNewAppInstall}
             />
           )}
 
@@ -1178,6 +1393,9 @@ export default function App() {
             onChangeUpstreamDns={handleChangeUpstreamDns}
             onExportFullBackup={handleExportJsonBackup}
             onCompactListIndex={handleCompactListIndex}
+            onBlockSentinelSdks={handleBlockSentinelSdks}
+            onApplyDnsLeakFix={handleApplyDnsLeakFix}
+            onMitigateAllBursts={handleMitigateAllBursts}
           />
         </aside>
       </div>
@@ -1241,6 +1459,9 @@ export default function App() {
               onChangeUpstreamDns={handleChangeUpstreamDns}
               onExportFullBackup={handleExportJsonBackup}
               onCompactListIndex={handleCompactListIndex}
+              onBlockSentinelSdks={handleBlockSentinelSdks}
+              onApplyDnsLeakFix={handleApplyDnsLeakFix}
+              onMitigateAllBursts={handleMitigateAllBursts}
             />
           </aside>
         </div>

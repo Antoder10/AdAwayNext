@@ -446,6 +446,87 @@ export interface ColorOsTelemetrySettings {
   oppo_diagnostics: boolean;
 }
 
+export type SentinelSdkCategory = 'Ads' | 'Analytics' | 'Profilazione';
+export type SentinelAppStatus = 'observing' | 'shielded' | 'trusted' | 'bypassed';
+
+export interface SentinelObservedApp {
+  id: string;
+  packageName: string;
+  appName: string;
+  installedLabel: string;
+  hoursRemaining: number;
+  trackerDomains: string[];
+  sdkCategories: SentinelSdkCategory[];
+  status: SentinelAppStatus;
+}
+
+export interface NewAppSentinelSettings {
+  enabled: boolean;
+  notifyOnFirstLaunch: boolean;
+  autoBlockHighRisk: boolean;
+  observedApps: SentinelObservedApp[];
+}
+
+export interface DnsLeakDiagnosticSettings {
+  chromeDohBypassClosed: boolean;
+  braveDohBypassClosed: boolean;
+  blockWebRtcCarrierDns: boolean;
+  lastRunAt: string | null;
+}
+
+export type DnsLeakCheckStatus = 'protected' | 'warning' | 'leak';
+
+export interface DnsLeakCheckRow {
+  id: 'ipv4' | 'ipv6' | 'browser_doh' | 'quic_carrier';
+  label: string;
+  badgeText: string;
+  status: DnsLeakCheckStatus;
+  detail: string;
+  fixActionId?: 'enable_protection' | 'enable_ipv6' | 'close_browser_doh' | 'block_quic';
+  fixLabel?: string;
+}
+
+export interface DnsLeakDiagnosticReport {
+  leakCount: number;
+  warningCount: number;
+  integrityPercent: number;
+  headline: string;
+  subtitle: string;
+  testedAt: string;
+  checks: DnsLeakCheckRow[];
+}
+
+export type BurstRetryThreshold = 40 | 60 | 90;
+export type BurstAntiLoopPolicy = 'nxdomain_fast' | 'null_zero_ip' | 'throttle_5s';
+
+export interface TrackerBurstAlertSettings {
+  enabled: boolean;
+  retryThresholdPerMin: BurstRetryThreshold;
+  antiLoopPolicy: BurstAntiLoopPolicy;
+  autoThrottleBackgroundLoops: boolean;
+  mitigatedAppPackages: string[];
+}
+
+export interface TrackerBurstEvent {
+  id: string;
+  packageName: string;
+  appName: string;
+  domain: string;
+  retriesPerMin: number;
+  baselineRetriesPerMin: number;
+  estimatedBatteryDrainPercentHr: number;
+  mitigated: boolean;
+  mitigationLabel: string | null;
+  sparkline: number[];
+}
+
+export interface TrackerBurstSummary {
+  activeBurstCount: number;
+  peakRetriesPerMin: number;
+  estimatedBatterySavedMinutesDay: number;
+  events: TrackerBurstEvent[];
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -469,6 +550,9 @@ export interface AdAwayConfig {
   listOptimization: ListOptimizationSettings;
   cosmeticFilter: CosmeticFilterSettings;
   colorOsTelemetry: ColorOsTelemetrySettings;
+  newAppSentinel: NewAppSentinelSettings;
+  dnsLeakDiagnostic: DnsLeakDiagnosticSettings;
+  trackerBurstAlert: TrackerBurstAlertSettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

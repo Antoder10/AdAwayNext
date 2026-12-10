@@ -206,6 +206,7 @@ test('generated Kotlin sources and CI workflow pass strict compile, null-safety,
   assert.ok(mainKt, 'MainActivity.kt must exist');
   for (const fnName of [
     'private fun HomeTabContent(',
+    'private fun HomeSentinelLeakBurstSection(',
     'private fun LogTabContent(',
     'private fun ListsTabContent(',
     'private fun SettingsTabContent(',
@@ -215,6 +216,47 @@ test('generated Kotlin sources and CI workflow pass strict compile, null-safety,
     'private fun MainDialogs()'
   ]) {
     assert.ok(mainKt.content.includes(fnName), `MainActivity.kt must declare ${fnName}`);
+  }
+
+  // 3b. Newly implemented modules 01 (Sentinel), 02 (DNS Leak), 05 (Burst Alert) must be generated cleanly
+  const sentinelKt = files.find((f) => f.path.endsWith('NewAppSentinelEngine.kt'));
+  assert.ok(sentinelKt?.content.includes('object NewAppSentinelEngine'));
+  const leakKt = files.find((f) => f.path.endsWith('DnsLeakDiagnostics.kt'));
+  assert.ok(leakKt?.content.includes('object DnsLeakDiagnostics'));
+  assert.ok(leakKt?.content.includes('BuildConfig.ENABLE_IPV6'));
+  assert.ok(leakKt?.content.includes('BuildConfig.BLOCK_QUIC_ADS'));
+  const burstKt = files.find((f) => f.path.endsWith('TrackerBurstDetector.kt'));
+  assert.ok(burstKt?.content.includes('object TrackerBurstDetector'));
+  assert.ok(burstKt?.content.includes('takeIf'));
+  assert.ok(!burstKt?.content.includes('timestampMs'));
+  assert.ok(mainKt.content.includes('HostsRepository.addCustomRule(domain, allow = false)'));
+
+  // 3c. Predictive Back & System Back navigation guards (Android 16 / ColorOS 16)
+  const manifestXml = files.find((f) => f.path.endsWith('AndroidManifest.xml'));
+  assert.ok(manifestXml?.content.includes('android:enableOnBackInvokedCallback="true"'));
+  assert.ok(mainKt.content.includes('import androidx.activity.compose.BackHandler'));
+  assert.ok(mainKt.content.includes('import androidx.compose.ui.window.DialogProperties'));
+  assert.ok(mainKt.content.includes('BackHandler(enabled = shouldInterceptBack)'));
+  assert.ok(mainKt.content.includes('!hasOpenDialog()'));
+  assert.ok(mainKt.content.includes('hasDismissibleInternalState()'));
+  assert.ok(mainKt.content.includes('tabBackStack.removeAt(tabBackStack.lastIndex)'));
+  assert.ok(mainKt.content.includes('Scorri ancora indietro per uscire'));
+  assert.ok(mainKt.content.includes('delay(2000L)'));
+  // Ensure every AlertDialog explicitly enables dismissOnBackPress = true
+  const alertDialogCount = (mainKt.content.match(/AlertDialog\(/g) || []).length;
+  const dismissOnBackCount = (mainKt.content.match(/dismissOnBackPress = true/g) || []).length;
+  assert.ok(alertDialogCount >= 3, 'Expected at least 3 AlertDialogs in MainActivity');
+  assert.equal(
+    dismissOnBackCount,
+    alertDialogCount,
+    'Every AlertDialog in MainActivity must explicitly set dismissOnBackPress = true'
+  );
+  // Ensure no non-Parcelable List<Int> is stored inside rememberSaveable anywhere
+  for (const file of files.filter((f) => f.path.endsWith('.kt'))) {
+    assert.ok(
+      !/rememberSaveable\s*\{[^}]*List<Int>/.test(file.content),
+      `${file.path} must not store non-Parcelable List<Int> in rememberSaveable`
+    );
   }
 
   // 4. Generated CI workflow must escape backticks inside double-quoted bash echo lines

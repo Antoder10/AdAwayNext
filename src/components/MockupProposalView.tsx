@@ -35,7 +35,7 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
       'Bottoni rapidi: Blocca tracker dell’app, Consenti o Escludi da Split Tunnel'
     ],
     url: idea01AppSentinelImg,
-    implemented: false
+    implemented: true
   },
   {
     id: 'idea02',
@@ -50,7 +50,7 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
       'Guida rapida in 1 tap per disattivare il bypass "DNS Sicuro" in Chrome e Brave'
     ],
     url: idea02LeakTestImg,
-    implemented: false
+    implemented: true
   },
   {
     id: 'idea03',
@@ -95,7 +95,7 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
       'Rimedio in 1 tap: risposta anti-loop dedicata o pausa temporanea selettiva'
     ],
     url: idea05BurstAlertImg,
-    implemented: false
+    implemented: true
   }
 ];
 
@@ -199,7 +199,8 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <p className="text-xs font-mono text-[#2563EB] dark:text-[#93C5FD]">
-                  Proposta {activeProposal.code} / 05 · Da approvare
+                  Proposta {activeProposal.code} / 05 ·{' '}
+                  {activeProposal.implemented ? 'Attiva in Console Live' : 'Da approvare'}
                 </p>
                 <h2 className="text-lg sm:text-xl font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] leading-snug">
                   {activeProposal.name}
@@ -269,9 +270,15 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                       <span className="font-mono text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD]">
                         Proposta {proposal.code}
                       </span>
-                      <span className="text-[10.5px] font-semibold text-[#0284C7] dark:text-[#7DD3FC]">
-                        · Nuova
-                      </span>
+                      {proposal.implemented ? (
+                        <span className="text-[10.5px] font-semibold text-[#047857] dark:text-[#6EE7B7]">
+                          · Attiva
+                        </span>
+                      ) : (
+                        <span className="text-[10.5px] font-semibold text-[#0284C7] dark:text-[#7DD3FC]">
+                          · Nuova
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] leading-snug mt-0.5">
                       {proposal.name}

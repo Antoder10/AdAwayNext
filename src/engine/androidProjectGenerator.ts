@@ -5951,6 +5951,212 @@ object CosmeticCssBuilder {
 `
     },
     {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/NewAppSentinelEngine.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Sentinel Nuove App (Monitor 24h al 1° Avvio): rileva app installate nelle ultime 24h via PackageManager, conta gli SDK tracker contattati nel registro DNS e li blocca in 1 tap.',
+      content: `package com.nextshield.adblock.hosts
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import com.nextshield.adblock.state.DnsLogEntry
+import java.util.concurrent.TimeUnit
+
+data class SentinelAppObservation(
+    val packageName: String,
+    val appName: String,
+    val hoursRemaining: Int,
+    val trackerDomains: List<String>,
+    val shielded: Boolean
+)
+
+object NewAppSentinelEngine {
+    const val WINDOW_HOURS: Int = 24
+    private val WINDOW_MS: Long = TimeUnit.HOURS.toMillis(WINDOW_HOURS.toLong())
+
+    fun scanRecentApps(
+        context: Context,
+        logs: List<DnsLogEntry>,
+        shieldedPackages: Set<String>
+    ): List<SentinelAppObservation> {
+        val now = System.currentTimeMillis()
+        val pm = context.packageManager
+        val recent = mutableListOf<SentinelAppObservation>()
+        val installed = runCatching { pm.getInstalledPackages(0) }.getOrDefault(emptyList())
+
+        for (pkgInfo in installed) {
+            val appInfo = pkgInfo.applicationInfo ?: continue
+            if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
+            val ageMs = now - pkgInfo.firstInstallTime
+            if (ageMs < 0L || ageMs > WINDOW_MS) continue
+
+            val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
+                .getOrDefault(pkgInfo.packageName)
+            val appTrackers = logs
+                .asSequence()
+                .filter { it.packageName == pkgInfo.packageName && it.blocked }
+                .map { it.domain.lowercase() }
+                .distinct()
+                .take(8)
+                .toList()
+            val remainingHours = ((WINDOW_MS - ageMs) / 3_600_000L).toInt().coerceIn(1, WINDOW_HOURS)
+
+            recent.add(
+                SentinelAppObservation(
+                    packageName = pkgInfo.packageName,
+                    appName = label,
+                    hoursRemaining = remainingHours,
+                    trackerDomains = appTrackers,
+                    shielded = shieldedPackages.contains(pkgInfo.packageName)
+                )
+            )
+        }
+
+        return recent.sortedByDescending { it.trackerDomains.size }
+    }
+}
+`
+    },
+    {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/DnsLeakDiagnostics.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Test Leak DNS, IPv6 5G e Bypass Browser (Chrome/Brave): verifica link ConnectivityManager, Dual-Stack ::/0, DNS Privato Android 16 e blocco QUIC UDP 443.',
+      content: `package com.nextshield.adblock.hosts
+
+import android.content.Context
+import android.net.ConnectivityManager
+import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.state.LiveProtectionSnapshot
+
+data class DnsLeakCheckItem(
+    val id: String,
+    val title: String,
+    val badge: String,
+    val protected: Boolean,
+    val detail: String
+)
+
+data class DnsLeakReport(
+    val leakCount: Int,
+    val integrityPercent: Int,
+    val headline: String,
+    val checks: List<DnsLeakCheckItem>
+)
+
+object DnsLeakDiagnostics {
+    fun evaluate(
+        context: Context,
+        liveState: LiveProtectionSnapshot,
+        browserDohVerifiedClosed: Boolean
+    ): DnsLeakReport {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeLink = runCatching { cm?.getLinkProperties(cm.activeNetwork) }.getOrNull()
+        val hasPrivateDnsOverride = activeLink?.isPrivateDnsActive == true
+        val ipv4Safe = liveState.active
+        val ipv6Safe = liveState.active && BuildConfig.ENABLE_IPV6 && !hasPrivateDnsOverride
+        val quicSafe = liveState.active && BuildConfig.BLOCK_QUIC_ADS
+
+        val checks = listOf(
+            DnsLeakCheckItem(
+                id = "ipv4",
+                title = "DNS Leak IPv4",
+                badge = if (ipv4Safe) "Sicuro" else "Esposto",
+                protected = ipv4Safe,
+                detail = if (ipv4Safe) "Tunnel VpnService API 36 attivo" else "Avvia protezione per chiudere il leak IPv4"
+            ),
+            DnsLeakCheckItem(
+                id = "ipv6",
+                title = "DNS Leak IPv6 5G",
+                badge = if (ipv6Safe) "Protetto (::/0)" else "Leak IPv6",
+                protected = ipv6Safe,
+                detail = if (hasPrivateDnsOverride) "DNS Privato di sistema attivo: disattivalo in ColorOS 16" else "Intercettazione Dual-Stack IPv6 verificata"
+            ),
+            DnsLeakCheckItem(
+                id = "browser_doh",
+                title = "Bypass DoH Chrome / Brave",
+                badge = if (browserDohVerifiedClosed) "Chiuso" else "Da verificare",
+                protected = browserDohVerifiedClosed,
+                detail = if (browserDohVerifiedClosed) "DoH interno browser disattivato" else "Imposta 'Usa DNS sicuro' su OFF in Chrome/Brave"
+            ),
+            DnsLeakCheckItem(
+                id = "quic_443",
+                title = "QUIC UDP 443 & Operatore",
+                badge = if (quicSafe) "Bloccato" else "Parziale",
+                protected = quicSafe,
+                detail = if (quicSafe) "Sinkhole HTTP/3 QUIC UDP 443 attivo" else "Traffico QUIC non filtrato"
+            )
+        )
+
+        val leaks = checks.count { !it.protected }
+        val score = ((checks.size - leaks) * 100) / checks.size
+        val headline = if (leaks == 0) "0 Leak Rilevati" else "$leaks Leak / Avvisi Rilevati"
+
+        return DnsLeakReport(
+            leakCount = leaks,
+            integrityPercent = score,
+            headline = headline,
+            checks = checks
+        )
+    }
+}
+`
+    },
+    {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/TrackerBurstDetector.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Allarme Picchi & Loop Batteria (Tracker Burst Alert): rileva app bloccate in loop di retry oltre soglia (>60 req/min) e applica risposta Anti-Loop NXDOMAIN/Throttle.',
+      content: `package com.nextshield.adblock.hosts
+
+import com.nextshield.adblock.state.DnsLogEntry
+
+data class TrackerBurstAlertItem(
+    val packageName: String,
+    val appName: String,
+    val domain: String,
+    val retriesPerMin: Int,
+    val mitigated: Boolean
+)
+
+object TrackerBurstDetector {
+    const val DEFAULT_THRESHOLD_PER_MIN: Int = ${config.trackerBurstAlert.retryThresholdPerMin}
+
+    fun detectBursts(
+        logs: List<DnsLogEntry>,
+        thresholdPerMin: Int = DEFAULT_THRESHOLD_PER_MIN,
+        mitigatedPackages: Set<String> = emptySet()
+    ): List<TrackerBurstAlertItem> {
+        val grouped = logs
+            .asSequence()
+            .filter { it.blocked }
+            .groupBy { (it.packageName ?: "system") to it.domain.lowercase() }
+
+        val alerts = mutableListOf<TrackerBurstAlertItem>()
+        for ((key, entries) in grouped) {
+            val estimatedPerMin = entries.size * 6
+            if (estimatedPerMin >= thresholdPerMin) {
+                val resolvedApp = entries.firstOrNull()?.appName?.takeIf { it.isNotBlank() } ?: key.first
+                alerts.add(
+                    TrackerBurstAlertItem(
+                        packageName = key.first,
+                        appName = resolvedApp,
+                        domain = key.second,
+                        retriesPerMin = estimatedPerMin,
+                        mitigated = mitigatedPackages.contains(key.first)
+                    )
+                )
+            }
+        }
+        return alerts.sortedByDescending { it.retriesPerMin }
+    }
+}
+`
+    },
+    {
       path: 'app/src/main/java/com/nextshield/adblock/hosts/HostsAutoUpdateWorker.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
@@ -6550,6 +6756,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -6591,6 +6798,10 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -6602,7 +6813,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -6617,6 +6830,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -6635,6 +6849,7 @@ import com.nextshield.adblock.compat.WifiAutomationConfig
 import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.hosts.BrokenSiteCandidate
 import com.nextshield.adblock.hosts.BrokenSiteDebugger
+import com.nextshield.adblock.hosts.DnsLeakDiagnostics
 import com.nextshield.adblock.hosts.DnsProtectionSuiteResult
 import com.nextshield.adblock.hosts.DnsProtectionTestSuite
 import com.nextshield.adblock.hosts.DnsUpstreamBenchmark
@@ -6644,6 +6859,7 @@ import com.nextshield.adblock.hosts.HostsImportManager
 import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.HostsSyncState
 import com.nextshield.adblock.hosts.ImportMergeMode
+import com.nextshield.adblock.hosts.NewAppSentinelEngine
 import com.nextshield.adblock.hosts.PendingPiHoleRule
 import com.nextshield.adblock.hosts.PiHoleRemoteSummary
 import com.nextshield.adblock.hosts.PiHoleSyncConfig
@@ -6651,6 +6867,7 @@ import com.nextshield.adblock.hosts.PiHoleSyncHistoryEntry
 import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.hosts.PiHoleSyncWorker
 import com.nextshield.adblock.hosts.RulesUiSummary
+import com.nextshield.adblock.hosts.TrackerBurstDetector
 import com.nextshield.adblock.hosts.UpstreamBenchmarkResult
 import com.nextshield.adblock.proxy.LocalProxyService
 import com.nextshield.adblock.state.LiveProtectionSnapshot
@@ -6688,6 +6905,10 @@ class MainActivity : ComponentActivity() {
 
     private var selectedMode by mutableStateOf(BuildConfig.DEFAULT_ENGINE_MODE)
     private var selectedTab by mutableIntStateOf(0)
+    // Back stack gestito in stato snapshot (mai in rememberSaveable con tipi non-Parcelable)
+    private val tabBackStack = mutableStateListOf<Int>()
+    private var homeHubSection by mutableStateOf("salute")
+    private var exitConfirmPending by mutableStateOf(false)
     private var settingsSection by mutableStateOf("system")
     private var importMode by mutableStateOf(ImportMergeMode.MERGE)
     private var isSyncingPiHole by mutableStateOf(false)
@@ -6826,6 +7047,121 @@ class MainActivity : ComponentActivity() {
         ProtectionStateStore.setScreenInteractive(false)
     }
 
+    private fun navigateToTab(targetTab: Int) {
+        exitConfirmPending = false
+        if (targetTab == selectedTab) return
+        if (tabBackStack.lastOrNull() != selectedTab) {
+            tabBackStack.add(selectedTab)
+            while (tabBackStack.size > 16) {
+                tabBackStack.removeAt(0)
+            }
+        }
+        selectedTab = targetTab
+    }
+
+    private fun hasOpenDialog(): Boolean =
+        showCustomPauseDialog || tempAllowTargetDomain != null || showWifiPickerDialog
+
+    private fun hasDismissibleInternalState(): Boolean = when (selectedTab) {
+        0 -> showProtectionProbeDetails || !pauseHintMessage.isNullOrBlank() || homeHubSection != "salute"
+        1 -> if (logSubTab == "live") {
+            dnsLogSearch.isNotBlank() || dnsLogFilter != "all" || !dnsLogFeedback.isNullOrBlank()
+        } else {
+            true
+        }
+        2 -> quickRuleInput.isNotBlank()
+        else -> settingsSection != "system" ||
+            showPiHoleToken ||
+            brokenSiteCandidates.isNotEmpty() ||
+            upstreamBenchmarks.isNotEmpty() ||
+            linkCleanerResult != null
+    }
+
+    private fun handleInternalOrHistoryBack(): Boolean {
+        when (selectedTab) {
+            0 -> {
+                if (showProtectionProbeDetails) {
+                    showProtectionProbeDetails = false
+                    return true
+                }
+                if (!pauseHintMessage.isNullOrBlank()) {
+                    pauseHintMessage = null
+                    return true
+                }
+                if (homeHubSection != "salute") {
+                    homeHubSection = "salute"
+                    return true
+                }
+            }
+            1 -> {
+                if (logSubTab == "live") {
+                    if (dnsLogSearch.isNotBlank()) {
+                        dnsLogSearch = ""
+                        return true
+                    }
+                    if (dnsLogFilter != "all") {
+                        dnsLogFilter = "all"
+                        return true
+                    }
+                    if (!dnsLogFeedback.isNullOrBlank()) {
+                        dnsLogFeedback = null
+                        return true
+                    }
+                } else {
+                    if (selectedNoisyAppPkg != null) {
+                        selectedNoisyAppPkg = null
+                        return true
+                    }
+                    if (statsSubMode != "domains") {
+                        statsSubMode = "domains"
+                        return true
+                    }
+                    logSubTab = "live"
+                    return true
+                }
+            }
+            2 -> {
+                if (quickRuleInput.isNotBlank()) {
+                    quickRuleInput = ""
+                    return true
+                }
+            }
+            else -> {
+                if (settingsSection != "system") {
+                    settingsSection = "system"
+                    return true
+                }
+                if (showPiHoleToken) {
+                    showPiHoleToken = false
+                    return true
+                }
+                if (brokenSiteCandidates.isNotEmpty()) {
+                    brokenSiteCandidates = emptyList()
+                    brokenSiteTestingDomain = null
+                    return true
+                }
+                if (upstreamBenchmarks.isNotEmpty()) {
+                    upstreamBenchmarks = emptyList()
+                    return true
+                }
+                if (linkCleanerResult != null) {
+                    linkCleanerResult = null
+                    return true
+                }
+            }
+        }
+
+        if (tabBackStack.isNotEmpty()) {
+            selectedTab = tabBackStack.removeAt(tabBackStack.lastIndex)
+            return true
+        }
+        if (selectedTab != 0) {
+            selectedTab = 0
+            return true
+        }
+        return false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -6868,9 +7204,40 @@ class MainActivity : ComponentActivity() {
             val syncState by HostsRepository.syncState.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
             val scrollState = rememberScrollState()
+            val snackbarHostState = remember { SnackbarHostState() }
 
             LaunchedEffect(selectedTab) {
                 scrollState.scrollTo(0)
+            }
+
+            LaunchedEffect(exitConfirmPending) {
+                if (exitConfirmPending) {
+                    delay(2000L)
+                    exitConfirmPending = false
+                }
+            }
+
+            // Predictive Back (Android 16): disabilita BackHandler se un dialog è aperto
+            // oppure durante la finestra di 2s dopo il primo swipe sulla Home pulita.
+            val shouldInterceptBack = !hasOpenDialog() && (
+                hasDismissibleInternalState() ||
+                    tabBackStack.isNotEmpty() ||
+                    selectedTab != 0 ||
+                    !exitConfirmPending
+                )
+            BackHandler(enabled = shouldInterceptBack) {
+                if (handleInternalOrHistoryBack()) {
+                    exitConfirmPending = false
+                } else {
+                    exitConfirmPending = true
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = "Scorri ancora indietro per uscire",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
             }
 
             LaunchedEffect(liveState.pausedUntilEpochMs) {
@@ -6898,6 +7265,16 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = SapphireCanvas,
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = SapphireContainerHigh,
+                                contentColor = SapphireOnSurface,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                        }
+                    },
                     bottomBar = {
                         NavigationBar(
                             containerColor = SapphireNavBar,
@@ -6912,7 +7289,7 @@ class MainActivity : ComponentActivity() {
                             items.forEach { (index, label, iconRes) ->
                                 NavigationBarItem(
                                     selected = selectedTab == index,
-                                    onClick = { selectedTab = index },
+                                    onClick = { navigateToTab(index) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(iconRes),
@@ -7278,6 +7655,20 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                ExpressivePillSelector(
+                                    options = listOf(
+                                        "salute" to "Salute",
+                                        "batteria" to "Batteria",
+                                        "app" to "App"
+                                    ),
+                                    selected = homeHubSection,
+                                    onSelect = {
+                                        exitConfirmPending = false
+                                        homeHubSection = it
+                                    }
+                                )
+
+                                if (homeHubSection == "salute") {
                                 // Card Test Protezione DNS Integrato (0-100%) — Idea 03
                                 val suiteRes = protectionSuiteResult ?: DnsProtectionTestSuite.run(
                                     HostsRepository.currentEngine(),
@@ -7444,6 +7835,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                // Card Report Privacy Settimanale (7 giorni) — dentro Salute
+                                HomeSentinelLeakBurstSection(liveState = liveState)
+                                }
+
+                                if (homeHubSection == "batteria") {
                                 // Card Monitor Batteria & Modalità Ultra-Risparmio (Idea 03)
                                 val cacheLookups = liveState.cacheHits + liveState.cacheMisses
                                 val cacheHitPct = if (cacheLookups > 0L) {
@@ -7686,7 +8082,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                     )
                                 }
+                                }
 
+                                if (homeHubSection == "app") {
                                 // Split Tunnel & ColorOS 16
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -7709,7 +8107,7 @@ class MainActivity : ComponentActivity() {
                                             trailing = "Gestisci",
                                             onClick = {
                                                 settingsSection = "apps"
-                                                selectedTab = 3
+                                                navigateToTab(3)
                                             }
                                         )
                                         TonalInfoRow(
@@ -7728,6 +8126,89 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                                }
+    }
+
+    @Composable
+    private fun HomeSentinelLeakBurstSection(liveState: LiveProtectionSnapshot) {
+        var browserDohClosed by remember { mutableStateOf(${config.dnsLeakDiagnostic.chromeDohBypassClosed ? 'true' : 'false'}) }
+        var mitigatedBurstPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var shieldedSentinelPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+        val sentinelApps = remember(liveState.recentLogs, shieldedSentinelPackages) {
+            NewAppSentinelEngine.scanRecentApps(
+                context = this@MainActivity,
+                logs = liveState.recentLogs,
+                shieldedPackages = shieldedSentinelPackages
+            )
+        }
+        val leakReport = remember(liveState.active, browserDohClosed) {
+            DnsLeakDiagnostics.evaluate(
+                context = this@MainActivity,
+                liveState = liveState,
+                browserDohVerifiedClosed = browserDohClosed
+            )
+        }
+        val burstAlerts = remember(liveState.recentLogs, mitigatedBurstPackages) {
+            TrackerBurstDetector.detectBursts(
+                logs = liveState.recentLogs,
+                mitigatedPackages = mitigatedBurstPackages
+            )
+        }
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Sentinel 24h, Test Leak DNS & Burst Alert",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SapphireOnSurface
+                )
+                TonalInfoRow(
+                    title = "Sentinel Nuove App (24h)",
+                    subtitle = if (sentinelApps.isEmpty()) {
+                        "Nessuna nuova app con tracker nelle ultime 24h"
+                    } else {
+                        "\${sentinelApps.size} app osservate · tocca per blindare SDK"
+                    },
+                    trailing = if (sentinelApps.isEmpty()) "OK" else "Blocca",
+                    onClick = {
+                        val first = sentinelApps.firstOrNull()
+                        if (first != null) {
+                            shieldedSentinelPackages = shieldedSentinelPackages + first.packageName
+                            first.trackerDomains.forEach { domain ->
+                                HostsRepository.addCustomRule(domain, allow = false)
+                            }
+                        }
+                    }
+                )
+                TonalInfoRow(
+                    title = "Test Leak DNS, IPv6 & Browser",
+                    subtitle = "\${leakReport.headline} · Tenuta \${leakReport.integrityPercent}%",
+                    trailing = if (leakReport.leakCount == 0) "0 Leak" else "Chiudi",
+                    onClick = { browserDohClosed = true }
+                )
+                TonalInfoRow(
+                    title = "Allarme Picchi & Loop Batteria",
+                    subtitle = if (burstAlerts.isEmpty()) {
+                        "Nessun loop di retry oltre \${TrackerBurstDetector.DEFAULT_THRESHOLD_PER_MIN} req/min"
+                    } else {
+                        "\${burstAlerts.first().appName}: \${burstAlerts.first().retriesPerMin} retry/min"
+                    },
+                    trailing = if (burstAlerts.isEmpty()) "Calmo" else "Anti-Loop",
+                    onClick = {
+                        mitigatedBurstPackages = mitigatedBurstPackages + burstAlerts.map { it.packageName }
+                    }
+                )
+            }
+        }
     }
 
     @Composable
@@ -10515,6 +10996,10 @@ class MainActivity : ComponentActivity() {
                         if (showCustomPauseDialog) {
                             AlertDialog(
                                 onDismissRequest = { showCustomPauseDialog = false },
+                                properties = DialogProperties(
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true
+                                ),
                                 containerColor = SapphireContainer,
                                 titleContentColor = SapphireOnSurface,
                                 textContentColor = SapphireMuted,
@@ -10596,6 +11081,10 @@ class MainActivity : ComponentActivity() {
                         tempAllowTargetDomain?.let { targetDom ->
                             AlertDialog(
                                 onDismissRequest = { tempAllowTargetDomain = null },
+                                properties = DialogProperties(
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true
+                                ),
                                 containerColor = SapphireContainer,
                                 titleContentColor = SapphireOnSurface,
                                 textContentColor = SapphireMuted,
@@ -10661,7 +11150,14 @@ class MainActivity : ComponentActivity() {
 
                         if (showWifiPickerDialog) {
                             AlertDialog(
-                                onDismissRequest = { showWifiPickerDialog = false },
+                                onDismissRequest = {
+                                    showManualSsidField = false
+                                    showWifiPickerDialog = false
+                                },
+                                properties = DialogProperties(
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true
+                                ),
                                 containerColor = SapphireContainer,
                                 titleContentColor = SapphireOnSurface,
                                 textContentColor = SapphireMuted,

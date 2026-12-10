@@ -446,6 +446,66 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     app_market_ads: true,
     global_search_shelf: true,
     oppo_diagnostics: true
+  },
+  newAppSentinel: {
+    enabled: true,
+    notifyOnFirstLaunch: true,
+    autoBlockHighRisk: false,
+    observedApps: [
+      {
+        id: 'sent-temu',
+        packageName: 'com.einnovation.temu',
+        appName: 'Temu Shopping',
+        installedLabel: 'Installata 12 min fa',
+        hoursRemaining: 23,
+        trackerDomains: [
+          'graph.facebook.com',
+          'adjust.com',
+          'analytics.tiktok.com',
+          'app-measurement.com',
+          'api2.branch.io'
+        ],
+        sdkCategories: ['Ads', 'Analytics', 'Profilazione'],
+        status: 'observing'
+      },
+      {
+        id: 'sent-capcut',
+        packageName: 'com.lemon.lvoverseas',
+        appName: 'CapCut Video Editor',
+        installedLabel: 'Installata 3 ore fa',
+        hoursRemaining: 21,
+        trackerDomains: [
+          'log-va.tiktokv.com',
+          'ads-api.tiktok.com',
+          'sdk.iad-01.braze.com'
+        ],
+        sdkCategories: ['Ads', 'Analytics'],
+        status: 'observing'
+      },
+      {
+        id: 'sent-notes',
+        packageName: 'org.standardnotes.offline',
+        appName: 'Notes Offline',
+        installedLabel: 'Installata ieri',
+        hoursRemaining: 4,
+        trackerDomains: [],
+        sdkCategories: [],
+        status: 'trusted'
+      }
+    ]
+  },
+  dnsLeakDiagnostic: {
+    chromeDohBypassClosed: false,
+    braveDohBypassClosed: true,
+    blockWebRtcCarrierDns: true,
+    lastRunAt: null
+  },
+  trackerBurstAlert: {
+    enabled: true,
+    retryThresholdPerMin: 60,
+    antiLoopPolicy: 'nxdomain_fast',
+    autoThrottleBackgroundLoops: false,
+    mitigatedAppPackages: []
   }
 };
 

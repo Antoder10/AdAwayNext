@@ -35,8 +35,19 @@ import {
 } from '../engine/powerShieldEngine';
 import { runDnsProtectionSuite } from '../engine/protectionTestEngine';
 import { computeBatteryEfficiencyMetrics } from '../engine/remoteAndBatteryEngine';
+import {
+  evaluateObservedApps,
+  evaluateTrackerBursts,
+  runDnsLeakDiagnostic
+} from '../engine/sentinelLeakBurstEngine';
+import {
+  pushTabHistory,
+  resolveSystemBackAction,
+  type PhoneBackTab
+} from '../engine/backNavigationEngine';
 import type {
   AdAwayConfig,
+  DnsLeakCheckRow,
   EngineMode,
   PiHoleRemoteMaintenanceAction,
   PiHoleRemotePauseMinutes,
@@ -79,6 +90,9 @@ interface OnePlusPhonePreviewProps {
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onExportFullBackup: () => void;
   onCompactListIndex: () => void;
+  onBlockSentinelSdks: (appId: string) => void;
+  onApplyDnsLeakFix: (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => void;
+  onMitigateAllBursts: () => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -120,7 +134,10 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onUpdateWifiAutomation,
   onChangeUpstreamDns,
   onExportFullBackup,
-  onCompactListIndex
+  onCompactListIndex,
+  onBlockSentinelSdks,
+  onApplyDnsLeakFix,
+  onMitigateAllBursts
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
@@ -129,6 +146,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const [phoneSelectedAppPkg, setPhoneSelectedAppPkg] = useState<string | null>(null);
   const [phoneTempSheetDomain, setPhoneTempSheetDomain] = useState<string | null>(null);
   const [phoneDnsTestOpen, setPhoneDnsTestOpen] = useState<boolean>(false);
+  const [shieldHubTab, setShieldHubTab] = useState<'health' | 'battery' | 'apps'>('health');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [listsSubTab, setListsSubTab] = useState<'sources' | 'wildcard'>('sources');
   const [phoneWifiPickerOpen, setPhoneWifiPickerOpen] = useState(false);
@@ -144,6 +162,109 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   // Dedicated Registro DNS tab state (Layout 01)
   const [logSearch, setLogSearch] = useState<string>('');
   const [logFilter, setLogFilter] = useState<'all' | 'blocked' | 'allowed'>('all');
+
+  // Android 16 System Back / Predictive Back stack & 2s exit guard
+  const [tabHistory, setTabHistory] = useState<PhoneBackTab[]>([]);
+  const [exitArmedUntilMs, setExitArmedUntilMs] = useState<number>(0);
+  const [backSnackbar, setBackSnackbar] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!backSnackbar) return;
+    const id = window.setTimeout(() => {
+      setBackSnackbar(null);
+      setExitArmedUntilMs(0);
+    }, 2000);
+    return () => window.clearTimeout(id);
+  }, [backSnackbar]);
+
+  const navigatePhoneTab = (nextTab: PhoneBackTab) => {
+    setExitArmedUntilMs(0);
+    setBackSnackbar(null);
+    setTabHistory((prev) => pushTabHistory(prev, activeTab, nextTab));
+    setActiveTab(nextTab);
+  };
+
+  const handlePhoneSystemBack = () => {
+    const now = Date.now();
+    const action = resolveSystemBackAction(
+      {
+        activeTab,
+        tabHistory,
+        hasTempAllowSheet: phoneTempSheetDomain !== null,
+        hasWifiPicker: phoneWifiPickerOpen,
+        showCustomPause,
+        dnsTestExpanded: phoneDnsTestOpen,
+        shieldHubTab,
+        logSubTab,
+        statsMode,
+        selectedAppPkg: phoneSelectedAppPkg,
+        logSearch,
+        logFilter,
+        listsSubTab,
+        settingsSub,
+        exitArmedUntilMs
+      },
+      now
+    );
+
+    switch (action.type) {
+      case 'dismiss_temp_allow_sheet':
+        setPhoneTempSheetDomain(null);
+        break;
+      case 'dismiss_wifi_picker':
+        setPhoneWifiPickerOpen(false);
+        break;
+      case 'dismiss_custom_pause':
+        setShowCustomPause(false);
+        break;
+      case 'collapse_dns_test':
+        setPhoneDnsTestOpen(false);
+        break;
+      case 'reset_shield_hub':
+        setShieldHubTab('health');
+        break;
+      case 'clear_log_search':
+        setLogSearch('');
+        break;
+      case 'reset_log_filter':
+        setLogFilter('all');
+        break;
+      case 'clear_selected_app':
+        setPhoneSelectedAppPkg(null);
+        break;
+      case 'reset_stats_mode':
+        setStatsMode('domains');
+        break;
+      case 'reset_log_subtab':
+        setLogSubTab('live');
+        break;
+      case 'reset_lists_subtab':
+        setListsSubTab('sources');
+        break;
+      case 'reset_settings_sub':
+        setSettingsSub('system');
+        break;
+      case 'pop_tab':
+        setTabHistory(action.nextHistory);
+        setActiveTab(action.targetTab);
+        setExitArmedUntilMs(0);
+        setBackSnackbar(null);
+        break;
+      case 'go_home':
+        setActiveTab('shield');
+        setExitArmedUntilMs(0);
+        setBackSnackbar(null);
+        break;
+      case 'arm_exit':
+        setExitArmedUntilMs(action.armedUntilMs);
+        setBackSnackbar(action.message);
+        break;
+      case 'allow_system_exit':
+        setExitArmedUntilMs(0);
+        setBackSnackbar('Uscita pulita · Predictive Back');
+        break;
+    }
+  };
 
   useEffect(() => {
     if (config.temporaryAllowlist.length === 0) return;
@@ -627,182 +748,367 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       )}
                     </div>
 
-                    {/* Compact Battery Efficiency + Ultra-Saver Card (Idea 03) */}
+                    {/* Organized 3-pill Hub: Salute | Batteria | App */}
                     {(() => {
                       const phoneBattery = computeBatteryEfficiencyMetrics(config, logs);
-                      return (
-                        <div
-                          data-testid="phone-battery-card"
-                          className="rounded-[20px] bg-[#142646] p-3 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-white">
-                              Batteria · {phoneBattery.estimatedDailyDrainPercent.toFixed(1).replace('.', ',')}%/g
-                            </p>
-                            <p className="text-[9.5px] text-[#6EE7B7]">
-                              Cache Hit {phoneBattery.cacheHitRatePercent}% · TTL {phoneBattery.activeCacheTtlSeconds}s
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            data-testid="phone-ultra-saver-toggle"
-                            onClick={onToggleUltraBatterySaver}
-                            className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
-                              config.batteryOptimization.ultraSaverEnabled
-                                ? 'bg-[#34D399] text-[#0B1528]'
-                                : 'bg-[#0E1B33] border border-[#2D4B82] text-[#C7DDFE]'
-                            }`}
-                          >
-                            {config.batteryOptimization.ultraSaverEnabled ? 'Ultra ON' : 'Ultra OFF'}
-                          </button>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Compact Weekly Privacy Report + DoQ Pill (Ideas 02 & 05) */}
-                    {(() => {
                       const phoneWeekly = computeWeeklyPrivacyReport(config, logs);
-                      return (
-                        <button
-                          type="button"
-                          data-testid="phone-weekly-report-card"
-                          onClick={() => onOpenSection('overview')}
-                          className="w-full rounded-[20px] bg-[#142646] hover:bg-[#1A315A] p-3 flex items-center justify-between gap-2 text-left cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-white">
-                              Report 7g · {phoneWeekly.totalBlockedWeek.toLocaleString('it-IT')} tracker
-                            </p>
-                            <p className="text-[9.5px] text-[#A3BBE0] truncate">
-                              {phoneWeekly.saved5gMegabytes.toFixed(0)} MB 5G · +{phoneWeekly.savedBatteryMinutes}m · {config.upstreamBenchmark.protocol.toUpperCase()}
-                            </p>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[9.5px] font-bold shrink-0">
-                            {phoneWeekly.weekOverWeekDeltaPercent}%
-                          </span>
-                        </button>
+                      const sentinelApps = evaluateObservedApps(config);
+                      const observingCount = sentinelApps.filter((a) => a.status === 'observing').length;
+                      const firstObserving = sentinelApps.find((a) => a.status === 'observing');
+                      const leakReport = runDnsLeakDiagnostic(config);
+                      const leakTotal = leakReport.leakCount + leakReport.warningCount;
+                      const firstFix = leakReport.checks.find((c) => c.fixActionId)?.fixActionId;
+                      const burstSummary = evaluateTrackerBursts(config);
+                      const topBurst = burstSummary.events.find(
+                        (e) =>
+                          !e.mitigated &&
+                          e.retriesPerMin >= config.trackerBurstAlert.retryThresholdPerMin
                       );
-                    })()}
 
-                    {/* Compact DNS Protection Test launcher + inline report (Idea 03) */}
-                    <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
-                      <button
-                        type="button"
-                        data-testid="phone-open-dns-test-btn"
-                        onClick={() => setPhoneDnsTestOpen((prev) => !prev)}
-                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-semibold text-white">
-                            Test Protezione DNS
-                          </p>
-                          <p className="text-[9.5px] text-[#A3BBE0]">
-                            {phoneProtectionSuite.blockedCount}/{phoneProtectionSuite.totalCount} sonde bloccate
-                          </p>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] font-mono text-[10.5px] font-bold shrink-0">
-                          {phoneProtectionSuite.score}%
-                        </span>
-                      </button>
-
-                      {phoneDnsTestOpen && (
-                        <div className="pt-1.5 border-t border-[#1E3764] space-y-1.5">
-                          {phoneProtectionSuite.categories.map((cat) => (
-                            <div key={cat.id} className="space-y-0.5">
-                              <div className="flex items-center justify-between text-[9.5px] text-[#C7DDFE]">
-                                <span>{cat.label}</span>
-                                <span className="font-mono">
-                                  {cat.blockedCount}/{cat.totalCount}
-                                </span>
-                              </div>
-                              <div className="h-1.5 rounded-full bg-[#0E1B33] overflow-hidden">
-                                <div
-                                  className={cat.percent === 100 ? 'h-full bg-[#10B981]' : 'h-full bg-[#3B82F6]'}
-                                  style={{ width: `${cat.percent}%` }}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                          {phoneProtectionSuite.recommendations[0] && (
+                      return (
+                        <div className="space-y-2.5">
+                          <div
+                            role="tablist"
+                            aria-label="Sezioni Scudo telefono"
+                            data-testid="phone-shield-hub-tabs"
+                            className="grid grid-cols-3 p-0.5 rounded-full bg-[#0E1B33] border border-[#243E70]"
+                          >
                             <button
                               type="button"
-                              onClick={() => {
-                                const rec = phoneProtectionSuite.recommendations[0];
-                                if (rec.actionType === 'enable_source' && rec.sourceId) {
-                                  onToggleSource(rec.sourceId);
-                                } else if (rec.actionType === 'enable_protection') {
-                                  onToggleProtection();
-                                } else if (rec.actionType === 'block_domain' && rec.domain) {
-                                  onQuickAddRule('blacklist', rec.domain);
-                                }
-                              }}
-                              className="w-full mt-1 py-1.5 px-2.5 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-semibold cursor-pointer"
+                              role="tab"
+                              aria-selected={shieldHubTab === 'health'}
+                              data-testid="phone-hub-health"
+                              onClick={() => setShieldHubTab('health')}
+                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                shieldHubTab === 'health'
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'text-[#B8CEF0] hover:text-white'
+                              }`}
                             >
-                              {phoneProtectionSuite.recommendations[0].title}
+                              <span>Salute</span>
+                              {leakTotal > 0 && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" aria-hidden="true" />
+                              )}
                             </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={shieldHubTab === 'battery'}
+                              data-testid="phone-hub-battery"
+                              onClick={() => setShieldHubTab('battery')}
+                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                shieldHubTab === 'battery'
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'text-[#B8CEF0] hover:text-white'
+                              }`}
+                            >
+                              <span>Batteria</span>
+                              {burstSummary.activeBurstCount > 0 && (
+                                <span className="px-1 rounded-full bg-[#F59E0B] text-[#0B1528] text-[8.5px] font-bold">
+                                  {burstSummary.activeBurstCount}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={shieldHubTab === 'apps'}
+                              data-testid="phone-hub-apps"
+                              onClick={() => setShieldHubTab('apps')}
+                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                shieldHubTab === 'apps'
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'text-[#B8CEF0] hover:text-white'
+                              }`}
+                            >
+                              <span>App</span>
+                              {observingCount > 0 && (
+                                <span className="px-1 rounded-full bg-[#FB7185] text-[#0B1528] text-[8.5px] font-bold">
+                                  {observingCount}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+
+                          {shieldHubTab === 'health' && (
+                            <div className="space-y-2">
+                              {/* DNS Protection Test expandable card */}
+                              <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
+                                <button
+                                  type="button"
+                                  data-testid="phone-open-dns-test-btn"
+                                  onClick={() => setPhoneDnsTestOpen((prev) => !prev)}
+                                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-white">
+                                      Test Protezione DNS
+                                    </p>
+                                    <p className="text-[9.5px] text-[#A3BBE0]">
+                                      {phoneProtectionSuite.blockedCount}/{phoneProtectionSuite.totalCount} sonde bloccate
+                                    </p>
+                                  </div>
+                                  <span className="px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] font-mono text-[10.5px] font-bold shrink-0">
+                                    {phoneProtectionSuite.score}%
+                                  </span>
+                                </button>
+
+                                {phoneDnsTestOpen && (
+                                  <div className="pt-1.5 border-t border-[#1E3764] space-y-1.5">
+                                    {phoneProtectionSuite.categories.map((cat) => (
+                                      <div key={cat.id} className="space-y-0.5">
+                                        <div className="flex items-center justify-between text-[9.5px] text-[#C7DDFE]">
+                                          <span>{cat.label}</span>
+                                          <span className="font-mono">
+                                            {cat.blockedCount}/{cat.totalCount}
+                                          </span>
+                                        </div>
+                                        <div className="h-1.5 rounded-full bg-[#0E1B33] overflow-hidden">
+                                          <div
+                                            className={cat.percent === 100 ? 'h-full bg-[#10B981]' : 'h-full bg-[#3B82F6]'}
+                                            style={{ width: `${cat.percent}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    ))}
+                                    {phoneProtectionSuite.recommendations[0] && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const rec = phoneProtectionSuite.recommendations[0];
+                                          if (rec.actionType === 'enable_source' && rec.sourceId) {
+                                            onToggleSource(rec.sourceId);
+                                          } else if (rec.actionType === 'enable_protection') {
+                                            onToggleProtection();
+                                          } else if (rec.actionType === 'block_domain' && rec.domain) {
+                                            onQuickAddRule('blacklist', rec.domain);
+                                          }
+                                        }}
+                                        className="w-full mt-1 py-1.5 px-2.5 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-semibold cursor-pointer"
+                                      >
+                                        {phoneProtectionSuite.recommendations[0].title}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* DNS & IPv6 Leak Check Tile */}
+                              <div
+                                data-testid="phone-leak-tile"
+                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white truncate">
+                                    Test Leak DNS &amp; IPv6
+                                  </p>
+                                  <p
+                                    className={`text-[9.5px] truncate ${
+                                      leakTotal === 0 ? 'text-[#6EE7B7]' : 'text-[#FCD34D]'
+                                    }`}
+                                  >
+                                    {leakReport.headline} · {leakReport.integrityPercent}%
+                                  </p>
+                                </div>
+                                {firstFix ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onApplyDnsLeakFix(firstFix)}
+                                    className="px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9.5px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    Chiudi
+                                  </button>
+                                ) : (
+                                  <span className="text-[9.5px] font-semibold text-[#6EE7B7] shrink-0">
+                                    0 Leak
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Weekly Privacy Report Tile */}
+                              <button
+                                type="button"
+                                data-testid="phone-weekly-report-card"
+                                onClick={() => onOpenSection('overview')}
+                                className="w-full rounded-[18px] bg-[#142646] hover:bg-[#1A315A] px-3 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white">
+                                    Report 7g · {phoneWeekly.totalBlockedWeek.toLocaleString('it-IT')} tracker
+                                  </p>
+                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                    {phoneWeekly.saved5gMegabytes.toFixed(0)} MB 5G · +{phoneWeekly.savedBatteryMinutes}m · {config.upstreamBenchmark.protocol.toUpperCase()}
+                                  </p>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[9.5px] font-bold shrink-0">
+                                  {phoneWeekly.weekOverWeekDeltaPercent}%
+                                </span>
+                              </button>
+                            </div>
+                          )}
+
+                          {shieldHubTab === 'battery' && (
+                            <div className="space-y-2">
+                              {/* Battery Efficiency + Ultra-Saver Card */}
+                              <div
+                                data-testid="phone-battery-card"
+                                className="rounded-[20px] bg-[#142646] p-3 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white">
+                                    Batteria · {phoneBattery.estimatedDailyDrainPercent.toFixed(1).replace('.', ',')}%/g
+                                  </p>
+                                  <p className="text-[9.5px] text-[#6EE7B7]">
+                                    Cache Hit {phoneBattery.cacheHitRatePercent}% · TTL {phoneBattery.activeCacheTtlSeconds}s
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  data-testid="phone-ultra-saver-toggle"
+                                  onClick={onToggleUltraBatterySaver}
+                                  className={`px-2.5 py-1 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                    config.batteryOptimization.ultraSaverEnabled
+                                      ? 'bg-[#34D399] text-[#0B1528]'
+                                      : 'bg-[#0E1B33] border border-[#2D4B82] text-[#C7DDFE]'
+                                  }`}
+                                >
+                                  {config.batteryOptimization.ultraSaverEnabled ? 'Ultra ON' : 'Ultra OFF'}
+                                </button>
+                              </div>
+
+                              {/* Burst Alert Tile */}
+                              <div
+                                data-testid="phone-burst-tile"
+                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white truncate">
+                                    Burst Alert ·{' '}
+                                    {topBurst
+                                      ? `${topBurst.appName} ${topBurst.retriesPerMin}/m`
+                                      : '0 loop attivi'}
+                                  </p>
+                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                    {topBurst
+                                      ? `Picco su ${topBurst.domain}`
+                                      : `+${burstSummary.estimatedBatterySavedMinutesDay}m batteria salvati`}
+                                  </p>
+                                </div>
+                                {topBurst ? (
+                                  <button
+                                    type="button"
+                                    onClick={onMitigateAllBursts}
+                                    className="px-2.5 py-1 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    Anti-Loop
+                                  </button>
+                                ) : (
+                                  <span className="text-[9.5px] font-semibold text-[#6EE7B7] shrink-0">
+                                    Calmo
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Watchdog ColorOS 16 & Pi-hole Status */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSettingsSub('system');
+                                  navigatePhoneTab('settings');
+                                  onOpenSettingsTab('coloros');
+                                }}
+                                className="w-full rounded-[18px] bg-[#142646] hover:bg-[#1A315A] px-3 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <BatteryCharging
+                                    className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-[10.5px] font-medium text-white truncate">
+                                      {config.colorOs.alwaysOnWatchdog
+                                        ? 'Watchdog batteria attivo'
+                                        : 'Watchdog disattivato'}
+                                    </p>
+                                    <p className="text-[9px] text-[#A3BBE0] truncate">
+                                      Pi-hole {config.piHoleSync.enabled ? 'sincronizzato' : 'manuale'} · Auto-update attivo
+                                    </p>
+                                  </div>
+                                </div>
+                                <CheckCircle2
+                                  className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </div>
+                          )}
+
+                          {shieldHubTab === 'apps' && (
+                            <div className="space-y-2">
+                              {/* New App Sentinel 24h Tile */}
+                              <div
+                                data-testid="phone-sentinel-tile"
+                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white truncate">
+                                    Sentinel 24h ·{' '}
+                                    {firstObserving ? firstObserving.appName : 'Tutto blindato'}
+                                  </p>
+                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                    {firstObserving
+                                      ? `${firstObserving.trackerDomains.length} tracker al 1° avvio`
+                                      : `${sentinelApps.length} nuove app verificate`}
+                                  </p>
+                                </div>
+                                {firstObserving ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onBlockSentinelSdks(firstObserving.id)}
+                                    className="px-2.5 py-1 rounded-full bg-[#FB7185] text-[#0B1528] text-[9.5px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    Blocca SDK
+                                  </button>
+                                ) : (
+                                  <span className="text-[9.5px] font-semibold text-[#6EE7B7] shrink-0">
+                                    OK
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Split Tunnel Quick Entry */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSettingsSub('apps');
+                                  navigatePhoneTab('settings');
+                                  onOpenSection('apps');
+                                }}
+                                className="w-full rounded-[18px] bg-[#142646] hover:bg-[#1A315A] px-3 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <Smartphone
+                                    className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-medium text-white truncate">
+                                      Split Tunnel · {bypassedCount} escluse
+                                    </p>
+                                    <p className="text-[9px] text-[#A3BBE0] truncate">
+                                      OTA ColorOS, Android Auto e banking
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="text-[9.5px] text-[#C7DDFE] font-semibold shrink-0">
+                                  Gestisci
+                                </span>
+                              </button>
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-
-                    {/* Compact Pi-hole / Auto-Update strip + Split Tunnel */}
-                    <div className="rounded-[16px] bg-[#142646] px-3 py-2 text-[9.5px] text-[#A3BBE0] truncate">
-                      Pi-hole {config.piHoleSync.enabled ? 'sincronizzato' : 'manuale'} ·{' '}
-                      {config.piHoleSync.pendingOutboundChanges.length > 0
-                        ? `${config.piHoleSync.pendingOutboundChanges.length} modifiche da inviare`
-                        : 'Auto-update liste attivo'}
-                    </div>
-
-                    <div className="rounded-[22px] bg-[#142646] p-3 space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSettingsSub('apps');
-                          setActiveTab('settings');
-                          onOpenSection('apps');
-                        }}
-                        className="w-full rounded-[14px] bg-[#1E3764] hover:bg-[#254378] px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Smartphone
-                            className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="text-[10.5px] font-medium text-white truncate">
-                            {bypassedCount} app escluse
-                          </span>
-                        </div>
-                        <span className="text-[9.5px] text-[#C7DDFE] font-medium shrink-0">
-                          Gestisci
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSettingsSub('system');
-                          setActiveTab('settings');
-                          onOpenSettingsTab('coloros');
-                        }}
-                        className="w-full rounded-[14px] bg-[#1E3764] hover:bg-[#254378] px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <BatteryCharging
-                            className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="text-[10.5px] font-medium text-white truncate">
-                            {config.colorOs.alwaysOnWatchdog
-                              ? 'Watchdog batteria attivo'
-                              : 'Watchdog disattivato'}
-                          </span>
-                        </div>
-                        <CheckCircle2
-                          className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </div>
+                      );
+                    })()}
                   </>
                 )}
 
@@ -1876,8 +2182,20 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                 )}
               </div>
 
+              {/* Android 16 Predictive Back Snackbar */}
+              {backSnackbar && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="phone-back-snackbar"
+                  className="mx-3 mb-1.5 px-3 py-1.5 rounded-[12px] bg-[#1E3764] border border-[#3B82F6]/40 text-[10px] font-medium text-[#F1F5F9] text-center shadow-md shrink-0"
+                >
+                  {backSnackbar}
+                </div>
+              )}
+
               {/* Material 3 Expressive 4-Tab Bottom Navigation Bar (Layout 01: Scudo · Registro · Liste · Impostazioni) */}
-              <div className="px-2 pt-2 pb-2 bg-[#0E1B33] grid grid-cols-4 gap-0.5 shrink-0">
+              <div className="px-2 pt-2 pb-1.5 bg-[#0E1B33] grid grid-cols-4 gap-0.5 shrink-0">
                 {(
                   [
                     { id: 'shield', label: 'Scudo', icon: Shield },
@@ -1894,7 +2212,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       type="button"
                       data-testid={`phone-tab-${item.id}`}
                       onClick={() => {
-                        setActiveTab(item.id);
+                        navigatePhoneTab(item.id);
                         if (item.id === 'shield' || item.id === 'log') onOpenSection('overview');
                         else if (item.id === 'lists') onOpenSection('lists');
                         else onOpenSettingsTab('pihole');
@@ -1920,9 +2238,22 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                 })}
               </div>
 
-              {/* Gesture Bar */}
-              <div className="h-2.5 bg-[#0E1B33] flex items-center justify-center shrink-0">
-                <span className="w-20 h-1 rounded-full bg-[#93C5FD]/30" aria-hidden="true" />
+              {/* Android 16 Gesture Bar with Interactive Predictive Back Control */}
+              <div className="h-6 px-4 bg-[#0E1B33] flex items-center justify-between shrink-0">
+                <button
+                  type="button"
+                  data-testid="phone-back-gesture-btn"
+                  aria-label="Simula swipe indietro Android"
+                  onClick={handlePhoneSystemBack}
+                  className="inline-flex items-center gap-1 text-[9px] font-medium text-[#8EA9D4] hover:text-white transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                  <span>Indietro</span>
+                </button>
+                <span className="w-20 h-1 rounded-full bg-[#93C5FD]/35" aria-hidden="true" />
+                <span className="text-[8.5px] font-mono text-[#64748B] w-11 text-right">
+                  {tabHistory.length > 0 ? `${tabHistory.length}↑` : 'Home'}
+                </span>
               </div>
             </>
           )}

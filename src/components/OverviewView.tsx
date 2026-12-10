@@ -30,11 +30,19 @@ import {
 import { computeWeeklyPrivacyReport } from '../engine/nextGenShieldEngine';
 import { runDnsProtectionSuite } from '../engine/protectionTestEngine';
 import { computeBatteryEfficiencyMetrics } from '../engine/remoteAndBatteryEngine';
+import {
+  evaluateObservedApps,
+  evaluateTrackerBursts,
+  runDnsLeakDiagnostic
+} from '../engine/sentinelLeakBurstEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
 import { BrokenSiteDebuggerCard } from './BrokenSiteDebuggerCard';
+import { DnsLeakDiagnosticCard } from './DnsLeakDiagnosticCard';
+import { TrackerBurstAlertCard } from './TrackerBurstAlertCard';
 import type {
   AdAwayConfig,
   BatteryOptimizationSettings,
+  DnsLeakCheckRow,
   DnsProtectionCategoryId,
   EngineMode,
   FilterEvaluation,
@@ -43,13 +51,17 @@ import type {
   SimulatedNetworkType,
   StatsRange,
   TemporaryAllowDurationMinutes,
+  TrackerBurstAlertSettings,
   TrafficLogEntry,
   WifiAutomationSettings
 } from '../engine/types';
 
+export type OverviewSubTab = 'live' | 'diagnostics' | 'stats' | 'battery';
+
 interface OverviewViewProps {
   config: AdAwayConfig;
   logs: TrafficLogEntry[];
+  initialTab?: OverviewSubTab;
   onToggleProtection: () => void;
   onChangeEngineMode: (mode: EngineMode) => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
@@ -63,10 +75,16 @@ interface OverviewViewProps {
   onToggleUltraBatterySaver: () => void;
   onUpdateBatteryOptimization: (patch: Partial<BatteryOptimizationSettings>) => void;
   onUpdatePrivacyReport: (patch: Partial<PrivacyReportSettings>) => void;
+  onApplyDnsLeakFix: (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => void;
+  onRerunDnsLeakDiagnostic: () => void;
+  onUpdateTrackerBurstAlert: (patch: Partial<TrackerBurstAlertSettings>) => void;
+  onMitigateAppBurst: (packageName: string, appName: string) => void;
+  onMitigateAllBursts: () => void;
   onNavigateSection: (
     section:
       | 'lists'
       | 'apps'
+      | 'apps-sentinel'
       | 'settings-pihole'
       | 'settings-dns-privacy'
       | 'settings-import'
@@ -84,6 +102,7 @@ const EXAMPLE_TEST_DOMAINS = [
 export const OverviewView: React.FC<OverviewViewProps> = ({
   config,
   logs,
+  initialTab = 'live',
   onToggleProtection,
   onChangeEngineMode,
   onUpdateWifiAutomation,
@@ -97,8 +116,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onToggleUltraBatterySaver,
   onUpdateBatteryOptimization,
   onUpdatePrivacyReport,
+  onApplyDnsLeakFix,
+  onRerunDnsLeakDiagnostic,
+  onUpdateTrackerBurstAlert,
+  onMitigateAppBurst,
+  onMitigateAllBursts,
   onNavigateSection
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<OverviewSubTab>(initialTab);
   const [testInput, setTestInput] = useState('');
   const [testError, setTestError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<FilterEvaluation | null>(null);
@@ -197,10 +222,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [stats.noisyApps]
   );
 
+  const sentinelObservingCount = useMemo(
+    () => evaluateObservedApps(config).filter((a) => a.status === 'observing').length,
+    [config]
+  );
+  const leakReportSummary = useMemo(() => runDnsLeakDiagnostic(config), [config]);
+  const leakIssuesTotal = leakReportSummary.leakCount + leakReportSummary.warningCount;
+  const burstSummary = useMemo(() => evaluateTrackerBursts(config), [config]);
+
   const handleFilterLogByApp = (appName: string) => {
     setLogSearch(appName);
     setVerdictFilter('all');
-    trafficLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActiveSubTab('live');
+    window.setTimeout(() => {
+      trafficLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const filteredLogs = useMemo(() => {
@@ -462,6 +498,144 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
+      {/* Thematic Sub-Tab Bar: Keeps Panoramica organized instead of a long stacked wall */}
+      <div
+        role="tablist"
+        aria-label="Sezioni della Panoramica"
+        data-testid="overview-subtabs"
+        className="inline-flex flex-wrap p-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#142646] gap-1"
+      >
+        {(
+          [
+            { id: 'live', label: 'Live & Registro', badge: null },
+            {
+              id: 'diagnostics',
+              label: 'Diagnostica & Sicurezza',
+              badge: leakIssuesTotal > 0 ? `${leakIssuesTotal}` : null
+            },
+            { id: 'stats', label: 'Statistiche & Privacy', badge: null },
+            {
+              id: 'battery',
+              label: 'Batteria & Loop',
+              badge: burstSummary.activeBurstCount > 0 ? `${burstSummary.activeBurstCount}` : null
+            }
+          ] as { id: OverviewSubTab; label: string; badge: string | null }[]
+        ).map((tab) => {
+          const active = activeSubTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              data-testid={`overview-tab-${tab.id}`}
+              aria-selected={active}
+              onClick={() => setActiveSubTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                  : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold leading-none ${
+                    active
+                      ? 'bg-[#0B1528] text-[#C7DDFE]'
+                      : 'bg-[#FB7185] text-[#0B1528]'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Quick Health Overview Strip (only on Live & Registro tab, jumps cleanly into each area) */}
+      {activeSubTab === 'live' && (
+        <section
+          aria-label="Stato rapido moduli NextShield"
+          data-testid="overview-quick-hub"
+          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('diagnostics')}
+            className="rounded-[22px] bg-white dark:bg-[#142646] hover:ring-1 hover:ring-[#3B82F6] p-4 text-left space-y-1 transition-all cursor-pointer"
+          >
+            <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
+              Diagnostica &amp; Leak
+            </p>
+            <p className="text-sm font-bold text-[#0F1C2E] dark:text-white">
+              DNS {protectionSuite.score}% ·{' '}
+              {leakIssuesTotal === 0 ? '0 Leak' : `${leakIssuesTotal} avviso`}
+            </p>
+            <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Test sonde, IPv6 &amp; Sito Rotto →
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('stats')}
+            className="rounded-[22px] bg-white dark:bg-[#142646] hover:ring-1 hover:ring-[#3B82F6] p-4 text-left space-y-1 transition-all cursor-pointer"
+          >
+            <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
+              Statistiche &amp; Privacy
+            </p>
+            <p className="text-sm font-bold text-[#0F1C2E] dark:text-white">
+              {stats.totalBlocked.toLocaleString('it-IT')} bloccati · {weeklyReport.weekOverWeekDeltaPercent}%
+            </p>
+            <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Top tracker, app rumorose &amp; mappa →
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('battery')}
+            className="rounded-[22px] bg-white dark:bg-[#142646] hover:ring-1 hover:ring-[#3B82F6] p-4 text-left space-y-1 transition-all cursor-pointer"
+          >
+            <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
+              Batteria &amp; Loop
+            </p>
+            <p className="text-sm font-bold text-[#0F1C2E] dark:text-white">
+              {batteryMetrics.estimatedDailyDrainPercent.toFixed(1).replace('.', ',')}%/g ·{' '}
+              {burstSummary.activeBurstCount > 0
+                ? `${burstSummary.activeBurstCount} loop`
+                : '0 loop'}
+            </p>
+            <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Ultra-Risparmio &amp; Burst Alert →
+            </p>
+          </button>
+
+          <button
+            type="button"
+            data-testid="quick-hub-sentinel-btn"
+            onClick={() => onNavigateSection('apps-sentinel')}
+            className="rounded-[22px] bg-white dark:bg-[#142646] hover:ring-1 hover:ring-[#3B82F6] p-4 text-left space-y-1 transition-all cursor-pointer"
+          >
+            <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
+              Sentinel Nuove App (24h)
+            </p>
+            <p className="text-sm font-bold text-[#0F1C2E] dark:text-white">
+              {sentinelObservingCount > 0
+                ? `${sentinelObservingCount} app da verificare`
+                : 'Tutte verificate'}
+            </p>
+            <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Apri App &amp; Sentinel →
+            </p>
+          </button>
+        </section>
+      )}
+
+      {/* TAB: STATISTICHE & PRIVACY (Part 1: Statistiche + App più rumorose) */}
+      {activeSubTab === 'stats' && (
+        <>
       {/* Idea 01: Statistiche & Top Tracker Dashboard (Nordic Sapphire) */}
       <section
         aria-label="Statistiche traffico DNS e Top Tracker bloccati"
@@ -856,7 +1030,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           )}
         </div>
       </section>
+        </>
+      )}
 
+      {/* TAB: DIAGNOSTICA & SICUREZZA (Test Protezione DNS + Leak DNS/IPv6 + Sito Rotto?) */}
+      {activeSubTab === 'diagnostics' && (
+        <>
       {/* Idea 03: Test Protezione DNS Integrato (0-100%) */}
       <section
         aria-label="Test Protezione DNS Integrato"
@@ -1082,6 +1261,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
+      {/* Proposta 02: Test Leak DNS, IPv6 & Bypass Browser (Chrome / Brave) */}
+      <DnsLeakDiagnosticCard
+        config={config}
+        onApplyFix={onApplyDnsLeakFix}
+        onRerunDiagnostic={onRerunDnsLeakDiagnostic}
+      />
+
+      {/* Diagnostica "Sito Rotto?" & Diff DNS 15s */}
+      <BrokenSiteDebuggerCard
+        config={config}
+        logs={logs}
+        onAddTemporaryAllow={onAddTemporaryAllow}
+        onRemoveTemporaryAllow={onRemoveTemporaryAllow}
+        onQuickAddRule={onQuickAddRule}
+      />
+        </>
+      )}
+
+      {/* TAB: BATTERIA & LOOP (Monitor Batteria + Tracker Burst Alert + Watchdog ColorOS) */}
+      {activeSubTab === 'battery' && (
+        <>
       {/* Idea 03: Monitor Batteria & Modalità Ultra-Risparmio */}
       <section
         aria-label="Monitor Batteria e Modalità Ultra-Risparmio"
@@ -1301,7 +1501,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
-      {/* Idea 05: Report Privacy Settimanale & Mappa Geografica Tracker */}
+      {/* Proposta 05: Allarme Picchi & Loop Batteria (Tracker Burst Alert) */}
+      <TrackerBurstAlertCard
+        config={config}
+        onUpdateBurstSettings={onUpdateTrackerBurstAlert}
+        onMitigateAppBurst={onMitigateAppBurst}
+        onMitigateAllBursts={onMitigateAllBursts}
+        onAddTemporaryAllow={onAddTemporaryAllow}
+      />
+        </>
+      )}
+
+      {/* TAB: STATISTICHE & PRIVACY (Part 2: Report Privacy Settimanale & Mappa Tracker) */}
+      {activeSubTab === 'stats' && (
       <section
         aria-label="Report Privacy Settimanale e Mappa Geografica Tracker"
         data-testid="weekly-privacy-report-card"
@@ -1508,17 +1720,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
       </section>
+      )}
 
-      {/* Diagnostica "Sito Rotto?" & Diff DNS 15s */}
-      <BrokenSiteDebuggerCard
-        config={config}
-        logs={logs}
-        onAddTemporaryAllow={onAddTemporaryAllow}
-        onRemoveTemporaryAllow={onRemoveTemporaryAllow}
-        onQuickAddRule={onQuickAddRule}
-      />
-
-      {/* Material 3 Tonal Card 2: Split Tunnel & ColorOS 16 Status (Exact Stile 02 Home hierarchy) */}
+      {/* Split Tunnel & Watchdog ColorOS 16 inside Batteria & Loop */}
+      {activeSubTab === 'battery' && (
       <section
         aria-label="Stato Split Tunnel e ColorOS 16"
         className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-3"
@@ -1578,7 +1783,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
         </div>
       </section>
+      )}
 
+      {/* TAB: LIVE & REGISTRO (Verifica dominio + Registro traffico filtrato) */}
+      {activeSubTab === 'live' && (
+        <>
       {/* Domain Verification Tester */}
       <section
         aria-label="Verifica risoluzione dominio"
@@ -2054,6 +2263,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 };
