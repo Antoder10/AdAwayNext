@@ -315,6 +315,88 @@ test('generated Kotlin sources and CI workflow pass strict compile, null-safety,
   }
 });
 
+test('generated Android project enforces TLS verification, Keystore AES-GCM, strict cleartext & backup rules, SSRF guards, and safe CI', () => {
+  const files = generateAndroidProject({
+    ...DEFAULT_CONFIG,
+    piHoleSync: {
+      ...DEFAULT_CONFIG.piHoleSync,
+      baseUrl: 'http://192.168.1.42'
+    }
+  });
+
+  // 1. No trust-all TLS or permissive hostnameVerifier anywhere in generated Kotlin sources
+  for (const file of files.filter((f) => f.path.endsWith('.kt'))) {
+    assert.ok(!file.content.includes('X509TrustManager'), `${file.path} must not define custom X509TrustManager`);
+    assert.ok(
+      !file.content.includes('hostnameVerifier { _, _ -> true }'),
+      `${file.path} must not bypass TLS hostname verification`
+    );
+  }
+
+  // 2. SecureSecretStore with Android Keystore AES-256-GCM + memory wiping + URL/LAN validators
+  const secretStoreKt = files.find((f) => f.path.endsWith('SecureSecretStore.kt'));
+  assert.ok(secretStoreKt, 'SecureSecretStore.kt must be generated');
+  assert.ok(secretStoreKt.content.includes('AndroidKeyStore'));
+  assert.ok(secretStoreKt.content.includes('AES/GCM/NoPadding'));
+  assert.ok(secretStoreKt.content.includes('plainBytes.fill(0)'));
+  assert.ok(secretStoreKt.content.includes('fun isSafeRemoteHttpsUrl'));
+  assert.ok(secretStoreKt.content.includes('fun isAllowedPiHoleBaseUrl'));
+
+  // 3. PiHoleSyncManager uses encrypted token storage and deletes legacy plaintext key
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  assert.ok(piHoleKt?.content.includes('KEY_API_TOKEN_ENC'));
+  assert.ok(piHoleKt?.content.includes('SecureSecretStore.encrypt'));
+  assert.ok(piHoleKt?.content.includes('SecureSecretStore.decrypt'));
+  assert.ok(piHoleKt?.content.includes('SecureSecretStore.isAllowedPiHoleBaseUrl'));
+  assert.ok(!piHoleKt?.content.includes('putString("api_token"'));
+
+  // 4. network_security_config disables global cleartext and scopes LAN exceptions only
+  const netSecXml = files.find((f) => f.path.endsWith('network_security_config.xml'));
+  assert.ok(netSecXml?.content.includes('<base-config cleartextTrafficPermitted="false">'));
+  assert.ok(netSecXml?.content.includes('<domain includeSubdomains="false">pi.hole</domain>'));
+  assert.ok(netSecXml?.content.includes('<domain includeSubdomains="false">192.168.1.42</domain>'));
+
+  // 5. Android backup & D2D extraction rules exist and are referenced in AndroidManifest.xml
+  const dataExtractXml = files.find((f) => f.path.endsWith('data_extraction_rules.xml'));
+  const backupRulesXml = files.find((f) => f.path.endsWith('backup_rules.xml'));
+  const manifestXml = files.find((f) => f.path.endsWith('AndroidManifest.xml'));
+  assert.ok(dataExtractXml?.content.includes('<exclude domain="sharedpref" path="." />'));
+  assert.ok(backupRulesXml?.content.includes('<exclude domain="sharedpref" path="." />'));
+  assert.ok(manifestXml?.content.includes('android:allowBackup="false"'));
+  assert.ok(manifestXml?.content.includes('android:dataExtractionRules="@xml/data_extraction_rules"'));
+  assert.ok(manifestXml?.content.includes('android:fullBackupContent="@xml/backup_rules"'));
+
+  // 6. ProGuard strips android.util.Log in release builds and keeps security package
+  const proguard = files.find((f) => f.path === 'app/proguard-rules.pro');
+  assert.ok(proguard?.content.includes('-keep class com.nextshield.adblock.security.** { *; }'));
+  assert.ok(proguard?.content.includes('-assumenosideeffects class android.util.Log'));
+
+  // 7. LocalProxyService validates HTTP methods, host/port, and blocks loopback/link-local targets
+  const proxyKt = files.find((f) => f.path.endsWith('LocalProxyService.kt'));
+  assert.ok(proxyKt?.content.includes('ALLOWED_HTTP_METHODS'));
+  assert.ok(proxyKt?.content.includes('resolvedAddr.isLoopbackAddress'));
+  assert.ok(proxyKt?.content.includes('resolvedAddr.isLinkLocalAddress'));
+
+  // 8. HostsRepository enforces SecureSecretStore.isSafeRemoteHttpsUrl on remote downloads & DoH
+  const hostsRepoKt = files.find((f) => f.path.endsWith('HostsRepository.kt'));
+  assert.ok(hostsRepoKt?.content.includes('SecureSecretStore.isSafeRemoteHttpsUrl(clean)'));
+  assert.ok(hostsRepoKt?.content.includes('SecureSecretStore.isSafeRemoteHttpsUrl(url)'));
+  assert.ok(hostsRepoKt?.content.includes('SecureSecretStore.isSafeRemoteHttpsUrl(dohUrl)'));
+
+  // 9. LinkCleanerActivity rejects unsafe schemes and requires result.valid before copy/share
+  const linkCleanerKt = files.find((f) => f.path.endsWith('LinkCleanerActivity.kt'));
+  assert.ok(linkCleanerKt?.content.includes('explicitScheme != "http" && explicitScheme != "https"'));
+  assert.ok(linkCleanerKt?.content.includes('enabled = result.valid && result.cleanedUrl.isNotBlank()'));
+
+  // 10. Generated GitHub Actions CI avoids shell injection and hardcoded keystore passwords
+  const ciYaml = files.find((f) => f.path === '.github/workflows/build-apk.yml');
+  assert.ok(ciYaml?.content.includes('INPUT_VERSION_NAME: ${{ inputs.version_name }}'));
+  assert.ok(!ciYaml?.content.includes('if [ -n "${{ inputs.version_name }}" ]'));
+  assert.ok(!ciYaml?.content.includes('nextshield2026'));
+  assert.ok(ciYaml?.content.includes('openssl rand -hex 24'));
+  assert.ok(ciYaml?.content.includes('::add-mask::'));
+});
+
 
 
 

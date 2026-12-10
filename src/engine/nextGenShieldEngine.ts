@@ -241,6 +241,18 @@ export function cleanTrackingUrl(
     };
   }
 
+  // Reject explicit non-HTTP(S) schemes (e.g., javascript:, data:, file:, intent:) before normalizing
+  const explicitSchemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (explicitSchemeMatch && !/^https?$/i.test(explicitSchemeMatch[1])) {
+    return {
+      originalUrl: trimmed,
+      cleanedUrl: '',
+      removedParams: [],
+      changed: false,
+      error: 'Schema URL non consentito: supportati solo link HTTP o HTTPS.'
+    };
+  }
+
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
@@ -248,20 +260,20 @@ export function cleanTrackingUrl(
   } catch {
     return {
       originalUrl: trimmed,
-      cleanedUrl: trimmed,
+      cleanedUrl: '',
       removedParams: [],
       changed: false,
       error: 'Formato URL non valido.'
     };
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' || !parsed.hostname.includes('.')) {
     return {
       originalUrl: trimmed,
-      cleanedUrl: trimmed,
+      cleanedUrl: '',
       removedParams: [],
       changed: false,
-      error: 'Supportati solo link HTTP o HTTPS.'
+      error: 'Supportati solo link HTTP o HTTPS validi.'
     };
   }
 

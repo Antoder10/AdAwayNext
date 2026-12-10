@@ -103,6 +103,8 @@ function loadInitialConfig(): AdAwayConfig {
       piHoleSync: {
         ...DEFAULT_CONFIG.piHoleSync,
         ...(parsed.piHoleSync ?? {}),
+        // Never restore or persist API secrets from browser localStorage
+        apiToken: '',
         pendingOutboundChanges: Array.isArray(parsed.piHoleSync?.pendingOutboundChanges)
           ? parsed.piHoleSync.pendingOutboundChanges
           : DEFAULT_CONFIG.piHoleSync.pendingOutboundChanges,
@@ -251,7 +253,15 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+      // Keep Pi-hole API tokens in volatile runtime memory only; never persist secrets in localStorage
+      const safeForStorage: AdAwayConfig = {
+        ...config,
+        piHoleSync: {
+          ...config.piHoleSync,
+          apiToken: ''
+        }
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeForStorage));
     } catch {
       // Ignore storage quota errors
     }
@@ -1031,16 +1041,23 @@ export default function App() {
   };
 
   const handleExportJsonBackup = () => {
+    const sanitizedConfig: AdAwayConfig = {
+      ...config,
+      piHoleSync: {
+        ...config.piHoleSync,
+        apiToken: ''
+      }
+    };
     const payload = {
       schema: 'adaway-next-backup-v7',
       exportedAt: new Date().toISOString(),
       targetAndroidApi: 36,
       deviceProfile: 'OnePlus 15 / ColorOS 16',
-      config
+      config: sanitizedConfig
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     triggerFileDownload(blob, 'adaway-next-backup.json');
-    showToast('Backup JSON esportato.');
+    showToast('Backup JSON esportato (token Pi-hole escluso per sicurezza).');
   };
 
   const handleResetDefaults = () => {

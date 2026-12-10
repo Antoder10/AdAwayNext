@@ -28,6 +28,22 @@ function writeUint32LE(view: DataView, offset: number, value: number): void {
   view.setUint32(offset, value >>> 0, true);
 }
 
+export function sanitizeZipEntryPath(rawPath: string): string {
+  if (!rawPath.trim() || rawPath.startsWith('/') || rawPath.includes('\0') || rawPath.includes('\\')) {
+    throw new Error(`Unsafe ZIP entry path rejected: ${rawPath}`);
+  }
+  if (/^[a-zA-Z]:/.test(rawPath)) {
+    throw new Error(`Unsafe ZIP entry path rejected: ${rawPath}`);
+  }
+  const segments = rawPath.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error(`Unsafe ZIP entry path segment rejected: ${rawPath}`);
+    }
+  }
+  return segments.join('/');
+}
+
 /**
  * Creates a standards-compliant PKZIP archive (Store method 0) in pure TypeScript.
  * Compatible with Android Studio, macOS Archive Utility, Windows Explorer, and unzip.
@@ -41,7 +57,7 @@ export function buildZipArchive(files: ZipInputFile[]): Uint8Array {
   let centralSize = 0;
 
   for (const file of files) {
-    const cleanPath = file.path.replace(/^\/+/, '');
+    const cleanPath = sanitizeZipEntryPath(file.path);
     const nameBytes = encoder.encode(cleanPath);
     const dataBytes = encoder.encode(file.content);
     const checksum = crc32(dataBytes);

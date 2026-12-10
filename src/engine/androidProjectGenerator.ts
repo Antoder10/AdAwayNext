@@ -1,5 +1,6 @@
 import { UPSTREAM_DNS_PROVIDERS } from './defaults';
 import { generatePacScript } from './filterEngine';
+import { isPrivatePiHoleHost } from './piholeSync';
 import type { AdAwayConfig, GeneratedProjectFile } from './types';
 
 function kotlinStringList(items: string[], indent = '        '): string {
@@ -19,6 +20,27 @@ function kotlinStringMap(entries: { host: string; ip: string }[], indent = '    
   return `mapOf(\n${body}\n${indent.slice(0, -4)})`;
 }
 
+function extractPrivatePiHoleHostForXml(rawBaseUrl: string): string | null {
+  const trimmed = rawBaseUrl.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'pi.hole' ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      !/^[a-z0-9.-]{1,253}$/.test(host)
+    ) {
+      return null;
+    }
+    return isPrivatePiHoleHost(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 export function generateAndroidProject(config: AdAwayConfig): GeneratedProjectFile[] {
   const provider =
     UPSTREAM_DNS_PROVIDERS.find((p) => p.id === config.upstreamDns) ?? UPSTREAM_DNS_PROVIDERS[0];
@@ -27,6 +49,10 @@ export function generateAndroidProject(config: AdAwayConfig): GeneratedProjectFi
   const enabledAllowSources = config.sources.filter((s) => s.enabled && s.listType === 'allow');
   const blacklistHosts = config.blacklist.map((r) => r.host);
   const whitelistHosts = config.whitelist.map((r) => r.host);
+  const extraPrivatePiHoleHost = extractPrivatePiHoleHostForXml(config.piHoleSync.baseUrl);
+  const extraPiHoleDomainXml = extraPrivatePiHoleHost
+    ? `\n        <domain includeSubdomains="false">${extraPrivatePiHoleHost}</domain>`
+    : '';
 
   const files: GeneratedProjectFile[] = [
     {
@@ -83,10 +109,16 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Compute Auto-Incrementing Version Code & Official Release Tag
+        env:
+          INPUT_VERSION_NAME: \${{ inputs.version_name }}
         run: |
           VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
-          if [ -n "\${{ inputs.version_name }}" ]; then
-            VERSION_NAME="\${{ inputs.version_name }}"
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            if [[ ! "$INPUT_VERSION_NAME" =~ ^[vV]?[0-9A-Za-z._-]{1,32}$ ]]; then
+              echo "::error::Invalid version_name format: only alphanumerics, dots, dashes and underscores allowed."
+              exit 1
+            fi
+            VERSION_NAME="$INPUT_VERSION_NAME"
           elif [[ "\${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="\${GITHUB_REF#refs/tags/v}"
           else
@@ -131,15 +163,23 @@ jobs:
             [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
             [ -z "$CLEAN_STORE_PASS" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
             [ -z "$CLEAN_KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
-            echo "::warning::Secret GitHub mancanti ($MISSING): uso firma temporanea! Verifica che siano in Repository secrets (non Environment secrets o Variables)."
+            echo "::warning::Secret GitHub mancanti ($MISSING): uso firma temporanea con password casuale per questa build."
+            EPHEMERAL_PASS=$(openssl rand -hex 24)
+            echo "::add-mask::\${EPHEMERAL_PASS}"
             keytool -genkeypair -v -keystore release.keystore -alias nextshield \\
               -keyalg RSA -keysize 2048 -validity 10000 \\
-              -storepass nextshield2026 -keypass nextshield2026 \\
+              -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" \\
               -dname "CN=NextShield, OU=Mobile, O=NextShield, L=Milan, C=IT"
-            echo "STORE_PASS=nextshield2026" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS_VALUE=nextshield" >> "$GITHUB_ENV"
-            echo "KEY_PASS=nextshield2026" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
+            {
+              echo "STORE_PASS<<EOF_STORE_PASS"
+              echo "$EPHEMERAL_PASS"
+              echo "EOF_STORE_PASS"
+              echo "KEY_ALIAS_VALUE=nextshield"
+              echo "KEY_PASS<<EOF_KEY_PASS"
+              echo "$EPHEMERAL_PASS"
+              echo "EOF_KEY_PASS"
+              echo "SIGNING_MODE=ephemeral"
+            } >> "$GITHUB_ENV"
           fi
 
       - name: Build Official Signed Release APK (API 36 + R8)
@@ -542,8 +582,9 @@ dependencies {
 -keep class com.nextshield.adblock.ui.LinkCleanerActivity { *; }
 -keep class com.nextshield.adblock.compat.** { *; }
 
-# Motore regole, Pi-hole Sync e WorkManager
+# Motore regole, sicurezza Keystore, Pi-hole Sync e WorkManager
 -keep class com.nextshield.adblock.hosts.** { *; }
+-keep class com.nextshield.adblock.security.** { *; }
 -keep class com.nextshield.adblock.hosts.HostsAutoUpdateWorker { *; }
 -keep class com.nextshield.adblock.hosts.PiHoleSyncWorker { *; }
 -keep class com.nextshield.adblock.state.** { *; }
@@ -555,6 +596,13 @@ dependencies {
 }
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Rimuove log verbose/debug/info nelle build Release
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
 }
 
 # OkHttp / Okio R8 strict mode
@@ -734,15 +782,54 @@ dependencies {
       path: 'app/src/main/res/xml/network_security_config.xml',
       language: 'xml',
       category: 'Build, Risorse e CI',
-      description: 'Consente connessioni HTTP locali verso il Pi-hole in LAN (192.168.x.x / pi.hole) su Android 16.',
+      description:
+        'Blocca traffico HTTP in chiaro a livello globale e consente eccezioni mirate solo per Pi-hole LAN locale (pi.hole / IP privato configurato).',
       content: `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">pi.hole</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>${extraPiHoleDomainXml}
+    </domain-config>
 </network-security-config>
+`
+    },
+    {
+      path: 'app/src/main/res/xml/data_extraction_rules.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Esclude preferenze, credenziali e file interni da backup cloud e trasferimento dispositivo-dispositivo (Android 12+).',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+    </device-transfer>
+</data-extraction-rules>
+`
+    },
+    {
+      path: 'app/src/main/res/xml/backup_rules.xml',
+      language: 'xml',
+      category: 'Build, Risorse e CI',
+      description: 'Esclude dati locali e preferenze dal backup automatico su Android legacy.',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="." />
+</full-backup-content>
 `
     },
     {
@@ -750,7 +837,7 @@ dependencies {
       language: 'xml',
       category: 'Build, Risorse e CI',
       description:
-        'Permessi API 36 completi: BIND_VPN_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, LAN Pi-hole, Tile e Watchdog.',
+        'Permessi API 36 completi: BIND_VPN_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, LAN Pi-hole, Tile, Watchdog e blocco backup/D2D.',
       content: `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -766,7 +853,9 @@ dependencies {
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
@@ -1822,15 +1911,31 @@ class LocalProxyService : Service() {
             socket.soTimeout = SOCKET_TIMEOUT_MS
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val requestLine = runCatching { reader.readLine() }.getOrNull() ?: return
+            if (requestLine.length > MAX_REQUEST_LINE_LEN || requestLine.any { it == '\\r' || it == '\\n' || it.code < 32 }) {
+                writeStatus(socket, "400 Bad Request")
+                return
+            }
             val parts = requestLine.split(" ")
-            if (parts.size < 2) return
+            if (parts.size < 2) {
+                writeStatus(socket, "400 Bad Request")
+                return
+            }
 
-            val method = parts[0]
+            val method = parts[0].uppercase()
+            if (!ALLOWED_HTTP_METHODS.contains(method)) {
+                writeStatus(socket, "405 Method Not Allowed")
+                return
+            }
+
             val target = parts[1]
             val host = extractHost(method, target)
             val port = extractPort(method, target)
-            val ruleEngine = HostsRepository.currentEngine()
+            if (host.isBlank() || !VALID_HOST_REGEX.matches(host) || port !in 1..65535) {
+                writeStatus(socket, "400 Bad Request")
+                return
+            }
 
+            val ruleEngine = HostsRepository.currentEngine()
             if (!ProtectionStateStore.isPausedNow() && ruleEngine.shouldBlock(host)) {
                 ProtectionStateStore.recordBlocked(host)
                 val blockedResp =
@@ -1840,12 +1945,28 @@ class LocalProxyService : Service() {
                 return
             }
 
+            val explicitRedirect = ruleEngine.resolveRedirect(host)
+            val resolvedHost = explicitRedirect ?: host
+            val resolvedAddr = runCatching { InetAddress.getByName(resolvedHost) }.getOrNull()
+            if (resolvedAddr == null) {
+                writeStatus(socket, "502 Bad Gateway")
+                return
+            }
+            if (explicitRedirect == null && (
+                    resolvedAddr.isLoopbackAddress ||
+                    resolvedAddr.isAnyLocalAddress ||
+                    resolvedAddr.isLinkLocalAddress
+                )
+            ) {
+                writeStatus(socket, "403 Forbidden")
+                return
+            }
+
             ProtectionStateStore.recordAllowed(host)
-            val resolvedHost = ruleEngine.resolveRedirect(host) ?: host
             runCatching {
-                Socket(resolvedHost, port).use { upstream ->
+                Socket(resolvedAddr, port).use { upstream ->
                     upstream.soTimeout = SOCKET_TIMEOUT_MS
-                    if (method.equals("CONNECT", ignoreCase = true)) {
+                    if (method == "CONNECT") {
                         while (true) {
                             val headerLine = reader.readLine()
                             if (headerLine.isNullOrEmpty()) break
@@ -1872,20 +1993,30 @@ class LocalProxyService : Service() {
         }
     }
 
+    private fun writeStatus(socket: Socket, status: String) {
+        runCatching {
+            val resp = "HTTP/1.1 \$status\\r\\nConnection: close\\r\\n\\r\\n"
+            socket.getOutputStream().write(resp.toByteArray())
+            socket.getOutputStream().flush()
+        }
+    }
+
     private fun extractHost(method: String, target: String): String {
         return if (method.equals("CONNECT", ignoreCase = true)) {
-            target.substringBefore(":").lowercase()
+            target.substringBefore(":").trim().lowercase()
         } else {
             target.removePrefix("http://").removePrefix("https://")
-                .substringBefore("/").substringBefore(":").lowercase()
+                .substringBefore("/").substringBefore(":").trim().lowercase()
         }
     }
 
     private fun extractPort(method: String, target: String): Int {
         return if (method.equals("CONNECT", ignoreCase = true)) {
-            target.substringAfter(":", "443").toIntOrNull() ?: 443
+            target.substringAfter(":", "443").toIntOrNull() ?: -1
         } else {
-            80
+            val authority = target.removePrefix("http://").removePrefix("https://").substringBefore("/")
+            val portPart = authority.substringAfter(":", "")
+            if (portPart.isEmpty()) 80 else (portPart.toIntOrNull() ?: -1)
         }
     }
 
@@ -1908,6 +2039,9 @@ class LocalProxyService : Service() {
         const val ACTION_STOP = "com.nextshield.adblock.action.STOP_PROXY"
         private const val NOTIFICATION_ID = 1602
         private const val SOCKET_TIMEOUT_MS = 15_000
+        private const val MAX_REQUEST_LINE_LEN = 4096
+        private val ALLOWED_HTTP_METHODS = setOf("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT")
+        private val VALID_HOST_REGEX = Regex("^[a-z0-9.-]{1,253}$")
     }
 }
 `
@@ -3565,6 +3699,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.nextshield.adblock.security.SecureSecretStore
 import com.nextshield.adblock.state.ProtectionStateStore
 import com.nextshield.adblock.vpn.AdAwayVpnService
 import org.json.JSONArray
@@ -3793,7 +3928,7 @@ object HostsRepository {
 
     fun addSourceUrl(rawUrl: String): Boolean {
         val clean = rawUrl.trim()
-        if (!HostsImportManager.isHttpUrl(clean)) return false
+        if (!SecureSecretStore.isSafeRemoteHttpsUrl(clean)) return false
         val current = engineRef.get()
         if (current.sourceUrls.contains(clean)) return false
         val updated = HostsRuleEngine(
@@ -3925,6 +4060,9 @@ object HostsRepository {
     }
 
     suspend fun runDnsSecurityCheck(dohUrl: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        if (!SecureSecretStore.isSafeRemoteHttpsUrl(dohUrl)) {
+            return@withContext false to "Endpoint DoH non valido: richiesto HTTPS pubblico"
+        }
         val startNs = System.nanoTime()
         runCatching {
             val req = Request.Builder()
@@ -4133,6 +4271,9 @@ object HostsRepository {
         extraAllowed: MutableSet<String>,
         extraRedirects: MutableMap<String, String>
     ): SourceSyncStat {
+        if (!SecureSecretStore.isSafeRemoteHttpsUrl(url)) {
+            return SourceSyncStat(url, 0, false, "URL bloccato: richiesto HTTPS pubblico")
+        }
         return try {
             val req = Request.Builder()
                 .url(url)
@@ -4182,6 +4323,9 @@ object HostsRepository {
         url: String,
         allowBuilder: CompactDomainSet.Builder
     ): SourceSyncStat {
+        if (!SecureSecretStore.isSafeRemoteHttpsUrl(url)) {
+            return SourceSyncStat(url, 0, false, "URL bloccato: richiesto HTTPS pubblico")
+        }
         return try {
             val req = Request.Builder()
                 .url(url)
@@ -4413,21 +4557,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import com.nextshield.adblock.BuildConfig
+import com.nextshield.adblock.security.SecureSecretStore
 import com.nextshield.adblock.state.ProtectionStateStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 
 data class PendingPiHoleRule(
     val domain: String,
@@ -4473,6 +4613,8 @@ data class PiHoleRemoteSummary(
 object PiHoleSyncManager {
 
     private const val PREFS_NAME = "adaway_pihole_sync"
+    private const val KEY_API_TOKEN_ENC = "api_token_enc"
+    private const val KEY_API_TOKEN_LEGACY = "api_token"
     private const val KEY_PENDING_OUTBOUND = "pending_outbound_json"
     private const val KEY_SYNC_HISTORY = "sync_history_json"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -4485,36 +4627,36 @@ object PiHoleSyncManager {
             .build()
     }
 
-    private val localLanClient: OkHttpClient by lazy {
-        runCatching {
-            val trustAll = object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-            }
-            val sslContext = SSLContext.getInstance("TLS").apply {
-                init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
-            }
-            OkHttpClient.Builder()
-                .sslSocketFactory(sslContext.socketFactory, trustAll)
-                .hostnameVerifier { _, _ -> true }
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .build()
-        }.getOrElse { standardClient }
-    }
-
     fun loadConfig(context: Context): PiHoleSyncConfig {
         return runCatching {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val mergeStr = prefs.getString("merge_mode", ImportMergeMode.MERGE.name)
             val defaults = PiHoleSyncConfig()
+            val encryptedToken = prefs.getString(KEY_API_TOKEN_ENC, null)
+            var resolvedToken = if (!encryptedToken.isNullOrBlank()) {
+                SecureSecretStore.decrypt(encryptedToken).orEmpty()
+            } else {
+                ""
+            }
+            val legacyPlain = prefs.getString(KEY_API_TOKEN_LEGACY, null)
+            if (!legacyPlain.isNullOrEmpty()) {
+                if (resolvedToken.isEmpty()) {
+                    resolvedToken = legacyPlain
+                    SecureSecretStore.encrypt(legacyPlain)?.let { cipher ->
+                        prefs.edit()
+                            .putString(KEY_API_TOKEN_ENC, cipher)
+                            .remove(KEY_API_TOKEN_LEGACY)
+                            .apply()
+                    } ?: prefs.edit().remove(KEY_API_TOKEN_LEGACY).apply()
+                } else {
+                    prefs.edit().remove(KEY_API_TOKEN_LEGACY).apply()
+                }
+            }
             PiHoleSyncConfig(
                 enabled = prefs.getBoolean("enabled", BuildConfig.PIHOLE_AUTO_SYNC),
                 baseUrl = prefs.getString("base_url", BuildConfig.PIHOLE_BASE_URL).orEmpty().ifBlank { BuildConfig.PIHOLE_BASE_URL },
                 apiVersion = prefs.getString("api_version", BuildConfig.PIHOLE_API_VERSION).orEmpty().ifBlank { "v6" },
-                apiToken = prefs.getString("api_token", "").orEmpty(),
+                apiToken = resolvedToken,
                 intervalHours = prefs.getInt("interval_hours", BuildConfig.PIHOLE_SYNC_INTERVAL_HOURS),
                 wifiOnly = prefs.getBoolean("wifi_only", BuildConfig.PIHOLE_WIFI_ONLY),
                 mergeMode = if (mergeStr == ImportMergeMode.REPLACE.name) ImportMergeMode.REPLACE else ImportMergeMode.MERGE,
@@ -4528,18 +4670,30 @@ object PiHoleSyncManager {
     fun saveConfig(context: Context, config: PiHoleSyncConfig) {
         runCatching {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
+            val editor = prefs.edit()
                 .putBoolean("enabled", config.enabled)
                 .putString("base_url", normalizeBaseUrl(config.baseUrl))
                 .putString("api_version", config.apiVersion)
-                .putString("api_token", config.apiToken.trim())
+                .remove(KEY_API_TOKEN_LEGACY)
                 .putInt("interval_hours", config.intervalHours)
                 .putBoolean("wifi_only", config.wifiOnly)
                 .putString("merge_mode", config.mergeMode.name)
                 .putBoolean("two_way_push_enabled", config.twoWayPushEnabled)
                 .putBoolean("auto_push_on_home_wifi", config.autoPushOnHomeWifi)
                 .putString("conflict_policy", config.conflictPolicy)
-                .apply()
+
+            val trimmedToken = config.apiToken.trim()
+            if (trimmedToken.isEmpty()) {
+                editor.remove(KEY_API_TOKEN_ENC)
+            } else {
+                val encrypted = SecureSecretStore.encrypt(trimmedToken)
+                if (encrypted != null) {
+                    editor.putString(KEY_API_TOKEN_ENC, encrypted)
+                } else {
+                    editor.remove(KEY_API_TOKEN_ENC)
+                }
+            }
+            editor.apply()
         }
     }
 
@@ -4691,28 +4845,13 @@ object PiHoleSyncManager {
         return clean
     }
 
-    private fun isPrivateOrLocalHost(host: String): Boolean {
-        val h = host.lowercase()
-        return h == "localhost" ||
-            h == "pi.hole" ||
-            h.endsWith(".local") ||
-            h.endsWith(".lan") ||
-            h.endsWith(".arpa") ||
-            h.startsWith("192.168.") ||
-            h.startsWith("10.") ||
-            h.startsWith("100.") ||
-            h.startsWith("172.16.") ||
-            h.startsWith("172.17.") ||
-            h.startsWith("172.18.") ||
-            h.startsWith("172.19.") ||
-            h.startsWith("172.2") ||
-            h.startsWith("172.30.") ||
-            h.startsWith("172.31.")
-    }
-
     private fun clientForUrl(url: String): OkHttpClient {
-        val host = url.toHttpUrlOrNull()?.host.orEmpty()
-        return if (isPrivateOrLocalHost(host)) localLanClient else standardClient
+        val parsed = url.toHttpUrlOrNull()
+        require(parsed != null) { "URL Pi-hole non valido" }
+        require(SecureSecretStore.isAllowedPiHoleBaseUrl(url)) {
+            "Per host esterni alla LAN è obbligatorio HTTPS"
+        }
+        return standardClient
     }
 
     fun parseV6ListsAndDomains(listsJson: String, domainsJson: String): ImportedRuleBundle {
@@ -4997,8 +5136,8 @@ object PiHoleSyncManager {
                 message = "Inserisci prima l'indirizzo del tuo Pi-hole"
             )
         }
-        val httpClient = clientForUrl(base)
         try {
+            val httpClient = clientForUrl(base)
             if (cfg.apiVersion == "v6") {
                 var sid: String? = null
                 if (cfg.apiToken.isNotBlank()) {
@@ -5055,7 +5194,7 @@ object PiHoleSyncManager {
                     }
                 }
             } else {
-                val suffix = if (cfg.apiToken.isNotBlank()) "&auth=\${cfg.apiToken}" else ""
+                val suffix = if (cfg.apiToken.isNotBlank()) "&auth=\${URLEncoder.encode(cfg.apiToken.trim(), "UTF-8")}" else ""
                 val req = Request.Builder().url("\$base/admin/api.php?summaryRaw\$suffix").build()
                 val raw = httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("Pi-hole v5 HTTP \${resp.code}")
@@ -5089,8 +5228,8 @@ object PiHoleSyncManager {
         val cfg = overrideConfig ?: loadConfig(context)
         val base = normalizeBaseUrl(cfg.baseUrl)
         if (base.isBlank()) return@withContext PiHoleSyncResult(false, "Inserisci prima l'indirizzo del Pi-hole")
-        val httpClient = clientForUrl(base)
         try {
+            val httpClient = clientForUrl(base)
             if (cfg.apiVersion == "v6") {
                 var sid: String? = null
                 if (cfg.apiToken.isNotBlank()) {
@@ -5124,7 +5263,7 @@ object PiHoleSyncManager {
                     }
                 }
             } else {
-                val suffix = if (cfg.apiToken.isNotBlank()) "&auth=\${cfg.apiToken}" else ""
+                val suffix = if (cfg.apiToken.isNotBlank()) "&auth=\${URLEncoder.encode(cfg.apiToken.trim(), "UTF-8")}" else ""
                 val actionParam = if (enable) "enable" else "disable=\${timerSeconds.coerceAtLeast(60)}"
                 val req = Request.Builder().url("\$base/admin/api.php?\$actionParam\$suffix").build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -5152,8 +5291,8 @@ object PiHoleSyncManager {
         val base = normalizeBaseUrl(cfg.baseUrl)
         if (base.isBlank()) return@withContext PiHoleSyncResult(false, "Inserisci prima l'indirizzo del Pi-hole")
         val endpointPath = if (action == "gravity") "/api/action/gravity" else "/api/action/restartdns"
-        val httpClient = clientForUrl(base)
         try {
+            val httpClient = clientForUrl(base)
             var sid: String? = null
             if (cfg.apiVersion == "v6" && cfg.apiToken.isNotBlank()) {
                 val authBody = JSONObject().put("password", cfg.apiToken).toString().toRequestBody(JSON_MEDIA)
@@ -5248,7 +5387,7 @@ object PiHoleSyncManager {
     }
 
     private fun fetchFromPiHoleV5(httpClient: OkHttpClient, baseUrl: String, token: String): ImportedRuleBundle {
-        val suffix = if (token.isNotBlank()) "&auth=\$token" else ""
+        val suffix = if (token.isNotBlank()) "&auth=\${URLEncoder.encode(token.trim(), "UTF-8")}" else ""
         val req = Request.Builder().url("\$baseUrl/admin/api.php?list=all\$suffix").build()
         val body = httpClient.newCall(req).execute().use { resp ->
             if (resp.code == 401 || resp.code == 403) {
@@ -5258,6 +5397,160 @@ object PiHoleSyncManager {
             resp.body?.string().orEmpty()
         }
         return parseV5Payload(body)
+    }
+}
+`
+    },
+    {
+      path: 'app/src/main/java/com/nextshield/adblock/security/SecureSecretStore.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Archiviazione cifrata Android Keystore AES-256-GCM per credenziali Pi-hole, azzeramento buffer in memoria e validazione rigorosa URL HTTPS/LAN.',
+      content: `package com.nextshield.adblock.security
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.net.URI
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+object SecureSecretStore {
+
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "nextshield_pihole_token_aes256_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
+
+    private fun getOrCreateSecretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    fun encrypt(plaintext: String): String? {
+        if (plaintext.isEmpty()) return ""
+        val plainBytes = plaintext.toByteArray(Charsets.UTF_8)
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainBytes)
+            val packed = ByteArray(1 + iv.size + cipherBytes.size)
+            packed[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, packed, 1, iv.size)
+            System.arraycopy(cipherBytes, 0, packed, 1 + iv.size, cipherBytes.size)
+            Base64.encodeToString(packed, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            plainBytes.fill(0)
+        }
+    }
+
+    fun decrypt(encoded: String): String? {
+        if (encoded.isEmpty()) return ""
+        return try {
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            if (packed.size < 14) return null
+            val ivLen = packed[0].toInt() and 0xFF
+            if (ivLen !in 12..16 || packed.size <= 1 + ivLen) return null
+            val iv = packed.copyOfRange(1, 1 + ivLen)
+            val cipherBytes = packed.copyOfRange(1 + ivLen, packed.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plainBytes = cipher.doFinal(cipherBytes)
+            try {
+                String(plainBytes, Charsets.UTF_8)
+            } finally {
+                plainBytes.fill(0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun wipeChars(buffer: CharArray) {
+        buffer.fill('\\u0000')
+    }
+
+    fun isPrivateLanHost(rawHost: String): Boolean {
+        val h = rawHost.trim().lowercase().removeSurrounding("[", "]").trimEnd('.')
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h == "pi.hole" || h == "127.0.0.1" || h == "::1") return true
+        if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
+        if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")) return h.contains(':')
+
+        val parts = h.split(".")
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            return a == 10 ||
+                (a == 192 && b == 168) ||
+                (a == 172 && b in 16..31) ||
+                (a == 100 && b in 64..127)
+        }
+        return false
+    }
+
+    private fun isPrivateOrMetadataHost(rawHost: String): Boolean {
+        val h = rawHost.trim().lowercase().removeSurrounding("[", "]").trimEnd('.')
+        if (h.isEmpty()) return true
+        if (isPrivateLanHost(h)) return true
+        if (h == "0.0.0.0" || h == "::" || h == "metadata.google.internal" || h == "metadata.goog") return true
+        val parts = h.split(".")
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            return a == 0 || a == 127 || (a == 169 && b == 254)
+        }
+        return false
+    }
+
+    fun isSafeRemoteHttpsUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.code < 32 }) return false
+        return runCatching {
+            val uri = URI(trimmed)
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.trim()?.lowercase() ?: return false
+            if (!host.contains('.') || isPrivateOrMetadataHost(host)) return false
+            val port = uri.port
+            port == -1 || port in 1..65535
+        }.getOrElse { false }
+    }
+
+    fun isAllowedPiHoleBaseUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.code < 32 }) return false
+        return runCatching {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.trim()?.lowercase() ?: return false
+            if (host.isEmpty()) return false
+            when (scheme) {
+                "https" -> true
+                "http" -> isPrivateLanHost(host)
+                else -> false
+            }
+        }.getOrElse { false }
     }
 }
 `
@@ -5584,17 +5877,21 @@ object UrlTrackingCleaner {
     fun clean(rawText: String, stripAmazonTags: Boolean = true): CleanedUrlResult {
         val trimmed = rawText.trim()
         val extracted = Regex("https?://[^\\\\s]+", RegexOption.IGNORE_CASE).find(trimmed)?.value ?: trimmed
-        if (extracted.isBlank()) {
+        if (extracted.isBlank() || extracted.any { it.code < 32 }) {
             return CleanedUrlResult(trimmed, "", emptyList(), false)
         }
-        val normalized = if (extracted.startsWith("http://", true) || extracted.startsWith("https://", true)) {
-            extracted
-        } else {
-            "https://\$extracted"
+        val explicitScheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(extracted)?.groupValues?.getOrNull(1)?.lowercase()
+        if (explicitScheme != null && explicitScheme != "http" && explicitScheme != "https") {
+            return CleanedUrlResult(trimmed, "", emptyList(), false)
         }
+        val normalized = if (explicitScheme != null) extracted else "https://\$extracted"
         return runCatching {
             val parsed = Uri.parse(normalized)
-            val host = parsed.host?.lowercase() ?: return CleanedUrlResult(trimmed, trimmed, emptyList(), false)
+            val scheme = parsed.scheme?.lowercase()
+            val host = parsed.host?.lowercase()
+            if ((scheme != "http" && scheme != "https") || host.isNullOrBlank() || !host.contains('.')) {
+                return CleanedUrlResult(trimmed, "", emptyList(), false)
+            }
             val removed = mutableListOf<String>()
             var path = parsed.path ?: ""
             if (stripAmazonTags && host.contains("amazon.") && path.contains("/ref=")) {
@@ -5617,7 +5914,7 @@ object UrlTrackingCleaner {
             val cleaned = builder.build().toString()
             CleanedUrlResult(extracted, cleaned, removed, true)
         }.getOrElse {
-            CleanedUrlResult(trimmed, trimmed, emptyList(), false)
+            CleanedUrlResult(trimmed, "", emptyList(), false)
         }
     }
 }
@@ -5665,16 +5962,16 @@ class LinkCleanerActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = if (result.removedParams.isNotEmpty()) {
-                                        "Rimossi \${result.removedParams.size} parametri traccianti"
-                                    } else {
-                                        "Link già pulito"
+                                    text = when {
+                                        !result.valid -> "Link non valido o schema non supportato"
+                                        result.removedParams.isNotEmpty() -> "Rimossi \${result.removedParams.size} parametri traccianti"
+                                        else -> "Link già pulito"
                                     },
-                                    color = Color(0xFF6EE7B7),
+                                    color = if (result.valid) Color(0xFF6EE7B7) else Color(0xFFFDA4AF),
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = result.cleanedUrl.ifBlank { "Nessun URL rilevato nella condivisione." },
+                                    text = result.cleanedUrl.ifBlank { "Nessun URL HTTP/HTTPS valido rilevato nella condivisione." },
                                     color = Color(0xFFF1F5F9),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -5695,7 +5992,7 @@ class LinkCleanerActivity : ComponentActivity() {
                                             cm.setPrimaryClip(ClipData.newPlainText("NextShield Clean URL", result.cleanedUrl))
                                             feedback = "Link pulito copiato negli appunti"
                                         },
-                                        enabled = result.cleanedUrl.isNotBlank(),
+                                        enabled = result.valid && result.cleanedUrl.isNotBlank(),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -5709,7 +6006,7 @@ class LinkCleanerActivity : ComponentActivity() {
                                             }
                                             startActivity(Intent.createChooser(shareIntent, "Condividi link pulito"))
                                         },
-                                        enabled = result.cleanedUrl.isNotBlank(),
+                                        enabled = result.valid && result.cleanedUrl.isNotBlank(),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Condividi")
@@ -6268,7 +6565,9 @@ class HostsAutoUpdateWorker(
       content: `package com.nextshield.adblock
 
 import com.nextshield.adblock.hosts.PiHoleSyncManager
+import com.nextshield.adblock.security.SecureSecretStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -6320,6 +6619,27 @@ class PiHoleSyncManagerTest {
         assertEquals(1, parsed.sourceUrls.size)
         assertTrue(parsed.allowedHosts.contains("ok.local"))
         assertTrue(parsed.blockedHosts.contains("ads.v5.test"))
+    }
+
+    @Test
+    fun enforcesStrictNetworkUrlAndLanRules() {
+        assertTrue(SecureSecretStore.isAllowedPiHoleBaseUrl("http://192.168.1.10"))
+        assertTrue(SecureSecretStore.isAllowedPiHoleBaseUrl("http://pi.hole"))
+        assertTrue(SecureSecretStore.isAllowedPiHoleBaseUrl("http://100.64.0.5"))
+        assertTrue(SecureSecretStore.isAllowedPiHoleBaseUrl("https://pihole.example.com"))
+        assertFalse(SecureSecretStore.isAllowedPiHoleBaseUrl("http://pihole.example.com"))
+        assertFalse(SecureSecretStore.isAllowedPiHoleBaseUrl("http://100.1.2.3"))
+        assertFalse(SecureSecretStore.isAllowedPiHoleBaseUrl("file:///etc/hosts"))
+
+        assertTrue(SecureSecretStore.isSafeRemoteHttpsUrl("https://oisd.nl/domainswild2.txt"))
+        assertFalse(SecureSecretStore.isSafeRemoteHttpsUrl("http://oisd.nl/domainswild2.txt"))
+        assertFalse(SecureSecretStore.isSafeRemoteHttpsUrl("https://127.0.0.1/hosts.txt"))
+        assertFalse(SecureSecretStore.isSafeRemoteHttpsUrl("https://169.254.169.254/latest/meta-data"))
+        assertFalse(SecureSecretStore.isSafeRemoteHttpsUrl("https://192.168.1.1/hosts.txt"))
+
+        val secretBuf = charArrayOf('t', 'o', 'k', 'e', 'n')
+        SecureSecretStore.wipeChars(secretBuf)
+        assertTrue(secretBuf.all { it == '\\u0000' })
     }
 }
 `

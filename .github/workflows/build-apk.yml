@@ -56,10 +56,16 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Compute Auto-Incrementing Version Code & Official Release Tag
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
         run: |
           VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
-          if [ -n "${{ inputs.version_name }}" ]; then
-            VERSION_NAME="${{ inputs.version_name }}"
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            if ! printf '%s' "$INPUT_VERSION_NAME" | grep -Eq '^[vV]?[0-9A-Za-z._-]{1,32}$'; then
+              echo "::error::Nome versione non valido: ammessi solo caratteri alfanumerici, punti, trattini e underscore."
+              exit 1
+            fi
+            VERSION_NAME="$INPUT_VERSION_NAME"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF#refs/tags/v}"
           else
@@ -105,14 +111,22 @@ jobs:
             [ -z "$CLEAN_STORE_PASS" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
             [ -z "$CLEAN_KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
             echo "::warning::Secret GitHub mancanti ($MISSING): uso firma temporanea! Verifica che siano in Repository secrets (non Environment secrets o Variables)."
+            EPHEMERAL_PASS=$(openssl rand -hex 24)
+            echo "::add-mask::${EPHEMERAL_PASS}"
             keytool -genkeypair -v -keystore android-build/release.keystore -alias nextshield \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass nextshield2026 -keypass nextshield2026 \
+              -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" \
               -dname "CN=NextShield, OU=Mobile, O=NextShield, L=Milan, C=IT"
-            echo "STORE_PASS=nextshield2026" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS_VALUE=nextshield" >> "$GITHUB_ENV"
-            echo "KEY_PASS=nextshield2026" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
+            {
+              echo "STORE_PASS<<EOF_STORE_PASS"
+              echo "$EPHEMERAL_PASS"
+              echo "EOF_STORE_PASS"
+              echo "KEY_ALIAS_VALUE=nextshield"
+              echo "KEY_PASS<<EOF_KEY_PASS"
+              echo "$EPHEMERAL_PASS"
+              echo "EOF_KEY_PASS"
+              echo "SIGNING_MODE=ephemeral"
+            } >> "$GITHUB_ENV"
           fi
 
       - name: Build Official Signed Release APK (API 36 + R8)
