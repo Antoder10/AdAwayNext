@@ -483,6 +483,40 @@ test('DnsPacketEngine forwards DNS to Home Wi-Fi LAN / Pi-hole DNS instead of Do
   assert.ok(dnsKt.content.includes('PiHoleSyncManager.loadConfig(ctx).baseUrl'));
 });
 
+test('all generated Kotlin files contain zero illegal control characters and no missing Compose/Android imports', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG).filter((f) => f.path.endsWith('.kt'));
+  const requiredImports: Array<[string, string]> = [
+    ['OutlinedButton(', 'import androidx.compose.material3.OutlinedButton'],
+    ['FilledTonalButton(', 'import androidx.compose.material3.FilledTonalButton'],
+    ['collectAsState(', 'import androidx.compose.runtime.collectAsState'],
+    ['collectAsStateWithLifecycle(', 'import androidx.lifecycle.compose.collectAsStateWithLifecycle'],
+    ['FontFamily.', 'import androidx.compose.ui.text.font.FontFamily'],
+    ['NetworkCapabilities.', 'import android.net.NetworkCapabilities'],
+    ['Inet4Address', 'import java.net.Inet4Address'],
+    ['URI(', 'import java.net.URI'],
+    ['PiHoleSyncManager.', 'import com.nextshield.adblock.hosts.PiHoleSyncManager']
+  ];
+
+  for (const file of files) {
+    for (let i = 0; i < file.content.length; i += 1) {
+      const code = file.content.charCodeAt(i);
+      assert.ok(
+        code >= 32 || code === 10 || code === 13 || code === 9,
+        `Illegal control char 0x${code.toString(16)} in ${file.path}`
+      );
+    }
+
+    const pkgMatch = file.content.match(/^package\s+([^\s]+)/m);
+    const pkg = pkgMatch ? pkgMatch[1] : '';
+    for (const [symbol, imp] of requiredImports) {
+      if (!file.content.includes(symbol)) continue;
+      const impPkg = imp.replace(/^import\s+/, '').replace(/\.[^.]+$/, '');
+      if (pkg === impPkg) continue;
+      assert.ok(file.content.includes(imp), `${file.path} uses ${symbol} without ${imp}`);
+    }
+  }
+});
+
 
 
 

@@ -6758,7 +6758,7 @@ object FamilyQrCrypto {
             System.arraycopy(ciphertext, 0, packed, SALT_LEN + IV_LEN, ciphertext.size)
             PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(packed)
         } finally {
-            pinChars.fill('\u0000')
+            pinChars.fill(Char(0))
             keyBytes.fill(0)
         }
     }
@@ -6781,7 +6781,7 @@ object FamilyQrCrypto {
             val plain = cipher.doFinal(ciphertext)
             String(plain, StandardCharsets.UTF_8)
         } finally {
-            pinChars.fill('\u0000')
+            pinChars.fill(Char(0))
             keyBytes.fill(0)
         }
     }
@@ -8361,6 +8361,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -8389,6 +8390,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -9922,11 +9924,11 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeNextLevelShieldsSection() {
-        val healingSession by SelfHealingEngine.activeSession.collectAsState()
-        val emailPixelsEnabled by EmailPixelGuardian.enabled.collectAsState()
-        val blockedPixels by EmailPixelGuardian.blockedPixelsToday.collectAsState()
-        val simpleMode by FamilyQrCrypto.simpleModeEnabled.collectAsState()
-        val firewallModes by AppPrivacyXrayEngine.firewallModes.collectAsState()
+        val healingSession by SelfHealingEngine.activeSession.collectAsStateWithLifecycle()
+        val emailPixelsEnabled by EmailPixelGuardian.enabled.collectAsStateWithLifecycle()
+        val blockedPixels by EmailPixelGuardian.blockedPixelsToday.collectAsStateWithLifecycle()
+        val simpleMode by FamilyQrCrypto.simpleModeEnabled.collectAsStateWithLifecycle()
+        val firewallModes by AppPrivacyXrayEngine.firewallModes.collectAsStateWithLifecycle()
         var qrPreviewToken by remember { mutableStateOf<String?>(null) }
 
         Card(
