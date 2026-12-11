@@ -527,6 +527,143 @@ export interface TrackerBurstSummary {
   events: TrackerBurstEvent[];
 }
 
+export type NrdWindowDays = 7 | 14 | 30;
+export type AntiPhishingThreatCategory =
+  | 'nrd'
+  | 'typosquatting'
+  | 'homograph'
+  | 'phishing_lure'
+  | 'shortener'
+  | 'safe';
+
+export interface AntiPhishingThreatEvent {
+  id: string;
+  domain: string;
+  category: Exclude<AntiPhishingThreatCategory, 'safe'>;
+  impersonatedBrand: string | null;
+  domainAgeLabel: string | null;
+  riskScore: number;
+  reason: string;
+  timestampLabel: string;
+  sourceChannel: 'DNS-VPN' | 'SMS / Share Sheet' | 'Browser' | 'WhatsApp';
+}
+
+export interface AntiPhishingInspectionResult {
+  input: string;
+  domain: string;
+  defangedDomain: string;
+  verdict: 'blocked' | 'warning' | 'safe';
+  category: AntiPhishingThreatCategory;
+  riskScore: number;
+  impersonatedBrand: string | null;
+  domainAgeLabel: string | null;
+  reason: string;
+  matchedSignals: string[];
+  whitelisted?: boolean;
+}
+
+export interface AntiPhishingSettings {
+  enabled: boolean;
+  blockNrd: boolean;
+  nrdWindowDays: NrdWindowDays;
+  blockTyposquatting: boolean;
+  blockHomographs: boolean;
+  warnShorteners: boolean;
+  notifyOnBlock: boolean;
+  enabledFeedIds: string[];
+  customProtectedBrands: string[];
+  trustedDomains: string[];
+  recentThreats: AntiPhishingThreatEvent[];
+}
+
+// 01 — Auto-Guarisci App ("Smart Self-Healing DNS")
+export interface SelfHealingAppProfile {
+  id: string;
+  appName: string;
+  packageName: string;
+  issueSummary: string;
+  essentialDomain: string;
+  dependencyRole: 'Auth / 3DS Banca' | 'Login SPID / CIE' | 'Checkout / Pagamenti' | 'CDN Media / DRM';
+  keptBlockedTrackers: string[];
+}
+
+export interface SelfHealingSession {
+  appId: string;
+  appName: string;
+  packageName: string;
+  essentialDomain: string;
+  dependencyRole: string;
+  keptBlockedCount: number;
+  startedAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface SelfHealingSavedException {
+  id: string;
+  appName: string;
+  packageName: string;
+  domain: string;
+  savedAt: string;
+}
+
+export interface SelfHealingSettings {
+  enabled: boolean;
+  bypassMinutes: 10 | 15;
+  activeSession: SelfHealingSession | null;
+  savedExceptions: SelfHealingSavedException[];
+}
+
+// 03 — Scudo Pixel Email & Appunti ("Zero-Tracking Guardian")
+export interface ClipboardAnalyzedLink {
+  rawUrl: string;
+  cleanedUrl: string;
+  removedParams: string[];
+  phishingVerdict: 'safe' | 'warning' | 'blocked';
+  phishingReason: string;
+  analyzedAt: string;
+}
+
+export interface EmailClipboardGuardianSettings {
+  blockEmailPixels: boolean;
+  autoCleanClipboard: boolean;
+  checkClipboardPhishing: boolean;
+  blockedPixelsCount: number;
+  cleanedLinksCount: number;
+  lastAnalyzedLink: ClipboardAnalyzedLink | null;
+}
+
+// 04 — Modalità «Zero-Truffe» & Clone QR Cifrato (Famiglia)
+export type FamilyPresetId = 'parents_zero_scam' | 'kids_safesearch' | 'standard';
+
+export interface FamilyQrSettings {
+  simpleModeEnabled: boolean;
+  lockAdvancedSettings: boolean;
+  activePreset: FamilyPresetId;
+  includeTrustedBanks: boolean;
+  includeCustomRules: boolean;
+  lastExportedAt: string | null;
+}
+
+// 05 — Raggi X Privacy App & Attività Schermo Spento
+export type AppFirewallMode = 'shield' | 'wifi_only' | 'offline';
+export type AppPrivacyGrade = 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
+
+export interface AppPrivacyXrayEntry {
+  packageName: string;
+  appName: string;
+  category: AppCategory;
+  grade: AppPrivacyGrade;
+  trackersPerDay: number;
+  nightPings: number;
+  companies: string[];
+  firewallMode: AppFirewallMode;
+}
+
+export interface AppPrivacyXraySettings {
+  nightShieldEnabled: boolean;
+  perAppFirewall: Record<string, AppFirewallMode>;
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -553,6 +690,11 @@ export interface AdAwayConfig {
   newAppSentinel: NewAppSentinelSettings;
   dnsLeakDiagnostic: DnsLeakDiagnosticSettings;
   trackerBurstAlert: TrackerBurstAlertSettings;
+  antiPhishing: AntiPhishingSettings;
+  selfHealing: SelfHealingSettings;
+  emailClipboardGuardian: EmailClipboardGuardianSettings;
+  familyQr: FamilyQrSettings;
+  appPrivacyXray: AppPrivacyXraySettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

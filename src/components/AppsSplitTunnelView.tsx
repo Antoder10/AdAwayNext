@@ -4,11 +4,13 @@ import { evaluateObservedApps } from '../engine/sentinelLeakBurstEngine';
 import type {
   AdAwayConfig,
   AppCategory,
+  AppFirewallMode,
   NewAppSentinelSettings
 } from '../engine/types';
+import { AppPrivacyXrayCard } from './AppPrivacyXrayCard';
 import { AppSentinelCard } from './AppSentinelCard';
 
-export type AppsSubTab = 'split_tunnel' | 'sentinel';
+export type AppsSubTab = 'xray' | 'split_tunnel' | 'sentinel';
 
 interface AppsSplitTunnelViewProps {
   config: AdAwayConfig;
@@ -20,6 +22,8 @@ interface AppsSplitTunnelViewProps {
   onTrustSentinelApp: (appId: string) => void;
   onSplitTunnelSentinelApp: (packageName: string, appName: string) => void;
   onSimulateNewAppInstall: () => void;
+  onSetAppFirewallMode: (packageName: string, appName: string, mode: AppFirewallMode) => void;
+  onToggleNightShield: (enabled: boolean) => void;
 }
 
 const PACKAGE_REGEX = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
@@ -34,14 +38,16 @@ const CATEGORIES: ('Tutte' | AppCategory)[] = [
 
 export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
   config,
-  initialTab = 'split_tunnel',
+  initialTab = 'xray',
   onToggleAppBypass,
   onAddApp,
   onUpdateNewAppSentinel,
   onBlockSentinelSdks,
   onTrustSentinelApp,
   onSplitTunnelSentinelApp,
-  onSimulateNewAppInstall
+  onSimulateNewAppInstall,
+  onSetAppFirewallMode,
+  onToggleNightShield
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<AppsSubTab>(initialTab);
   const [search, setSearch] = useState('');
@@ -113,13 +119,27 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
         </div>
       </div>
 
-      {/* Sub-Tabs: Split Tunnel | Sentinel Nuove App (24h) */}
+      {/* Sub-Tabs: Raggi X & Firewall | Split Tunnel | Sentinel Nuove App (24h) */}
       <div
         role="tablist"
         aria-label="Sezioni gestione applicazioni"
         data-testid="apps-subtabs"
         className="inline-flex flex-wrap p-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#142646] gap-1"
       >
+        <button
+          type="button"
+          role="tab"
+          data-testid="apps-tab-xray"
+          aria-selected={activeSubTab === 'xray'}
+          onClick={() => setActiveSubTab('xray')}
+          className={`px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap transition-colors cursor-pointer ${
+            activeSubTab === 'xray'
+              ? 'bg-[#C7DDFE] text-[#0B1528]'
+              : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
+          }`}
+        >
+          Raggi X &amp; Firewall
+        </button>
         <button
           type="button"
           role="tab"
@@ -161,7 +181,13 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
         </button>
       </div>
 
-      {activeSubTab === 'sentinel' ? (
+      {activeSubTab === 'xray' ? (
+        <AppPrivacyXrayCard
+          config={config}
+          onSetAppFirewallMode={onSetAppFirewallMode}
+          onToggleNightShield={onToggleNightShield}
+        />
+      ) : activeSubTab === 'sentinel' ? (
         <AppSentinelCard
           config={config}
           onUpdateSentinel={onUpdateNewAppSentinel}

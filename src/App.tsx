@@ -12,6 +12,10 @@ import { OnePlusPhonePreview, type PhonePreviewMode } from './components/OnePlus
 import { OverviewView, type OverviewSubTab } from './components/OverviewView';
 import { SettingsView, type SettingsSubTab } from './components/SettingsView';
 import { generateAndroidProject } from './engine/androidProjectGenerator';
+import {
+  createSimulatedPhishingThreat,
+  extractDomainFromRawInput
+} from './engine/antiPhishingEngine';
 import { DEFAULT_CONFIG, SIMULATED_TRAFFIC_SEEDS } from './engine/defaults';
 import { evaluateDomain, generatePacScript, normalizeDomain } from './engine/filterEngine';
 import {
@@ -41,16 +45,29 @@ import {
   blockAllSentinelSdks,
   markSentinelAppTrusted
 } from './engine/sentinelLeakBurstEngine';
+import {
+  analyzeClipboardLink,
+  applyFamilyPresetPatch,
+  createSelfHealingSession,
+  EMAIL_SPY_PIXEL_PROVIDERS,
+  type PortableFamilyProfile
+} from './engine/nextLevelShieldEngine';
 import type {
   AdAwayConfig,
+  AntiPhishingInspectionResult,
+  AntiPhishingSettings,
   AppCategory,
+  AppFirewallMode,
   BatteryOptimizationSettings,
   ColorOsSettings,
   ColorOsTelemetrySettings,
   CosmeticFilterSettings,
   DnsBlockResponse,
   DnsLeakCheckRow,
+  EmailClipboardGuardianSettings,
   EngineMode,
+  FamilyPresetId,
+  FamilyQrSettings,
   LinkCleanerSettings,
   ListOptimizationSettings,
   NewAppSentinelSettings,
@@ -172,6 +189,50 @@ function loadInitialConfig(): AdAwayConfig {
         mitigatedAppPackages: Array.isArray(parsed.trackerBurstAlert?.mitigatedAppPackages)
           ? parsed.trackerBurstAlert.mitigatedAppPackages
           : DEFAULT_CONFIG.trackerBurstAlert.mitigatedAppPackages
+      },
+      antiPhishing: {
+        ...DEFAULT_CONFIG.antiPhishing,
+        ...(parsed.antiPhishing ?? {}),
+        enabledFeedIds: Array.isArray(parsed.antiPhishing?.enabledFeedIds)
+          ? parsed.antiPhishing.enabledFeedIds
+          : DEFAULT_CONFIG.antiPhishing.enabledFeedIds,
+        customProtectedBrands: Array.isArray(parsed.antiPhishing?.customProtectedBrands)
+          ? parsed.antiPhishing.customProtectedBrands
+          : DEFAULT_CONFIG.antiPhishing.customProtectedBrands,
+        trustedDomains: Array.isArray(parsed.antiPhishing?.trustedDomains)
+          ? parsed.antiPhishing.trustedDomains
+          : DEFAULT_CONFIG.antiPhishing.trustedDomains,
+        recentThreats: Array.isArray(parsed.antiPhishing?.recentThreats)
+          ? parsed.antiPhishing.recentThreats
+          : DEFAULT_CONFIG.antiPhishing.recentThreats
+      },
+      selfHealing: {
+        ...DEFAULT_CONFIG.selfHealing,
+        ...(parsed.selfHealing ?? {}),
+        activeSession:
+          parsed.selfHealing?.activeSession &&
+          parsed.selfHealing.activeSession.expiresAtMs > Date.now()
+            ? parsed.selfHealing.activeSession
+            : null,
+        savedExceptions: Array.isArray(parsed.selfHealing?.savedExceptions)
+          ? parsed.selfHealing.savedExceptions
+          : DEFAULT_CONFIG.selfHealing.savedExceptions
+      },
+      emailClipboardGuardian: {
+        ...DEFAULT_CONFIG.emailClipboardGuardian,
+        ...(parsed.emailClipboardGuardian ?? {})
+      },
+      familyQr: {
+        ...DEFAULT_CONFIG.familyQr,
+        ...(parsed.familyQr ?? {})
+      },
+      appPrivacyXray: {
+        ...DEFAULT_CONFIG.appPrivacyXray,
+        ...(parsed.appPrivacyXray ?? {}),
+        perAppFirewall: {
+          ...DEFAULT_CONFIG.appPrivacyXray.perAppFirewall,
+          ...(parsed.appPrivacyXray?.perAppFirewall ?? {})
+        }
       }
     };
   } catch {
@@ -220,11 +281,13 @@ export default function App() {
   const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const sentinelSimCursorRef = useRef<number>(0);
+  const phishingSimCursorRef = useRef<number>(0);
+  const emailPixelCursorRef = useRef<number>(0);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
-  const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('split_tunnel');
+  const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('xray');
   const [appsViewKey, setAppsViewKey] = useState<number>(0);
-  const [overviewSubTab, setOverviewSubTab] = useState<OverviewSubTab>('live');
+  const [overviewSubTab, setOverviewSubTab] = useState<OverviewSubTab>('diagnostics');
   const [overviewViewKey, setOverviewViewKey] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false);
@@ -1023,6 +1086,394 @@ export default function App() {
     showToast('Tutti i loop di retry in background sono stati attenuati.');
   };
 
+  const handleUpdateAntiPhishing = (patch: Partial<AntiPhishingSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: { ...prev.antiPhishing, ...patch }
+    }));
+  };
+
+  const handleSimulatePhishingThreat = () => {
+    const nextThreat = createSimulatedPhishingThreat(phishingSimCursorRef.current);
+    phishingSimCursorRef.current += 1;
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        enabled: true,
+        recentThreats: [
+          nextThreat,
+          ...prev.antiPhishing.recentThreats.filter((t) => t.domain !== nextThreat.domain)
+        ].slice(0, 12)
+      }
+    }));
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    setLogs((prev) => [
+      {
+        id: `log-phish-${Date.now()}`,
+        timestamp: nowTime,
+        domain: nextThreat.domain,
+        packageName: 'com.android.chrome',
+        appName: nextThreat.sourceChannel === 'WhatsApp' ? 'WhatsApp' : 'Google Chrome',
+        protocol: 'DoH',
+        verdict: 'blocked',
+        reason: `Anti-Phishing & NRD: ${nextThreat.reason}`,
+        resolvedIp: config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0',
+        latencyMs: 1
+      },
+      ...prev.slice(0, 59)
+    ]);
+    showToast(`Phishing bloccato: ${nextThreat.domain} (${nextThreat.impersonatedBrand ? `imita ${nextThreat.impersonatedBrand}` : 'NRD'})`);
+  };
+
+  const handleTrustPhishingDomain = (domain: string) => {
+    const clean = extractDomainFromRawInput(domain);
+    if (!clean) return;
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        trustedDomains: prev.antiPhishing.trustedDomains.includes(clean)
+          ? prev.antiPhishing.trustedDomains
+          : [clean, ...prev.antiPhishing.trustedDomains],
+        recentThreats: prev.antiPhishing.recentThreats.filter((t) => t.domain !== clean)
+      }
+    }));
+    showToast(`${clean} aggiunto alle eccezioni sicure Anti-Phishing.`);
+  };
+
+  const handleRemoveTrustedPhishingDomain = (domain: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        trustedDomains: prev.antiPhishing.trustedDomains.filter((d) => d !== domain)
+      }
+    }));
+    showToast(`Eccezione Anti-Phishing rimossa per ${domain}.`);
+  };
+
+  const handleAddCustomProtectedBrand = (domain: string) => {
+    const clean = extractDomainFromRawInput(domain);
+    if (!clean || !clean.includes('.')) return;
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        customProtectedBrands: prev.antiPhishing.customProtectedBrands.includes(clean)
+          ? prev.antiPhishing.customProtectedBrands
+          : [clean, ...prev.antiPhishing.customProtectedBrands]
+      }
+    }));
+    showToast(`Protezione typosquatting attivata per ${clean}.`);
+  };
+
+  const handleRemoveCustomProtectedBrand = (domain: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        customProtectedBrands: prev.antiPhishing.customProtectedBrands.filter((d) => d !== domain)
+      }
+    }));
+  };
+
+  const handleRecordInspectedPhishingThreat = (result: AntiPhishingInspectionResult) => {
+    if (result.verdict !== 'blocked' || !result.domain) return;
+    const now = new Date();
+    const timestampLabel = `Oggi ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const event = {
+      id: `phish-live-${Date.now()}`,
+      domain: result.domain,
+      category: result.category === 'safe' ? ('phishing_lure' as const) : result.category,
+      impersonatedBrand: result.impersonatedBrand,
+      domainAgeLabel: result.domainAgeLabel,
+      riskScore: result.riskScore,
+      reason: result.reason,
+      timestampLabel,
+      sourceChannel: 'SMS / Share Sheet' as const
+    };
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        recentThreats: [
+          event,
+          ...prev.antiPhishing.recentThreats.filter((t) => t.domain !== event.domain)
+        ].slice(0, 12)
+      }
+    }));
+    showToast(`Minaccia registrata e bloccata: ${result.defangedDomain}`);
+  };
+
+  const handleDismissPhishingThreat = (threatId: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      antiPhishing: {
+        ...prev.antiPhishing,
+        recentThreats: prev.antiPhishing.recentThreats.filter((t) => t.id !== threatId)
+      }
+    }));
+  };
+
+  // --- Idea 01: Auto-Guarisci App (Smart Self-Healing DNS) ---
+  const handleStartSelfHealing = (appId: string) => {
+    const session = createSelfHealingSession(appId, config.selfHealing.bypassMinutes);
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      selfHealing: {
+        ...prev.selfHealing,
+        enabled: true,
+        activeSession: session
+      }
+    }));
+    showToast(
+      `Bypass chirurgico ${config.selfHealing.bypassMinutes}m attivo per ${session.appName} (${session.essentialDomain} · ${session.keptBlockedCount} tracker ancora bloccati).`
+    );
+  };
+
+  const handleConfirmSelfHealing = () => {
+    const active = config.selfHealing.activeSession;
+    if (!active) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const cleanDomain = normalizeDomain(active.essentialDomain);
+    updateConfigAndLogs((prev) => {
+      const existingWhitelist = new Set(prev.whitelist.map((r) => normalizeDomain(r.host)));
+      const newWhitelistEntries =
+        cleanDomain && !existingWhitelist.has(cleanDomain)
+          ? [
+              {
+                id: `heal-wl-${Date.now()}`,
+                host: cleanDomain,
+                note: `Auto-Guarisci (${active.appName})`,
+                addedAt: today
+              }
+            ]
+          : [];
+
+      const existsSaved = prev.selfHealing.savedExceptions.some(
+        (e) => e.packageName === active.packageName && normalizeDomain(e.domain) === cleanDomain
+      );
+      const newSavedExceptions = existsSaved
+        ? []
+        : [
+            {
+              id: `heal-ex-${Date.now()}`,
+              appName: active.appName,
+              packageName: active.packageName,
+              domain: cleanDomain,
+              savedAt: today
+            }
+          ];
+
+      return {
+        ...prev,
+        whitelist: [...newWhitelistEntries, ...prev.whitelist],
+        selfHealing: {
+          ...prev.selfHealing,
+          activeSession: null,
+          savedExceptions: [...newSavedExceptions, ...prev.selfHealing.savedExceptions].slice(0, 20)
+        }
+      };
+    });
+    showToast(
+      `Eccezione chirurgica salvata per ${active.appName}: i tracker pubblicitari restano bloccati.`
+    );
+  };
+
+  const handleCancelSelfHealing = () => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      selfHealing: {
+        ...prev.selfHealing,
+        activeSession: null
+      }
+    }));
+    showToast('Bypass temporaneo annullato: protezione standard ripristinata.');
+  };
+
+  const handleRemoveSelfHealingException = (id: string, domain: string) => {
+    const clean = normalizeDomain(domain);
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      whitelist: prev.whitelist.filter((r) => normalizeDomain(r.host) !== clean),
+      selfHealing: {
+        ...prev.selfHealing,
+        savedExceptions: prev.selfHealing.savedExceptions.filter((e) => e.id !== id)
+      }
+    }));
+    showToast(`Eccezione Auto-Guarisci rimossa per ${clean}.`);
+  };
+
+  // --- Idea 03: Scudo Pixel Email & Appunti (Zero-Tracking Guardian) ---
+  const handleUpdateEmailGuardian = (patch: Partial<EmailClipboardGuardianSettings>) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      emailClipboardGuardian: {
+        ...prev.emailClipboardGuardian,
+        ...patch
+      }
+    }));
+  };
+
+  const handleAnalyzeClipboardUrl = (rawUrl: string) => {
+    const result = analyzeClipboardLink(rawUrl, config);
+    setConfig((prev) => ({
+      ...prev,
+      emailClipboardGuardian: {
+        ...prev.emailClipboardGuardian,
+        cleanedLinksCount:
+          prev.emailClipboardGuardian.cleanedLinksCount + (result.removedParams.length > 0 ? 1 : 0),
+        lastAnalyzedLink: result
+      }
+    }));
+    if (result.phishingVerdict === 'blocked') {
+      showToast(`Link pericoloso bloccato negli appunti: ${result.phishingReason}`);
+    } else if (result.removedParams.length > 0) {
+      showToast(
+        `Link pulito: rimossi ${result.removedParams.length} parametri traccianti (${result.removedParams.slice(0, 2).join(', ')}).`
+      );
+    } else {
+      showToast('Link verificato: nessun parametro spia e dominio sicuro.');
+    }
+  };
+
+  const handleSimulateEmailPixelBlock = () => {
+    const spy =
+      EMAIL_SPY_PIXEL_PROVIDERS[emailPixelCursorRef.current % EMAIL_SPY_PIXEL_PROVIDERS.length];
+    emailPixelCursorRef.current += 1;
+    const sampleDomain = spy.domains[0];
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    setConfig((prev) => ({
+      ...prev,
+      emailClipboardGuardian: {
+        ...prev.emailClipboardGuardian,
+        blockEmailPixels: true,
+        blockedPixelsCount: prev.emailClipboardGuardian.blockedPixelsCount + 1
+      }
+    }));
+    setLogs((prev) => [
+      {
+        id: `log-pixel-${Date.now()}`,
+        timestamp: nowTime,
+        domain: sampleDomain,
+        packageName: 'com.google.android.gm',
+        appName: 'Gmail',
+        protocol: 'DoH',
+        verdict: 'blocked',
+        reason: `Scudo Pixel Email 1×1: ${spy.provider}`,
+        resolvedIp: config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0',
+        latencyMs: 1
+      },
+      ...prev.slice(0, 59)
+    ]);
+    showToast(`Pixel spia email neutralizzato: ${spy.provider} (${sampleDomain}).`);
+  };
+
+  // --- Idea 04: Modalità «Zero-Truffe» & Clone QR Cifrato (Famiglia) ---
+  const handleUpdateFamilyQr = (patch: Partial<FamilyQrSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      familyQr: {
+        ...prev.familyQr,
+        ...patch
+      }
+    }));
+    if (patch.simpleModeEnabled === true) {
+      showToast('Modalità Semplice «Zero-Truffe» attiva: guarda l’anteprima OnePlus 15!');
+    } else if (patch.simpleModeEnabled === false) {
+      showToast('Modalità avanzata NextShield ripristinata.');
+    }
+  };
+
+  const handleApplyFamilyPreset = (preset: FamilyPresetId) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      ...applyFamilyPresetPatch(prev, preset)
+    }));
+    const labels: Record<FamilyPresetId, string> = {
+      parents_zero_scam: 'Genitori (Anti-Truffa + Modalità Semplice 1-tasto)',
+      kids_safesearch: 'Bambini (SafeSearch & blocco contenuti adulti)',
+      standard: 'Standard (Configurazione completa)'
+    };
+    showToast(`Preset Famiglia applicato: ${labels[preset]}.`);
+  };
+
+  const handleImportDecryptedFamilyProfile = (profile: PortableFamilyProfile) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const enabledSet = new Set(profile.enabledSourceIds);
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      upstreamDns: profile.upstreamDns,
+      sources: prev.sources.map((s) => ({
+        ...s,
+        enabled: enabledSet.size > 0 ? enabledSet.has(s.id) : s.enabled
+      })),
+      familyQr: {
+        ...prev.familyQr,
+        activePreset: profile.preset,
+        simpleModeEnabled: profile.simpleMode,
+        lockAdvancedSettings: profile.lockAdvanced,
+        lastExportedAt: today
+      },
+      antiPhishing: {
+        ...prev.antiPhishing,
+        enabled: true,
+        nrdWindowDays: profile.nrdWindowDays,
+        customProtectedBrands: Array.from(
+          new Set([...profile.customBrands, ...prev.antiPhishing.customProtectedBrands])
+        ),
+        trustedDomains: Array.from(
+          new Set([...profile.trustedDomains, ...prev.antiPhishing.trustedDomains])
+        )
+      },
+      emailClipboardGuardian: {
+        ...prev.emailClipboardGuardian,
+        blockEmailPixels: profile.blockEmailPixels
+      }
+    }));
+  };
+
+  // --- Idea 05: Raggi X Privacy App & Firewall 3-Stati ---
+  const handleSetAppFirewallMode = (
+    packageName: string,
+    appName: string,
+    mode: AppFirewallMode
+  ) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      appPrivacyXray: {
+        ...prev.appPrivacyXray,
+        perAppFirewall: {
+          ...prev.appPrivacyXray.perAppFirewall,
+          [packageName]: mode
+        }
+      }
+    }));
+    const label =
+      mode === 'offline'
+        ? 'Offline Totale (nessuna connessione)'
+        : mode === 'wifi_only'
+          ? 'Solo Wi-Fi (bloccata in 5G)'
+          : 'Scudo DNS standard';
+    showToast(`${appName}: modalità rete impostata su ${label}.`);
+  };
+
+  const handleToggleNightShield = (enabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      appPrivacyXray: {
+        ...prev.appPrivacyXray,
+        nightShieldEnabled: enabled
+      }
+    }));
+    showToast(
+      enabled
+        ? 'Blocco ping notturni (00:00–06:00) attivato.'
+        : 'Blocco ping notturni disattivato.'
+    );
+  };
+
   const handleDownloadAndroidZip = () => {
     const projectFiles = generateAndroidProject(config);
     const archiveBytes = buildZipArchive(
@@ -1286,11 +1737,29 @@ export default function App() {
               onUpdateTrackerBurstAlert={handleUpdateTrackerBurstAlert}
               onMitigateAppBurst={handleMitigateAppBurst}
               onMitigateAllBursts={handleMitigateAllBursts}
+              onUpdateAntiPhishing={handleUpdateAntiPhishing}
+              onSimulatePhishingThreat={handleSimulatePhishingThreat}
+              onTrustPhishingDomain={handleTrustPhishingDomain}
+              onRemoveTrustedPhishingDomain={handleRemoveTrustedPhishingDomain}
+              onAddCustomProtectedBrand={handleAddCustomProtectedBrand}
+              onRemoveCustomProtectedBrand={handleRemoveCustomProtectedBrand}
+              onRecordInspectedPhishingThreat={handleRecordInspectedPhishingThreat}
+              onDismissPhishingThreat={handleDismissPhishingThreat}
+              onStartSelfHealing={handleStartSelfHealing}
+              onConfirmSelfHealing={handleConfirmSelfHealing}
+              onCancelSelfHealing={handleCancelSelfHealing}
+              onRemoveSelfHealingException={handleRemoveSelfHealingException}
+              onUpdateEmailGuardian={handleUpdateEmailGuardian}
+              onAnalyzeClipboardUrl={handleAnalyzeClipboardUrl}
+              onSimulateEmailPixelBlock={handleSimulateEmailPixelBlock}
+              onNotify={showToast}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
                 else if (section === 'settings-dns-privacy') navigateTo('settings', 'dns_privacy');
+                else if (section === 'settings-family-qr') navigateTo('settings', 'family_qr');
                 else if (section === 'settings-import') navigateTo('settings', 'import');
                 else if (section === 'settings-coloros') navigateTo('settings', 'coloros');
+                else if (section === 'apps-xray') navigateTo('apps', undefined, { apps: 'xray' });
                 else if (section === 'apps-sentinel') navigateTo('apps', undefined, { apps: 'sentinel' });
                 else if (section === 'apps') navigateTo('apps', undefined, { apps: 'split_tunnel' });
                 else navigateTo(section);
@@ -1326,6 +1795,8 @@ export default function App() {
               onTrustSentinelApp={handleTrustSentinelApp}
               onSplitTunnelSentinelApp={handleSplitTunnelSentinelApp}
               onSimulateNewAppInstall={handleSimulateNewAppInstall}
+              onSetAppFirewallMode={handleSetAppFirewallMode}
+              onToggleNightShield={handleToggleNightShield}
             />
           )}
 
@@ -1355,6 +1826,9 @@ export default function App() {
               onChangeUpstreamDns={handleChangeUpstreamDns}
               onChangeDnsBlockResponse={handleChangeDnsBlockResponse}
               onDownloadPac={handleDownloadPac}
+              onUpdateFamilyQr={handleUpdateFamilyQr}
+              onApplyFamilyPreset={handleApplyFamilyPreset}
+              onImportDecryptedFamilyProfile={handleImportDecryptedFamilyProfile}
               onNotify={showToast}
             />
           )}
@@ -1413,6 +1887,11 @@ export default function App() {
             onBlockSentinelSdks={handleBlockSentinelSdks}
             onApplyDnsLeakFix={handleApplyDnsLeakFix}
             onMitigateAllBursts={handleMitigateAllBursts}
+            onUpdateAntiPhishing={handleUpdateAntiPhishing}
+            onSimulatePhishingThreat={handleSimulatePhishingThreat}
+            onStartSelfHealing={handleStartSelfHealing}
+            onDisableSimpleMode={() => handleUpdateFamilyQr({ simpleModeEnabled: false })}
+            onSetAppFirewallMode={handleSetAppFirewallMode}
           />
         </aside>
       </div>
@@ -1479,6 +1958,11 @@ export default function App() {
               onBlockSentinelSdks={handleBlockSentinelSdks}
               onApplyDnsLeakFix={handleApplyDnsLeakFix}
               onMitigateAllBursts={handleMitigateAllBursts}
+              onUpdateAntiPhishing={handleUpdateAntiPhishing}
+              onSimulatePhishingThreat={handleSimulatePhishingThreat}
+              onStartSelfHealing={handleStartSelfHealing}
+              onDisableSimpleMode={() => handleUpdateFamilyQr({ simpleModeEnabled: false })}
+              onSetAppFirewallMode={handleSetAppFirewallMode}
             />
           </aside>
         </div>

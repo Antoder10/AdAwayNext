@@ -8,6 +8,7 @@ import {
   EyeOff,
   FileJson,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Server,
@@ -37,6 +38,7 @@ import {
   parseFullBackupJson,
   runDnsSecurityAudit
 } from '../engine/statsEngine';
+import type { PortableFamilyProfile } from '../engine/nextLevelShieldEngine';
 import type {
   AdAwayConfig,
   ColorOsSettings,
@@ -44,6 +46,8 @@ import type {
   CosmeticFilterSettings,
   DnsBlockResponse,
   DnsSecurityAuditResult,
+  FamilyPresetId,
+  FamilyQrSettings,
   LinkCleanerSettings,
   PiHoleApiVersion,
   PiHoleConflictPolicy,
@@ -59,8 +63,9 @@ import type {
 } from '../engine/types';
 import { ColorOsCompatView } from './ColorOsCompatView';
 import { DoqAndPrivacyToolsView } from './DoqAndPrivacyToolsView';
+import { FamilyQrZeroScamCard } from './FamilyQrZeroScamCard';
 
-export type SettingsSubTab = 'pihole' | 'dns_privacy' | 'import' | 'coloros';
+export type SettingsSubTab = 'pihole' | 'dns_privacy' | 'family_qr' | 'import' | 'coloros';
 
 interface SettingsViewProps {
   config: AdAwayConfig;
@@ -86,6 +91,9 @@ interface SettingsViewProps {
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onChangeDnsBlockResponse: (mode: DnsBlockResponse) => void;
   onDownloadPac: () => void;
+  onUpdateFamilyQr: (patch: Partial<FamilyQrSettings>) => void;
+  onApplyFamilyPreset: (preset: FamilyPresetId) => void;
+  onImportDecryptedFamilyProfile: (profile: PortableFamilyProfile) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -120,6 +128,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeUpstreamDns,
   onChangeDnsBlockResponse,
   onDownloadPac,
+  onUpdateFamilyQr,
+  onApplyFamilyPreset,
+  onImportDecryptedFamilyProfile,
   onNotify
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsSubTab>(initialTab);
@@ -306,6 +317,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           [
             { id: 'pihole', label: 'Auto-Sync Pi-hole', icon: Server },
             { id: 'dns_privacy', label: 'DoQ & Pulizia Link', icon: ShieldCheck },
+            { id: 'family_qr', label: 'Famiglia & QR', icon: QrCode },
             { id: 'import', label: 'Centro Importazione', icon: Upload },
             { id: 'coloros', label: 'ColorOS 16 & DNS', icon: Shield }
           ] as const
@@ -317,6 +329,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               key={tab.id}
               type="button"
               role="tab"
+              data-testid={`settings-tab-${tab.id}`}
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-full transition-colors whitespace-nowrap cursor-pointer ${
@@ -1660,6 +1673,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onUpdateUpstreamBenchmark={onUpdateUpstreamBenchmark}
           onUpdateLinkCleaner={onUpdateLinkCleaner}
           onToggleCnameHostWhitelist={onToggleCnameHostWhitelist}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* SUB-TAB: FAMIGLIA & CLONE QR CIFRATO AES-256 (Idea 04) */}
+      {activeTab === 'family_qr' && (
+        <FamilyQrZeroScamCard
+          config={config}
+          onUpdateFamilyQr={onUpdateFamilyQr}
+          onApplyFamilyPreset={onApplyFamilyPreset}
+          onImportDecryptedProfile={onImportDecryptedFamilyProfile}
           onNotify={onNotify}
         />
       )}

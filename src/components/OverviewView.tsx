@@ -36,14 +36,20 @@ import {
   runDnsLeakDiagnostic
 } from '../engine/sentinelLeakBurstEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
+import { AntiPhishingShieldCard } from './AntiPhishingShieldCard';
 import { BrokenSiteDebuggerCard } from './BrokenSiteDebuggerCard';
 import { DnsLeakDiagnosticCard } from './DnsLeakDiagnosticCard';
+import { EmailClipboardGuardianCard } from './EmailClipboardGuardianCard';
+import { SelfHealingCard } from './SelfHealingCard';
 import { TrackerBurstAlertCard } from './TrackerBurstAlertCard';
 import type {
   AdAwayConfig,
+  AntiPhishingInspectionResult,
+  AntiPhishingSettings,
   BatteryOptimizationSettings,
   DnsLeakCheckRow,
   DnsProtectionCategoryId,
+  EmailClipboardGuardianSettings,
   EngineMode,
   FilterEvaluation,
   FilterVerdict,
@@ -80,13 +86,31 @@ interface OverviewViewProps {
   onUpdateTrackerBurstAlert: (patch: Partial<TrackerBurstAlertSettings>) => void;
   onMitigateAppBurst: (packageName: string, appName: string) => void;
   onMitigateAllBursts: () => void;
+  onUpdateAntiPhishing: (patch: Partial<AntiPhishingSettings>) => void;
+  onSimulatePhishingThreat: () => void;
+  onTrustPhishingDomain: (domain: string) => void;
+  onRemoveTrustedPhishingDomain: (domain: string) => void;
+  onAddCustomProtectedBrand: (domain: string) => void;
+  onRemoveCustomProtectedBrand: (domain: string) => void;
+  onRecordInspectedPhishingThreat: (result: AntiPhishingInspectionResult) => void;
+  onDismissPhishingThreat: (threatId: string) => void;
+  onStartSelfHealing: (appId: string) => void;
+  onConfirmSelfHealing: () => void;
+  onCancelSelfHealing: () => void;
+  onRemoveSelfHealingException: (id: string, domain: string) => void;
+  onUpdateEmailGuardian: (patch: Partial<EmailClipboardGuardianSettings>) => void;
+  onAnalyzeClipboardUrl: (rawUrl: string) => void;
+  onSimulateEmailPixelBlock: () => void;
+  onNotify: (msg: string) => void;
   onNavigateSection: (
     section:
       | 'lists'
       | 'apps'
+      | 'apps-xray'
       | 'apps-sentinel'
       | 'settings-pihole'
       | 'settings-dns-privacy'
+      | 'settings-family-qr'
       | 'settings-import'
       | 'settings-coloros'
   ) => void;
@@ -94,6 +118,7 @@ interface OverviewViewProps {
 
 const EXAMPLE_TEST_DOMAINS = [
   'ads.doubleclick.net',
+  'poste-consegna-pacco.xyz',
   'adx.ads.oppomobile.com',
   'ota.oneplus.com',
   'local.nas.home'
@@ -121,6 +146,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onUpdateTrackerBurstAlert,
   onMitigateAppBurst,
   onMitigateAllBursts,
+  onUpdateAntiPhishing,
+  onSimulatePhishingThreat,
+  onTrustPhishingDomain,
+  onRemoveTrustedPhishingDomain,
+  onAddCustomProtectedBrand,
+  onRemoveCustomProtectedBrand,
+  onRecordInspectedPhishingThreat,
+  onDismissPhishingThreat,
+  onStartSelfHealing,
+  onConfirmSelfHealing,
+  onCancelSelfHealing,
+  onRemoveSelfHealingException,
+  onUpdateEmailGuardian,
+  onAnalyzeClipboardUrl,
+  onSimulateEmailPixelBlock,
+  onNotify,
   onNavigateSection
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<OverviewSubTab>(initialTab);
@@ -566,14 +607,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             className="rounded-[22px] bg-white dark:bg-[#142646] hover:ring-1 hover:ring-[#3B82F6] p-4 text-left space-y-1 transition-all cursor-pointer"
           >
             <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
-              Diagnostica &amp; Leak
+              Anti-Phishing &amp; Diagnostica
             </p>
             <p className="text-sm font-bold text-[#0F1C2E] dark:text-white">
-              DNS {protectionSuite.score}% ·{' '}
-              {leakIssuesTotal === 0 ? '0 Leak' : `${leakIssuesTotal} avviso`}
+              {config.antiPhishing.recentThreats.length} truffe bloccate · DNS {protectionSuite.score}%
             </p>
             <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
-              Test sonde, IPv6 &amp; Sito Rotto →
+              NRD {config.antiPhishing.nrdWindowDays}g, Leak IPv6 &amp; Sito Rotto →
             </p>
           </button>
 
@@ -1033,9 +1073,37 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </>
       )}
 
-      {/* TAB: DIAGNOSTICA & SICUREZZA (Test Protezione DNS + Leak DNS/IPv6 + Sito Rotto?) */}
+      {/* TAB: DIAGNOSTICA & SICUREZZA (Auto-Guarisci App + Pixel Email & Appunti + Anti-Phishing & NRD + Test Protezione DNS + Leak DNS/IPv6 + Sito Rotto?) */}
       {activeSubTab === 'diagnostics' && (
         <>
+      <SelfHealingCard
+        config={config}
+        onStartSelfHealing={onStartSelfHealing}
+        onConfirmSelfHealing={onConfirmSelfHealing}
+        onCancelSelfHealing={onCancelSelfHealing}
+        onRemoveSavedException={onRemoveSelfHealingException}
+      />
+
+      <EmailClipboardGuardianCard
+        config={config}
+        onUpdateGuardian={onUpdateEmailGuardian}
+        onAnalyzeClipboardUrl={onAnalyzeClipboardUrl}
+        onSimulateEmailPixelBlock={onSimulateEmailPixelBlock}
+        onNotify={onNotify}
+      />
+
+      <AntiPhishingShieldCard
+        settings={config.antiPhishing}
+        onUpdateSettings={onUpdateAntiPhishing}
+        onSimulateThreat={onSimulatePhishingThreat}
+        onTrustDomain={onTrustPhishingDomain}
+        onRemoveTrustedDomain={onRemoveTrustedPhishingDomain}
+        onAddCustomBrand={onAddCustomProtectedBrand}
+        onRemoveCustomBrand={onRemoveCustomProtectedBrand}
+        onRecordInspectedThreat={onRecordInspectedPhishingThreat}
+        onDismissThreat={onDismissPhishingThreat}
+      />
+
       {/* Idea 03: Test Protezione DNS Integrato (0-100%) */}
       <section
         aria-label="Test Protezione DNS Integrato"

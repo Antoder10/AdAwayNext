@@ -397,6 +397,93 @@ test('generated Android project enforces TLS verification, Keystore AES-GCM, str
   assert.ok(ciYaml?.content.includes('::add-mask::'));
 });
 
+test('generated Android 16 project includes full Anti-Phishing, Typosquatting & NRD 30g native engine, UI, and JUnit tests', () => {
+  const files = generateAndroidProject({
+    ...DEFAULT_CONFIG,
+    antiPhishing: {
+      ...DEFAULT_CONFIG.antiPhishing,
+      nrdWindowDays: 14,
+      customProtectedBrands: ['bancasella.it']
+    }
+  });
+
+  const engineKt = files.find((f) => f.path.endsWith('AntiPhishingEngine.kt'));
+  assert.ok(engineKt, 'AntiPhishingEngine.kt must be generated');
+  assert.ok(engineKt.content.includes('object AntiPhishingEngine'));
+  assert.ok(engineKt.content.includes('fun damerauLevenshtein'));
+  assert.ok(engineKt.content.includes('fun foldConfusables'));
+  assert.ok(engineKt.content.includes('val nrdWindowDays: Int = 14'));
+  assert.ok(engineKt.content.includes('"bancasella.it"'));
+  assert.ok(engineKt.content.includes('nextshield_phishing_alerts'));
+
+  const testKt = files.find((f) => f.path.endsWith('AntiPhishingEngineTest.kt'));
+  assert.ok(testKt, 'AntiPhishingEngineTest.kt must be generated');
+  assert.ok(testKt.content.includes('blocksSmsPhishingNrdImitatingPosteItaliane'));
+  assert.ok(testKt.content.includes('blocksPunycodeHomographDomains'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('AntiPhishingEngine.evaluateAndRecord('));
+
+  const proxyKt = files.find((f) => f.path.endsWith('LocalProxyService.kt'));
+  assert.ok(proxyKt?.content.includes('AntiPhishingEngine.initialize(applicationContext)'));
+  assert.ok(proxyKt?.content.includes('X-NextShield-AntiPhishing: Blocked'));
+
+  const linkCleanerKt = files.find((f) => f.path.endsWith('LinkCleanerActivity.kt'));
+  assert.ok(linkCleanerKt?.content.includes('ATTENZIONE · Possibile Phishing / NRD'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('private fun HomeAntiPhishingSection()'));
+  assert.ok(mainKt?.content.includes('Scudo Anti-Phishing & NRD'));
+});
+
+test('generated Android 16 project includes NextLevelShieldEngine (01, 03, 04, 05), DnsPacketEngine wiring, Compose section, and JUnit 4 tests', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const nextLevelKt = files.find((f) => f.path.endsWith('NextLevelShieldEngine.kt'));
+  assert.ok(nextLevelKt, 'NextLevelShieldEngine.kt must be generated');
+  assert.ok(nextLevelKt.content.includes('object SelfHealingEngine'));
+  assert.ok(nextLevelKt.content.includes('object EmailPixelGuardian'));
+  assert.ok(nextLevelKt.content.includes('object FamilyQrCrypto'));
+  assert.ok(nextLevelKt.content.includes('PBKDF2WithHmacSHA256'));
+  assert.ok(nextLevelKt.content.includes('AES/GCM/NoPadding'));
+  assert.ok(nextLevelKt.content.includes('object AppPrivacyXrayEngine'));
+  assert.ok(nextLevelKt.content.includes('HostsRepository.addCustomRule(domain, allow = true)'));
+
+  const nextLevelTestKt = files.find((f) => f.path.endsWith('NextLevelShieldEngineTest.kt'));
+  assert.ok(nextLevelTestKt, 'NextLevelShieldEngineTest.kt must be generated');
+  assert.ok(nextLevelTestKt.content.includes('familyQrCryptoEncryptsAndDecryptsWithAes256Gcm'));
+  assert.ok(nextLevelTestKt.content.includes('appPrivacyXrayGradesAndEnforcesFirewallModes'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('AppPrivacyXrayEngine.shouldBlockPackage('));
+  assert.ok(dnsKt?.content.includes('SelfHealingEngine.isTemporarilyHealed('));
+  assert.ok(dnsKt?.content.includes('EmailPixelGuardian.matchSpyPixel('));
+
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  assert.ok(vpnKt?.content.includes('NextLevelShieldEngine.initialize(applicationContext)'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('private fun HomeNextLevelShieldsSection()'));
+  assert.ok(mainKt?.content.includes('HomeNextLevelShieldsSection()'));
+});
+
+test('DnsPacketEngine forwards DNS to Home Wi-Fi LAN / Pi-hole DNS instead of DoH when auto-paused on Home Wi-Fi', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('fun isPausedByHomeWifiNow(): Boolean'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt, 'DnsPacketEngine.kt must be generated');
+  assert.ok(dnsKt.content.includes('val pausedByHomeWifi = ProtectionStateStore.isPausedByHomeWifiNow()'));
+  assert.ok(dnsKt.content.includes('dnsCache.clear()'));
+  assert.ok(dnsKt.content.includes('val lanReply = forwardViaHomeWifiDns(dnsQuery)'));
+  assert.ok(dnsKt.content.includes('private fun discoverHomeWifiDnsServers(): List<InetAddress>'));
+  assert.ok(dnsKt.content.includes('NetworkCapabilities.TRANSPORT_WIFI'));
+  assert.ok(dnsKt.content.includes('PiHoleSyncManager.loadConfig(ctx).baseUrl'));
+});
+
+
 
 
 

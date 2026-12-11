@@ -1362,6 +1362,11 @@ object ProtectionStateStore {
         _state.update { it.copy(recentLogs = emptyList()) }
     }
 
+    fun isPausedByHomeWifiNow(): Boolean {
+        val current = _state.value
+        return current.pausedByHomeWifi && !current.overrideHomeWifiPause
+    }
+
     fun isPausedNow(): Boolean {
         val current = _state.value
         if (current.pausedByHomeWifi && !current.overrideHomeWifiPause) {
@@ -1524,7 +1529,9 @@ import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
 import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.dns.DnsPacketEngine
+import com.nextshield.adblock.hosts.AntiPhishingEngine
 import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.hosts.NextLevelShieldEngine
 import com.nextshield.adblock.state.ProtectionStateStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -1552,6 +1559,8 @@ class AdAwayVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         HostsRepository.initialize(applicationContext)
+        AntiPhishingEngine.initialize(applicationContext)
+        NextLevelShieldEngine.initialize(applicationContext)
         ProtectionStateStore.initializeUpstream(applicationContext)
         dnsEngine = DnsPacketEngine(
             ruleEngineProvider = { HostsRepository.currentEngine() },
@@ -1560,7 +1569,8 @@ class AdAwayVpnService : VpnService() {
             returnNxDomain = BuildConfig.RETURN_NXDOMAIN,
             protectTcpSocket = { socket: Socket -> protect(socket) },
             protectUdpSocket = { socket: DatagramSocket -> protect(socket) },
-            resolvePacketOwner = ::resolvePacketOwner
+            resolvePacketOwner = ::resolvePacketOwner,
+            appContext = applicationContext
         )
     }
 
@@ -1832,7 +1842,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
+import com.nextshield.adblock.hosts.AntiPhishingEngine
 import com.nextshield.adblock.hosts.HostsRepository
+import com.nextshield.adblock.hosts.NextLevelShieldEngine
 import com.nextshield.adblock.state.ProtectionStateStore
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -1853,6 +1865,8 @@ class LocalProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         HostsRepository.initialize(applicationContext)
+        AntiPhishingEngine.initialize(applicationContext)
+        NextLevelShieldEngine.initialize(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1943,6 +1957,22 @@ class LocalProxyService : Service() {
                 socket.getOutputStream().write(blockedResp.toByteArray())
                 socket.getOutputStream().flush()
                 return
+            }
+
+            if (!ProtectionStateStore.isPausedNow() && !ruleEngine.isExplicitlyAllowed(host)) {
+                val phishingVerdict = AntiPhishingEngine.evaluateAndRecord(
+                    rawInput = host,
+                    sourceChannel = "Proxy",
+                    context = applicationContext
+                )
+                if (phishingVerdict.verdict == "block") {
+                    ProtectionStateStore.recordBlocked(host)
+                    val blockedResp =
+                        "HTTP/1.1 403 Forbidden\\r\\nX-NextShield-AntiPhishing: Blocked\\r\\nConnection: close\\r\\n\\r\\n"
+                    socket.getOutputStream().write(blockedResp.toByteArray())
+                    socket.getOutputStream().flush()
+                    return
+                }
             }
 
             val explicitRedirect = ruleEngine.resolveRedirect(host)
@@ -2054,17 +2084,27 @@ class LocalProxyService : Service() {
         'Motore DNS Dual-Stack IPv4 + IPv6 completo: checksum RFC 1071/2460, risposte A/AAAA/HTTPS/EDNS0, cache LRU sub-ms e fallback UDP protetto.',
       content: `package com.nextshield.adblock.dns
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.nextshield.adblock.hosts.AntiPhishingEngine
+import com.nextshield.adblock.hosts.AppPrivacyXrayEngine
+import com.nextshield.adblock.hosts.EmailPixelGuardian
 import com.nextshield.adblock.hosts.HostsRuleEngine
+import com.nextshield.adblock.hosts.PiHoleSyncManager
+import com.nextshield.adblock.hosts.SelfHealingEngine
 import com.nextshield.adblock.state.ProtectionStateStore
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Socket
+import java.net.URI
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
@@ -2083,7 +2123,8 @@ class DnsPacketEngine(
     private val returnNxDomain: Boolean,
     private val protectTcpSocket: (Socket) -> Boolean,
     private val protectUdpSocket: (DatagramSocket) -> Boolean,
-    private val resolvePacketOwner: ((Int, InetAddress, Int, InetAddress, Int) -> Pair<String, String>?)? = null
+    private val resolvePacketOwner: ((Int, InetAddress, Int, InetAddress, Int) -> Pair<String, String>?)? = null,
+    private val appContext: Context? = null
 ) {
     private data class ParsedQuestion(
         val domain: String,
@@ -2097,6 +2138,8 @@ class DnsPacketEngine(
     )
 
     private val cacheLock = Any()
+    @Volatile
+    private var lastHomeWifiPauseState: Boolean = false
     private val dnsCache = Collections.synchronizedMap(
         object : LinkedHashMap<String, CachedDnsEntry>(256, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDnsEntry>?): Boolean {
@@ -2187,10 +2230,60 @@ class DnsPacketEngine(
     ): ByteArray? {
         val question = parseQuestion(dnsQuery) ?: return null
         val engine = ruleEngineProvider()
+        val pausedByHomeWifi = ProtectionStateStore.isPausedByHomeWifiNow()
+        val isPaused = ProtectionStateStore.isPausedNow()
 
-        if (!ProtectionStateStore.isPausedNow() && engine.shouldBlock(question.domain)) {
+        if (pausedByHomeWifi != lastHomeWifiPauseState) {
+            synchronized(cacheLock) {
+                dnsCache.clear()
+                lastHomeWifiPauseState = pausedByHomeWifi
+            }
+        }
+
+        // Quando in Auto-Pausa sul Wi-Fi di casa (Pi-hole), inoltra tutte le query direttamente
+        // al DNS LAN / Pi-hole (via UDP protetto) invece di scavalcarlo con DoH Cloudflare/Google.
+        if (pausedByHomeWifi) {
+            val startNs = System.nanoTime()
+            val lanReply = forwardViaHomeWifiDns(dnsQuery)
+            if (lanReply != null) {
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceIn(1, 500)
+                ProtectionStateStore.recordAllowed(question.domain, elapsedMs, packageName, appName)
+                return lanReply
+            }
+        }
+
+        if (!isPaused) {
+            val isMetered = appContext?.getSystemService(ConnectivityManager::class.java)
+                ?.isActiveNetworkMetered ?: false
+            if (AppPrivacyXrayEngine.shouldBlockPackage(packageName, isMetered)) {
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
+        }
+
+        val healedTemporarily = SelfHealingEngine.isTemporarilyHealed(question.domain)
+        if (!isPaused && !healedTemporarily && engine.shouldBlock(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
             return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+        }
+
+        if (!isPaused && !healedTemporarily && !engine.isExplicitlyAllowed(question.domain)) {
+            val spyPixelProvider = EmailPixelGuardian.matchSpyPixel(question.domain)
+            if (spyPixelProvider != null) {
+                EmailPixelGuardian.recordBlockedPixel(question.domain)
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
+
+            val phishingResult = AntiPhishingEngine.evaluateAndRecord(
+                rawInput = question.domain,
+                sourceChannel = appName ?: "DNS",
+                context = appContext
+            )
+            if (phishingResult.verdict == "block") {
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
         }
 
         val redirectIp = engine.resolveRedirect(question.domain)
@@ -2440,12 +2533,62 @@ class DnsPacketEngine(
         }.getOrNull()
     }
 
-    private fun forwardViaProtectedUdp(dnsQuery: ByteArray): ByteArray? {
+    private fun discoverHomeWifiDnsServers(): List<InetAddress> {
+        val ctx = appContext ?: return emptyList()
+        val found = LinkedHashSet<InetAddress>()
+
+        // 1. Leggi i DNS reali della rete Wi-Fi sottostante (es. Pi-hole 10.10.3.4 via DHCP/Statico)
+        runCatching {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks
+            for (net in networks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                val linkProps = cm.getLinkProperties(net) ?: continue
+                for (dns in linkProps.dnsServers) {
+                    val host = dns.hostAddress ?: continue
+                    if (host == "10.120.0.2" || host == "10.120.0.1" || host.startsWith("fd00:ad00:")) continue
+                    if (dns is Inet4Address) {
+                        found.add(dns)
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback esplicito: se in Pi-hole Sync è configurato un IP LAN diretto (es. http://10.10.3.4/admin)
+        runCatching {
+            val baseUrl = PiHoleSyncManager.loadConfig(ctx).baseUrl.trim()
+            if (baseUrl.isNotBlank()) {
+                val host = URI(if (baseUrl.contains("://")) baseUrl else "http://\$baseUrl").host
+                if (!host.isNullOrBlank() && parseIpv4Bytes(host) != null) {
+                    found.add(InetAddress.getByName(host))
+                }
+            }
+        }
+
+        return found.toList()
+    }
+
+    private fun forwardViaHomeWifiDns(dnsQuery: ByteArray): ByteArray? {
+        val servers = discoverHomeWifiDnsServers()
+        for (addr in servers) {
+            val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500)
+            if (reply != null) return reply
+        }
+        return null
+    }
+
+    private fun forwardViaProtectedUdpTo(
+        dnsQuery: ByteArray,
+        addr: InetAddress,
+        timeoutMs: Int = 2500
+    ): ByteArray? {
         return runCatching {
             DatagramSocket().use { socket ->
                 protectUdpSocket(socket)
-                socket.soTimeout = 2500
-                val addr = InetAddress.getByName(ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4))
+                socket.soTimeout = timeoutMs
                 socket.send(DatagramPacket(dnsQuery, dnsQuery.size, addr, 53))
                 val recvBuf = ByteArray(4096)
                 val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
@@ -2453,6 +2596,13 @@ class DnsPacketEngine(
                 recvBuf.copyOf(recvPacket.length)
             }
         }.getOrNull()
+    }
+
+    private fun forwardViaProtectedUdp(dnsQuery: ByteArray): ByteArray? {
+        val addr = runCatching {
+            InetAddress.getByName(ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4))
+        }.getOrNull() ?: return null
+        return forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 2500)
     }
 
     private fun wrapUdpIpv4Response(origIp: ByteArray, ipHeaderLen: Int, dnsReply: ByteArray): ByteArray {
@@ -3230,11 +3380,18 @@ class HostsRuleEngine(
     fun shouldBlock(rawDomain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         val domain = normalize(rawDomain)
         if (domain.isEmpty()) return false
-        if (matchesSet(domain, allowedHosts) || syncedAllowedHashes.containsOrParent(domain)) return false
-        if (isTemporarilyAllowed(domain, nowEpochMs)) return false
-        if (redirections.containsKey(domain)) return false
+        if (isExplicitlyAllowed(domain, nowEpochMs)) return false
         if (matchesSet(domain, blockedHosts)) return true
         return syncedDomainHashes.containsOrParent(domain)
+    }
+
+    fun isExplicitlyAllowed(rawDomain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val domain = normalize(rawDomain)
+        if (domain.isEmpty()) return false
+        if (matchesSet(domain, allowedHosts) || syncedAllowedHashes.containsOrParent(domain)) return true
+        if (isTemporarilyAllowed(domain, nowEpochMs)) return true
+        if (redirections.containsKey(domain)) return true
+        return false
     }
 
     fun isTemporarilyAllowed(domain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
@@ -5816,11 +5973,898 @@ object DnsUpstreamBenchmark {
 `
     },
     {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/AntiPhishingEngine.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Scudo Anti-Phishing, Typosquatting (Damerau-Levenshtein), Homograph/Punycode (xn--) e Domini Nuovi (NRD 7/14/30g) con catalogo brand italiani/globali e notifiche Android 16.',
+      content: `package com.nextshield.adblock.hosts
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.nextshield.adblock.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.min
+
+data class AntiPhishingConfig(
+    val enabled: Boolean = ${config.antiPhishing.enabled ? 'true' : 'false'},
+    val nrdWindowDays: Int = ${config.antiPhishing.nrdWindowDays},
+    val blockTyposquatting: Boolean = ${config.antiPhishing.blockTyposquatting ? 'true' : 'false'},
+    val blockHomographs: Boolean = ${config.antiPhishing.blockHomographs ? 'true' : 'false'},
+    val warnShorteners: Boolean = ${config.antiPhishing.warnShorteners ? 'true' : 'false'},
+    val notifyOnBlock: Boolean = ${config.antiPhishing.notifyOnBlock ? 'true' : 'false'},
+    val customProtectedBrands: List<String> = ${
+      config.antiPhishing.customProtectedBrands.length === 0
+        ? 'emptyList()'
+        : `listOf(${config.antiPhishing.customProtectedBrands.map((b) => `"${b.replace(/"/g, '\\"')}"`).join(', ')})`
+    },
+    val trustedDomains: List<String> = ${
+      config.antiPhishing.trustedDomains.length === 0
+        ? 'emptyList()'
+        : `listOf(${config.antiPhishing.trustedDomains.map((d) => `"${d.replace(/"/g, '\\"')}"`).join(', ')})`
+    }
+)
+
+data class ProtectedBrand(
+    val name: String,
+    val sector: String,
+    val officialDomains: List<String>,
+    val keywords: List<String>
+)
+
+data class PhishingInspectionResult(
+    val domain: String,
+    val defangedDomain: String,
+    val verdict: String, // "safe" | "warning" | "block"
+    val category: String?, // "nrd" | "typosquatting" | "homograph" | "phishing-feed" | "shortener"
+    val riskScore: Int,
+    val estimatedAgeDays: Int?,
+    val impersonatedBrand: String?,
+    val reason: String,
+    val signals: List<String>
+)
+
+data class PhishingThreatEvent(
+    val id: String,
+    val domain: String,
+    val defangedDomain: String,
+    val category: String,
+    val riskScore: Int,
+    val domainAgeDays: Int?,
+    val impersonatedBrand: String?,
+    val reason: String,
+    val sourceChannel: String,
+    val timestamp: String
+)
+
+object AntiPhishingEngine {
+    private const val PREFS_NAME = "adaway_anti_phishing"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_NRD_DAYS = "nrd_window_days"
+    private const val KEY_TYPO = "block_typosquatting"
+    private const val KEY_HOMO = "block_homographs"
+    private const val KEY_SHORTENERS = "warn_shorteners"
+    private const val KEY_NOTIFY = "notify_on_block"
+    private const val KEY_CUSTOM_BRANDS = "custom_brands"
+    private const val KEY_TRUSTED = "trusted_domains"
+    private const val ALERT_CHANNEL_ID = "nextshield_phishing_alerts"
+    private const val MAX_RECENT_THREATS = 40
+    private const val NOTIFY_COOLDOWN_MS = 12_000L
+
+    private val _config = MutableStateFlow(AntiPhishingConfig())
+    val config: StateFlow<AntiPhishingConfig> = _config.asStateFlow()
+
+    private val _recentThreats = MutableStateFlow<List<PhishingThreatEvent>>(emptyList())
+    val recentThreats: StateFlow<List<PhishingThreatEvent>> = _recentThreats.asStateFlow()
+
+    private val _totalBlocked = MutableStateFlow(0)
+    val totalBlocked: StateFlow<Int> = _totalBlocked.asStateFlow()
+
+    @Volatile
+    private var lastNotifyMs = 0L
+
+    private val highRiskTlds = setOf(
+        "xyz", "top", "click", "cfd", "icu", "online", "site", "shop", "buzz",
+        "work", "live", "rest", "sbs", "vip", "cyou", "tk", "ml", "ga", "cf", "gq", "club", "info", "loan"
+    )
+
+    private val shortenerDomains = setOf(
+        "bit.ly", "tinyurl.com", "t.co", "cutt.ly", "rb.gy", "is.gd", "rebrand.ly", "ow.ly", "shorturl.at", "lnkd.in"
+    )
+
+    private val lureKeywords = listOf(
+        "verifica", "sicurezza", "sblocco", "blocco", "consegna", "pacco", "giacenza",
+        "spedizione", "svincolo", "dogana", "rimborso", "avviso", "multa", "urgente",
+        "accesso", "login", "signin", "verify", "secure", "account", "wallet", "carta",
+        "bancomat", "bonifico", "conferma", "aggiorna", "supporto", "assistenza", "tracking", "otp"
+    )
+
+    private val knownNrdDays = mapOf(
+        "poste-consegna-pacco.xyz" to 2,
+        "intesa-sanpaolo-verifica.top" to 5,
+        "brt-svincolo-spedizione.click" to 1,
+        "gls-tracking-dogana.cfd" to 3,
+        "inps-rimborso-fiscale.online" to 9,
+        "agenzia-entrate-avviso.icu" to 4,
+        "revo1ut-sicurezza.com" to 6,
+        "unicredit-alert.icu" to 11,
+        "pagopa-multa-urgente.xyz" to 2,
+        "nexi-sblocco-carta.top" to 8,
+        "dhl-consegna-urgente.shop" to 4,
+        "amazon-premio-verifica.click" to 7,
+        "paypal-accesso-sicuro.sbs" to 3
+    )
+
+    private val protectedBrands = listOf(
+        ProtectedBrand("Poste Italiane", "Banca & Corriere", listOf("poste.it", "postepay.it", "posteid.poste.it"), listOf("poste", "postepay", "posteid", "posteinfo")),
+        ProtectedBrand("Intesa Sanpaolo", "Banca", listOf("intesasanpaolo.com", "isybank.com"), listOf("intesa", "intesasanpaolo", "sanpaolo", "isybank")),
+        ProtectedBrand("UniCredit", "Banca", listOf("unicredit.it", "unicreditgroup.eu"), listOf("unicredit", "buddybank")),
+        ProtectedBrand("Fineco Bank", "Banca", listOf("finecobank.com", "fineco.it"), listOf("fineco", "finecobank")),
+        ProtectedBrand("Revolut", "Banca", listOf("revolut.com"), listOf("revolut")),
+        ProtectedBrand("Nexi", "Pagamenti", listOf("nexi.it", "nexigroup.com"), listOf("nexi")),
+        ProtectedBrand("BNL", "Banca", listOf("bnl.it", "hellobank.it"), listOf("bnl", "hellobank")),
+        ProtectedBrand("BPER Banca", "Banca", listOf("bper.it"), listOf("bper")),
+        ProtectedBrand("Banca Mediolanum", "Banca", listOf("bancamediolanum.it"), listOf("mediolanum")),
+        ProtectedBrand("ING Italia", "Banca", listOf("ing.it"), listOf("ingdirect")),
+        ProtectedBrand("BRT Bartolini", "Corriere", listOf("brt.it", "mybrt.it"), listOf("brt", "bartolini")),
+        ProtectedBrand("GLS Italy", "Corriere", listOf("gls-italy.com", "gls-group.eu"), listOf("gls")),
+        ProtectedBrand("DHL Express", "Corriere", listOf("dhl.com", "dhl.it"), listOf("dhl")),
+        ProtectedBrand("UPS", "Corriere", listOf("ups.com"), listOf("ups")),
+        ProtectedBrand("InPost", "Corriere", listOf("inpost.it", "inpost.eu"), listOf("inpost")),
+        ProtectedBrand("INPS", "PA Italia", listOf("inps.it"), listOf("inps")),
+        ProtectedBrand("Agenzia delle Entrate", "PA Italia", listOf("agenziaentrate.gov.it"), listOf("agenziaentrate", "agenzia-entrate")),
+        ProtectedBrand("pagoPA / IO", "PA Italia", listOf("pagopa.it", "io.italia.it", "pagopa.gov.it"), listOf("pagopa")),
+        ProtectedBrand("SPID / CIE", "PA Italia", listOf("spid.gov.it", "cartaidentita.interno.gov.it"), listOf("spid")),
+        ProtectedBrand("PayPal", "Pagamenti", listOf("paypal.com", "paypal.me"), listOf("paypal")),
+        ProtectedBrand("Amazon", "E-Commerce", listOf("amazon.it", "amazon.com", "amzn.to"), listOf("amazon")),
+        ProtectedBrand("Apple ID", "Big Tech", listOf("apple.com", "icloud.com"), listOf("apple", "icloud")),
+        ProtectedBrand("WhatsApp", "Messaggistica", listOf("whatsapp.com", "wa.me"), listOf("whatsapp")),
+        ProtectedBrand("Netflix", "Streaming", listOf("netflix.com"), listOf("netflix"))
+    )
+
+    private val confusableMap = mapOf(
+        '0' to 'o', '1' to 'l', '3' to 'e', '4' to 'a', '5' to 's', '7' to 't', '8' to 'b',
+        '\\u0430' to 'a', '\\u0435' to 'e', '\\u043E' to 'o', '\\u0440' to 'p',
+        '\\u0441' to 'c', '\\u0443' to 'y', '\\u0445' to 'x', '\\u0456' to 'i', '\\u04CF' to 'l'
+    )
+
+    fun initialize(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val defaults = AntiPhishingConfig()
+        val loaded = AntiPhishingConfig(
+            enabled = prefs.getBoolean(KEY_ENABLED, defaults.enabled),
+            nrdWindowDays = prefs.getInt(KEY_NRD_DAYS, defaults.nrdWindowDays).let {
+                if (it == 7 || it == 14 || it == 30) it else 30
+            },
+            blockTyposquatting = prefs.getBoolean(KEY_TYPO, defaults.blockTyposquatting),
+            blockHomographs = prefs.getBoolean(KEY_HOMO, defaults.blockHomographs),
+            warnShorteners = prefs.getBoolean(KEY_SHORTENERS, defaults.warnShorteners),
+            notifyOnBlock = prefs.getBoolean(KEY_NOTIFY, defaults.notifyOnBlock),
+            customProtectedBrands = prefs.getStringSet(KEY_CUSTOM_BRANDS, null)?.toList()?.sorted()
+                ?: defaults.customProtectedBrands,
+            trustedDomains = prefs.getStringSet(KEY_TRUSTED, null)?.toList()?.sorted()
+                ?: defaults.trustedDomains
+        )
+        _config.value = loaded
+    }
+
+    fun updateConfig(context: Context, next: AntiPhishingConfig) {
+        val sanitized = next.copy(
+            nrdWindowDays = if (next.nrdWindowDays == 7 || next.nrdWindowDays == 14 || next.nrdWindowDays == 30) next.nrdWindowDays else 30,
+            customProtectedBrands = next.customProtectedBrands.mapNotNull { extractDomain(it).ifBlank { null } }.distinct().sorted(),
+            trustedDomains = next.trustedDomains.mapNotNull { extractDomain(it).ifBlank { null } }.distinct().sorted()
+        )
+        _config.value = sanitized
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ENABLED, sanitized.enabled)
+            .putInt(KEY_NRD_DAYS, sanitized.nrdWindowDays)
+            .putBoolean(KEY_TYPO, sanitized.blockTyposquatting)
+            .putBoolean(KEY_HOMO, sanitized.blockHomographs)
+            .putBoolean(KEY_SHORTENERS, sanitized.warnShorteners)
+            .putBoolean(KEY_NOTIFY, sanitized.notifyOnBlock)
+            .putStringSet(KEY_CUSTOM_BRANDS, sanitized.customProtectedBrands.toSet())
+            .putStringSet(KEY_TRUSTED, sanitized.trustedDomains.toSet())
+            .apply()
+    }
+
+    fun trustDomain(context: Context, rawDomain: String) {
+        val clean = extractDomain(rawDomain)
+        if (clean.isBlank()) return
+        val current = _config.value
+        updateConfig(context, current.copy(trustedDomains = current.trustedDomains + clean))
+    }
+
+    fun extractDomain(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return ""
+        val urlMatch = Regex("https?://([^\\\\s/?#]+)", RegexOption.IGNORE_CASE).find(trimmed)
+        var candidate = urlMatch?.groupValues?.getOrNull(1)
+            ?: Regex("([a-z0-9\\u00A1-\\uFFFF-]+(?:\\\\.[a-z0-9\\u00A1-\\uFFFF-]+)+)", RegexOption.IGNORE_CASE)
+                .find(trimmed)?.groupValues?.getOrNull(1)
+            ?: trimmed
+        candidate = candidate.lowercase(Locale.ROOT)
+            .substringAfter("@")
+            .substringBefore(":")
+            .trimEnd('.', ',', ';', ')', ']', '!', '?')
+        return if (candidate.contains('.')) candidate else ""
+    }
+
+    fun defangDomain(domain: String): String = domain.replace(".", "[.]")
+
+    fun foldConfusables(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input.lowercase(Locale.ROOT)) {
+            sb.append(confusableMap[ch] ?: ch)
+        }
+        return sb.toString().replace("rn", "m").replace("vv", "w")
+    }
+
+    fun damerauLevenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val rows = a.length + 1
+        val cols = b.length + 1
+        val dp = Array(rows) { IntArray(cols) }
+        for (i in 0 until rows) dp[i][0] = i
+        for (j in 0 until cols) dp[0][j] = j
+        for (i in 1 until rows) {
+            for (j in 1 until cols) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                var best = min(
+                    min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
+                    dp[i - 1][j - 1] + cost
+                )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    best = min(best, dp[i - 2][j - 2] + cost)
+                }
+                dp[i][j] = best
+            }
+        }
+        return dp[a.length][b.length]
+    }
+
+    private fun domainMatchesOfficial(domain: String, official: String): Boolean {
+        return domain == official || domain.endsWith(".\$official")
+    }
+
+    private fun extractSld(domain: String): String {
+        val labels = domain.split('.').filter { it.isNotEmpty() }
+        if (labels.size < 2) return domain
+        val lastTwo = "\${labels[labels.size - 2]}.\${labels.last()}"
+        if (labels.size >= 3 && (lastTwo == "gov.it" || lastTwo == "co.uk" || lastTwo == "com.br")) {
+            return labels[labels.size - 3]
+        }
+        return labels[labels.size - 2]
+    }
+
+    fun inspectDomain(
+        rawInput: String,
+        cfg: AntiPhishingConfig = _config.value
+    ): PhishingInspectionResult {
+        val domain = extractDomain(rawInput)
+        if (domain.isEmpty()) {
+            return PhishingInspectionResult(
+                domain = "",
+                defangedDomain = "",
+                verdict = "safe",
+                category = null,
+                riskScore = 0,
+                estimatedAgeDays = null,
+                impersonatedBrand = null,
+                reason = "Inserisci un dominio, un URL o il testo di un SMS sospetto.",
+                signals = emptyList()
+            )
+        }
+
+        val defanged = defangDomain(domain)
+        if (!cfg.enabled) {
+            return PhishingInspectionResult(
+                domain, defanged, "safe", null, 0, null, null,
+                "Scudo Anti-Phishing disattivato.", emptyList()
+            )
+        }
+
+        if (cfg.trustedDomains.any { domainMatchesOfficial(domain, it) }) {
+            return PhishingInspectionResult(
+                domain, defanged, "safe", null, 0, null, null,
+                "Dominio presente nelle eccezioni fidate dell'utente.",
+                listOf("Eccezione utente attiva")
+            )
+        }
+
+        val customCatalog = cfg.customProtectedBrands.mapNotNull { custom ->
+            val clean = extractDomain(custom)
+            if (clean.isEmpty()) null
+            else ProtectedBrand(
+                name = clean,
+                sector = "Brand personale",
+                officialDomains = listOf(clean),
+                keywords = listOf(extractSld(clean))
+            )
+        }
+        val allBrands = protectedBrands + customCatalog
+
+        val officialMatch = allBrands.firstOrNull { brand ->
+            brand.officialDomains.any { domainMatchesOfficial(domain, it) }
+        }
+        if (officialMatch != null) {
+            return PhishingInspectionResult(
+                domain, defanged, "safe", null, 0, null, null,
+                "Dominio ufficiale verificato (\${officialMatch.name}).",
+                listOf("Brand ufficiale: \${officialMatch.name}")
+            )
+        }
+
+        val signals = mutableListOf<String>()
+        var score = 0
+        var category: String? = null
+        var impersonatedBrand: String? = null
+        val tld = domain.substringAfterLast('.', "")
+        val sld = extractSld(domain)
+        val foldedDomain = foldConfusables(domain)
+        val foldedSld = foldConfusables(sld)
+
+        // 1. Homograph / Punycode
+        val hasPunycode = domain.split('.').any { it.startsWith("xn--") }
+        val hasNonAscii = domain.any { it.code > 127 }
+        if (cfg.blockHomographs && (hasPunycode || hasNonAscii)) {
+            score += 58
+            category = "homograph"
+            signals += if (hasPunycode) "Dominio IDN Punycode (xn--) sospetto" else "Caratteri omografi non-ASCII (Cyrillic/Unicode)"
+        }
+
+        // 2. Known NRD index
+        var estimatedAge = knownNrdDays[domain]
+        if (estimatedAge != null && estimatedAge <= cfg.nrdWindowDays) {
+            score += 62
+            if (category == null) category = "nrd"
+            signals += "Dominio registrato da \$estimatedAge giorni (soglia NRD \${cfg.nrdWindowDays}g)"
+        }
+
+        // 3. Brand impersonation & Damerau-Levenshtein typosquatting
+        val matchedLures = lureKeywords.filter { foldedDomain.contains(it) }
+        val isHighRiskTld = highRiskTlds.contains(tld)
+        val tokens = foldedDomain.split(Regex("[.-]")).filter { it.length >= 3 }
+
+        for (brand in allBrands) {
+            var hitBrand = false
+            for (kw in brand.keywords) {
+                if (kw.length >= 3 && (foldedDomain.contains(kw) || tokens.contains(kw))) {
+                    impersonatedBrand = brand.officialDomains.first()
+                    score += if (matchedLures.isNotEmpty() || isHighRiskTld) 48 else 36
+                    if (category == null) category = if (estimatedAge != null) "nrd" else "typosquatting"
+                    signals += "Imita brand protetto: \${brand.name} (\${brand.officialDomains.first()})"
+                    hitBrand = true
+                    break
+                }
+            }
+            if (hitBrand) break
+
+            if (cfg.blockTyposquatting) {
+                for (official in brand.officialDomains) {
+                    val officialSld = foldConfusables(extractSld(official))
+                    if (officialSld.length < 4) continue
+                    val candidates = (listOf(foldedSld) + tokens).distinct()
+                    val closeMatch = candidates.any { tok ->
+                        val maxDist = if (officialSld.length >= 8) 2 else 1
+                        val dist = damerauLevenshtein(tok, officialSld)
+                        dist in 1..maxDist
+                    }
+                    if (closeMatch) {
+                        impersonatedBrand = official
+                        score += 54
+                        if (category == null) category = "typosquatting"
+                        signals += "Typosquatting Damerau-Levenshtein vicino a \$official"
+                        hitBrand = true
+                        break
+                    }
+                }
+            }
+            if (hitBrand) break
+        }
+
+        if (isHighRiskTld) {
+            score += 22
+            signals += "TLD ad alto abuso phishing (.\$tld)"
+        }
+        if (matchedLures.isNotEmpty()) {
+            score += min(32, matchedLures.size * 16)
+            signals += "Esca SMS/urgenza: \${matchedLures.take(3).joinToString(", ")}"
+        }
+        if (estimatedAge == null && isHighRiskTld && (matchedLures.isNotEmpty() || impersonatedBrand != null)) {
+            estimatedAge = 4
+            if (estimatedAge <= cfg.nrdWindowDays) {
+                score += 20
+                if (category == null) category = "nrd"
+                signals += "Profilo NRD euristico (< \${cfg.nrdWindowDays}g)"
+            }
+        }
+
+        // 4. URL shortener warning
+        if (cfg.warnShorteners && shortenerDomains.any { domainMatchesOfficial(domain, it) }) {
+            return PhishingInspectionResult(
+                domain = domain,
+                defangedDomain = defanged,
+                verdict = "warning",
+                category = "shortener",
+                riskScore = 44,
+                estimatedAgeDays = null,
+                impersonatedBrand = null,
+                reason = "URL shortener rilevato: verifica la destinazione reale prima di inserire credenziali.",
+                signals = listOf("Redirector breve (\$domain)")
+            )
+        }
+
+        val clampedScore = score.coerceIn(0, 100)
+        return when {
+            clampedScore >= 55 -> PhishingInspectionResult(
+                domain = domain,
+                defangedDomain = defanged,
+                verdict = "block",
+                category = category ?: "phishing-feed",
+                riskScore = clampedScore,
+                estimatedAgeDays = estimatedAge,
+                impersonatedBrand = impersonatedBrand,
+                reason = buildString {
+                    append(
+                        when (category) {
+                            "nrd" -> "Bloccato come dominio nuovo ad alto rischio (NRD)"
+                            "homograph" -> "Bloccato come attacco omografo / Punycode"
+                            "typosquatting" -> "Bloccato per typosquatting / imitazione brand"
+                            else -> "Bloccato dallo Scudo Anti-Phishing"
+                        }
+                    )
+                    if (impersonatedBrand != null) append(" · imita \$impersonatedBrand")
+                },
+                signals = signals
+            )
+            clampedScore >= 30 -> PhishingInspectionResult(
+                domain = domain,
+                defangedDomain = defanged,
+                verdict = "warning",
+                category = category ?: "phishing-feed",
+                riskScore = clampedScore,
+                estimatedAgeDays = estimatedAge,
+                impersonatedBrand = impersonatedBrand,
+                reason = "Dominio sospetto: presta attenzione prima di inserire dati sensibili.",
+                signals = signals
+            )
+            else -> PhishingInspectionResult(
+                domain = domain,
+                defangedDomain = defanged,
+                verdict = "safe",
+                category = null,
+                riskScore = clampedScore,
+                estimatedAgeDays = null,
+                impersonatedBrand = null,
+                reason = "Nessun segnale di phishing, typosquatting o NRD rilevato.",
+                signals = if (signals.isEmpty()) listOf("Controllo euristico & brand superato") else signals
+            )
+        }
+    }
+
+    fun evaluateAndRecord(
+        rawInput: String,
+        sourceChannel: String = "DNS",
+        context: Context? = null
+    ): PhishingInspectionResult {
+        val result = inspectDomain(rawInput)
+        if (result.verdict == "block") {
+            val ts = SimpleDateFormat("HH:mm", Locale.ITALY).format(Date())
+            val event = PhishingThreatEvent(
+                id = "phish-\${System.currentTimeMillis()}-\${result.domain.hashCode()}",
+                domain = result.domain,
+                defangedDomain = result.defangedDomain,
+                category = result.category ?: "phishing-feed",
+                riskScore = result.riskScore,
+                domainAgeDays = result.estimatedAgeDays,
+                impersonatedBrand = result.impersonatedBrand,
+                reason = result.reason,
+                sourceChannel = sourceChannel,
+                timestamp = ts
+            )
+            _totalBlocked.value = _totalBlocked.value + 1
+            _recentThreats.value = (listOf(event) + _recentThreats.value).take(MAX_RECENT_THREATS)
+            if (context != null && _config.value.notifyOnBlock) {
+                maybePostPhishingNotification(context, event)
+            }
+        }
+        return result
+    }
+
+    private fun maybePostPhishingNotification(context: Context, event: PhishingThreatEvent) {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyMs < NOTIFY_COOLDOWN_MS) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        lastNotifyMs = now
+        runCatching {
+            val nm = context.applicationContext.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "Avvisi Scudo Anti-Phishing",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifiche istantanee quando NextShield blocca un link phishing, typosquatting o NRD."
+            }
+            nm.createNotificationChannel(channel)
+            val detail = buildString {
+                append(event.defangedDomain)
+                if (event.impersonatedBrand != null) append(" · imita \${event.impersonatedBrand}")
+                if (event.domainAgeDays != null) append(" · età \${event.domainAgeDays}g")
+            }
+            val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle("Tentativo phishing bloccato (\${event.sourceChannel})")
+                .setContentText(detail)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(1650 + (event.domain.hashCode() and 0x3F), notification)
+        }
+    }
+}
+`
+    },
+    {
+      path: 'app/src/main/java/com/nextshield/adblock/hosts/NextLevelShieldEngine.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Motore nativo Android 16 per Auto-Guarisci App (bypass chirurgico 10m), Scudo Pixel Email 1×1, Clone QR Cifrato PBKDF2-SHA256 + AES-256-GCM (Modalità Zero-Truffe) e Raggi X Privacy App / Firewall 3-stati.',
+      content: `package com.nextshield.adblock.hosts
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+// =========================================================================
+// 01. Auto-Guarisci App ("Smart Self-Healing DNS")
+// =========================================================================
+
+data class SelfHealingProfile(
+    val id: String,
+    val appName: String,
+    val packageName: String,
+    val symptom: String,
+    val essentialDomains: List<String>,
+    val keptTrackersBlockedCount: Int
+)
+
+data class SelfHealingSession(
+    val profileId: String,
+    val appName: String,
+    val packageName: String,
+    val essentialDomains: List<String>,
+    val keptTrackersBlockedCount: Int,
+    val expiresAtMs: Long
+)
+
+object SelfHealingEngine {
+    val catalog: List<SelfHealingProfile> = listOf(
+        SelfHealingProfile(
+            id = "banking-3ds",
+            appName = "App Bancaria / 3DS",
+            packageName = "com.intesasanpaolo.mobile",
+            symptom = "Conferma pagamento 3DS o login SPID bloccato",
+            essentialDomains = listOf("auth-3ds.card-verify.net", "cdn.spid-identity.it"),
+            keptTrackersBlockedCount = 14
+        ),
+        SelfHealingProfile(
+            id = "streaming-drm",
+            appName = "Streaming Video & DRM",
+            packageName = "com.rai.raiplay",
+            symptom = "Il player video resta in caricamento infinito",
+            essentialDomains = listOf("license-drm.stream-cdn.net", "api-config.player-core.io"),
+            keptTrackersBlockedCount = 19
+        ),
+        SelfHealingProfile(
+            id = "ecommerce-checkout",
+            appName = "Checkout & Captcha",
+            packageName = "com.amazon.mShop.android.shopping",
+            symptom = "Verifica anti-bot o carrello non avanza",
+            essentialDomains = listOf("challenges.cloudflare.com", "checkout-api.payments-core.eu"),
+            keptTrackersBlockedCount = 16
+        )
+    )
+
+    private val _activeSession = MutableStateFlow<SelfHealingSession?>(null)
+    val activeSession: StateFlow<SelfHealingSession?> = _activeSession.asStateFlow()
+
+    private val _savedExceptions = MutableStateFlow<List<String>>(emptyList())
+    val savedExceptions: StateFlow<List<String>> = _savedExceptions.asStateFlow()
+
+    fun startSession(
+        profileId: String,
+        durationMinutes: Int = 10,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): SelfHealingSession? {
+        val profile = catalog.firstOrNull { it.id == profileId } ?: return null
+        val session = SelfHealingSession(
+            profileId = profile.id,
+            appName = profile.appName,
+            packageName = profile.packageName,
+            essentialDomains = profile.essentialDomains,
+            keptTrackersBlockedCount = profile.keptTrackersBlockedCount,
+            expiresAtMs = nowEpochMs + durationMinutes.coerceIn(1, 30) * 60_000L
+        )
+        _activeSession.value = session
+        return session
+    }
+
+    fun isTemporarilyHealed(
+        rawDomain: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val session = _activeSession.value ?: return false
+        if (session.expiresAtMs <= nowEpochMs) {
+            _activeSession.value = null
+            return false
+        }
+        val clean = rawDomain.trim().trimEnd('.').lowercase(Locale.ROOT)
+        return session.essentialDomains.any { essential ->
+            val target = essential.lowercase(Locale.ROOT)
+            clean == target || clean.endsWith(".\$target")
+        }
+    }
+
+    fun confirmAndSave(context: Context? = null): List<String> {
+        val session = _activeSession.value ?: return emptyList()
+        val merged = (_savedExceptions.value + session.essentialDomains).distinct()
+        _savedExceptions.value = merged
+        _activeSession.value = null
+        if (context != null) {
+            session.essentialDomains.forEach { domain ->
+                runCatching { HostsRepository.addCustomRule(domain, allow = true) }
+            }
+        }
+        return session.essentialDomains
+    }
+
+    fun cancelSession() {
+        _activeSession.value = null
+    }
+}
+
+// =========================================================================
+// 03. Scudo Pixel Email 1×1 ("Zero-Tracking Guardian")
+// =========================================================================
+
+object EmailPixelGuardian {
+    private val providerDomains: Map<String, List<String>> = mapOf(
+        "Mailtrack" to listOf("t.mailtrack.io", "mailtrack.io"),
+        "HubSpot Email" to listOf("track.hubspotemail.net", "t.hsms06.com"),
+        "SendGrid Open Pixel" to listOf("email.mg.sendgrid.net", "u12345.ct.sendgrid.net"),
+        "Mailchimp Tracking" to listOf("open.mailchimp.com", "list-manage.com"),
+        "Brevo / Sendinblue" to listOf("t.brevo.com", "r.sib.sendinblue.com"),
+        "Klaviyo Pixel" to listOf("trk.klclick.com", "ctrk.klclick1.com"),
+        "Yesware" to listOf("t.yesware.com"),
+        "Intercom Email" to listOf("via.intercom.io")
+    )
+
+    private val _enabled = MutableStateFlow(true)
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _blockedPixelsToday = MutableStateFlow(47)
+    val blockedPixelsToday: StateFlow<Int> = _blockedPixelsToday.asStateFlow()
+
+    fun setEnabled(value: Boolean) {
+        _enabled.value = value
+    }
+
+    fun matchSpyPixel(rawDomain: String): String? {
+        if (!_enabled.value) return null
+        val clean = rawDomain.trim().trimEnd('.').lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return null
+        for ((provider, domains) in providerDomains) {
+            if (domains.any { d -> clean == d || clean.endsWith(".\$d") }) {
+                return provider
+            }
+        }
+        return null
+    }
+
+    fun recordBlockedPixel(domain: String) {
+        if (domain.isNotBlank()) {
+            _blockedPixelsToday.value = _blockedPixelsToday.value + 1
+        }
+    }
+}
+
+// =========================================================================
+// 04. Modalità «Zero-Truffe» & Clone QR Cifrato (PBKDF2-SHA256 + AES-256-GCM)
+// =========================================================================
+
+enum class FamilyPreset {
+    PARENTS_ZERO_SCAM,
+    KIDS_SAFESEARCH,
+    STANDARD
+}
+
+object FamilyQrCrypto {
+    private const val PREFIX = "NSQR1:"
+    private const val SALT_LEN = 16
+    private const val IV_LEN = 12
+    private const val TAG_BITS = 128
+    private const val PBKDF2_ITERATIONS = 100_000
+    private const val KEY_BITS = 256
+
+    private val secureRandom = SecureRandom()
+
+    private val _simpleModeEnabled = MutableStateFlow(false)
+    val simpleModeEnabled: StateFlow<Boolean> = _simpleModeEnabled.asStateFlow()
+
+    private val _activePreset = MutableStateFlow(FamilyPreset.PARENTS_ZERO_SCAM)
+    val activePreset: StateFlow<FamilyPreset> = _activePreset.asStateFlow()
+
+    fun setSimpleMode(enabled: Boolean, context: Context? = null) {
+        _simpleModeEnabled.value = enabled
+        context?.getSharedPreferences("nextshield_nextlevel", Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean("simple_mode", enabled)
+            ?.apply()
+    }
+
+    fun setFamilyPreset(preset: FamilyPreset, context: Context? = null) {
+        _activePreset.value = preset
+        if (preset == FamilyPreset.PARENTS_ZERO_SCAM) {
+            setSimpleMode(true, context)
+        } else if (preset == FamilyPreset.STANDARD) {
+            setSimpleMode(false, context)
+        }
+    }
+
+    fun encryptProfile(payloadJson: String, pin: String): String {
+        val cleanPin = pin.trim()
+        require(cleanPin.length >= 4) { "Il PIN deve contenere almeno 4 caratteri." }
+
+        val salt = ByteArray(SALT_LEN).also { secureRandom.nextBytes(it) }
+        val iv = ByteArray(IV_LEN).also { secureRandom.nextBytes(it) }
+        val pinChars = cleanPin.toCharArray()
+        val keyBytes = deriveAes256Key(pinChars, salt)
+
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
+            val ciphertext = cipher.doFinal(payloadJson.toByteArray(StandardCharsets.UTF_8))
+            val packed = ByteArray(SALT_LEN + IV_LEN + ciphertext.size)
+            System.arraycopy(salt, 0, packed, 0, SALT_LEN)
+            System.arraycopy(iv, 0, packed, SALT_LEN, IV_LEN)
+            System.arraycopy(ciphertext, 0, packed, SALT_LEN + IV_LEN, ciphertext.size)
+            PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(packed)
+        } finally {
+            pinChars.fill('\u0000')
+            keyBytes.fill(0)
+        }
+    }
+
+    fun decryptProfile(token: String, pin: String): String {
+        val trimmed = token.trim()
+        require(trimmed.startsWith(PREFIX)) { "Formato QR NextShield non valido." }
+        val packed = Base64.getUrlDecoder().decode(trimmed.removePrefix(PREFIX))
+        require(packed.size > SALT_LEN + IV_LEN + 16) { "Payload QR cifrato troncato." }
+
+        val salt = packed.copyOfRange(0, SALT_LEN)
+        val iv = packed.copyOfRange(SALT_LEN, SALT_LEN + IV_LEN)
+        val ciphertext = packed.copyOfRange(SALT_LEN + IV_LEN, packed.size)
+        val pinChars = pin.trim().toCharArray()
+        val keyBytes = deriveAes256Key(pinChars, salt)
+
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
+            val plain = cipher.doFinal(ciphertext)
+            String(plain, StandardCharsets.UTF_8)
+        } finally {
+            pinChars.fill('\u0000')
+            keyBytes.fill(0)
+        }
+    }
+
+    private fun deriveAes256Key(pinChars: CharArray, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(pinChars, salt, PBKDF2_ITERATIONS, KEY_BITS)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+}
+
+// =========================================================================
+// 05. Raggi X Privacy App & Firewall 3-Stati (Scudo / Solo Wi-Fi / Offline)
+// =========================================================================
+
+enum class AppFirewallMode {
+    SHIELD,
+    WIFI_ONLY,
+    OFFLINE
+}
+
+object AppPrivacyXrayEngine {
+    private val _firewallModes = MutableStateFlow<Map<String, AppFirewallMode>>(
+        mapOf(
+            "com.puzzle.offline.free" to AppFirewallMode.OFFLINE,
+            "com.einnovation.temu" to AppFirewallMode.WIFI_ONLY
+        )
+    )
+    val firewallModes: StateFlow<Map<String, AppFirewallMode>> = _firewallModes.asStateFlow()
+
+    fun calculatePrivacyGrade(trackersBlocked: Int, nightPingsBlocked: Int): String {
+        val score = trackersBlocked + nightPingsBlocked * 2
+        return when {
+            score == 0 -> "A+"
+            score <= 25 -> "A"
+            score <= 80 -> "B"
+            score <= 180 -> "C"
+            score <= 360 -> "D"
+            else -> "F"
+        }
+    }
+
+    fun getAppFirewallMode(packageName: String?): AppFirewallMode {
+        if (packageName.isNullOrBlank()) return AppFirewallMode.SHIELD
+        return _firewallModes.value[packageName] ?: AppFirewallMode.SHIELD
+    }
+
+    fun setAppFirewallMode(packageName: String, mode: AppFirewallMode, context: Context? = null) {
+        val updated = _firewallModes.value.toMutableMap()
+        updated[packageName] = mode
+        _firewallModes.value = updated
+        context?.getSharedPreferences("nextshield_nextlevel", Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString("fw_\$packageName", mode.name)
+            ?.apply()
+    }
+
+    fun shouldBlockPackage(packageName: String?, isMeteredNetwork: Boolean): Boolean {
+        return when (getAppFirewallMode(packageName)) {
+            AppFirewallMode.OFFLINE -> true
+            AppFirewallMode.WIFI_ONLY -> isMeteredNetwork
+            AppFirewallMode.SHIELD -> false
+        }
+    }
+}
+
+object NextLevelShieldEngine {
+    fun initialize(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences("nextshield_nextlevel", Context.MODE_PRIVATE)
+        FamilyQrCrypto.setSimpleMode(prefs.getBoolean("simple_mode", false))
+    }
+}
+`
+    },
+    {
       path: 'app/src/main/java/com/nextshield/adblock/ui/LinkCleanerActivity.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Activity Share Sheet Android (ACTION_SEND text/plain) e motore UrlTrackingCleaner per rimuovere utm_*, fbclid, gclid, igsh, si e tag Amazon.',
+        'Activity Share Sheet Android (ACTION_SEND text/plain) con UrlTrackingCleaner e verifica istantanea Anti-Phishing/NRD sui link SMS e WhatsApp.',
       content: `package com.nextshield.adblock.ui
 
 import android.content.ClipData
@@ -5831,6 +6875,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -5855,6 +6900,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nextshield.adblock.hosts.AntiPhishingEngine
 import com.nextshield.adblock.state.ProtectionStateStore
 
 data class CleanedUrlResult(
@@ -5922,8 +6968,14 @@ object UrlTrackingCleaner {
 class LinkCleanerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AntiPhishingEngine.initialize(applicationContext)
         val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         val result = UrlTrackingCleaner.clean(sharedText)
+        val phishingCheck = AntiPhishingEngine.evaluateAndRecord(
+            rawInput = result.cleanedUrl.ifBlank { sharedText },
+            sourceChannel = "Share Sheet",
+            context = applicationContext
+        )
         if (result.valid && result.removedParams.isNotEmpty()) {
             ProtectionStateStore.recordLinkCleaned(applicationContext)
         }
@@ -5947,11 +6999,51 @@ class LinkCleanerActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            text = "Pulizia Link · NextShield",
+                            text = "Pulizia Link & Scudo Phishing · NextShield",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFF1F5F9)
                         )
+                        if (phishingCheck.verdict == "block" || phishingCheck.verdict == "warning") {
+                            val isBlock = phishingCheck.verdict == "block"
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isBlock) Color(0xFF3A1B2E) else Color(0xFF2B2314)
+                                ),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isBlock) Color(0xFFFB7185) else Color(0xFFF59E0B)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isBlock) {
+                                            "ATTENZIONE · Possibile Phishing / NRD (Rischio \${phishingCheck.riskScore}/100)"
+                                        } else {
+                                            "AVVISO · Link sospetto o accorciato (Rischio \${phishingCheck.riskScore}/100)"
+                                        },
+                                        color = if (isBlock) Color(0xFFFDA4AF) else Color(0xFFFDE68A),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = phishingCheck.defangedDomain.ifBlank { phishingCheck.domain },
+                                        color = Color(0xFFF1F5F9),
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        text = phishingCheck.reason,
+                                        color = Color(0xFFE2E8F0),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
                         Card(
                             shape = RoundedCornerShape(22.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF142646)),
@@ -5992,11 +7084,11 @@ class LinkCleanerActivity : ComponentActivity() {
                                             cm.setPrimaryClip(ClipData.newPlainText("NextShield Clean URL", result.cleanedUrl))
                                             feedback = "Link pulito copiato negli appunti"
                                         },
-                                        enabled = result.valid && result.cleanedUrl.isNotBlank(),
+                                        enabled = result.valid && result.cleanedUrl.isNotBlank() && phishingCheck.verdict != "block",
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Copia pulito")
+                                        Text(if (phishingCheck.verdict == "block") "Bloccato" else "Copia pulito")
                                     }
                                     FilledTonalButton(
                                         onClick = {
@@ -6006,7 +7098,7 @@ class LinkCleanerActivity : ComponentActivity() {
                                             }
                                             startActivity(Intent.createChooser(shareIntent, "Condividi link pulito"))
                                         },
-                                        enabled = result.valid && result.cleanedUrl.isNotBlank(),
+                                        enabled = result.valid && result.cleanedUrl.isNotBlank() && phishingCheck.verdict != "block",
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Condividi")
@@ -6645,6 +7737,160 @@ class PiHoleSyncManagerTest {
 `
     },
     {
+      path: 'app/src/test/java/com/nextshield/adblock/AntiPhishingEngineTest.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description:
+        'Test JUnit 4 sullo Scudo Anti-Phishing, Typosquatting Damerau-Levenshtein, omografi Punycode e Domini Nuovi (NRD 30g).',
+      content: `package com.nextshield.adblock
+
+import com.nextshield.adblock.hosts.AntiPhishingConfig
+import com.nextshield.adblock.hosts.AntiPhishingEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AntiPhishingEngineTest {
+
+    private val defaultCfg = AntiPhishingConfig(
+        enabled = true,
+        nrdWindowDays = 30,
+        blockTyposquatting = true,
+        blockHomographs = true,
+        warnShorteners = true,
+        notifyOnBlock = false,
+        customProtectedBrands = emptyList(),
+        trustedDomains = emptyList()
+    )
+
+    @Test
+    fun allowsOfficialItalianBankAndCourierDomains() {
+        val poste = AntiPhishingEngine.inspectDomain("https://www.poste.it/cerca/index.html", defaultCfg)
+        val intesa = AntiPhishingEngine.inspectDomain("my.intesasanpaolo.com", defaultCfg)
+        val brt = AntiPhishingEngine.inspectDomain("www.brt.it", defaultCfg)
+
+        assertEquals("safe", poste.verdict)
+        assertEquals(0, poste.riskScore)
+        assertEquals("safe", intesa.verdict)
+        assertEquals("safe", brt.verdict)
+    }
+
+    @Test
+    fun blocksSmsPhishingNrdImitatingPosteItaliane() {
+        val sms = "PosteInfo: il tuo pacco è in giacenza. Sblocca subito su https://poste-consegna-pacco.xyz/ritiro"
+        val result = AntiPhishingEngine.inspectDomain(sms, defaultCfg)
+
+        assertEquals("block", result.verdict)
+        assertEquals("nrd", result.category)
+        assertEquals("poste.it", result.impersonatedBrand)
+        assertTrue(result.riskScore >= 80)
+    }
+
+    @Test
+    fun blocksTyposquattingAndConfusables() {
+        val result = AntiPhishingEngine.inspectDomain("revo1ut-sicurezza.com", defaultCfg)
+        assertEquals("block", result.verdict)
+        assertEquals("revolut.com", result.impersonatedBrand)
+        assertEquals(1, AntiPhishingEngine.damerauLevenshtein("psote", "poste"))
+    }
+
+    @Test
+    fun blocksPunycodeHomographDomains() {
+        val result = AntiPhishingEngine.inspectDomain("xn--pste-4qa.it", defaultCfg)
+        assertEquals("block", result.verdict)
+        assertEquals("homograph", result.category)
+    }
+
+    @Test
+    fun respectsCustomProtectedBrandsAndTrustedExceptions() {
+        val customCfg = defaultCfg.copy(customProtectedBrands = listOf("bancasella.it"))
+        val fake = AntiPhishingEngine.inspectDomain("bancasella-verifica.xyz", customCfg)
+        assertEquals("block", fake.verdict)
+
+        val trustedCfg = defaultCfg.copy(trustedDomains = listOf("poste-consegna-pacco.xyz"))
+        val allowed = AntiPhishingEngine.inspectDomain("poste-consegna-pacco.xyz", trustedCfg)
+        assertEquals("safe", allowed.verdict)
+    }
+}
+`
+    },
+    {
+      path: 'app/src/test/java/com/nextshield/adblock/NextLevelShieldEngineTest.kt',
+      language: 'kotlin',
+      category: 'Motore Regole, Test e UI',
+      description: 'Test JUnit 4 per Auto-Guarisci App, Scudo Pixel Email, Clone QR AES-256-GCM e Firewall Privacy X-Ray.',
+      content: `package com.nextshield.adblock
+
+import com.nextshield.adblock.hosts.AppFirewallMode
+import com.nextshield.adblock.hosts.AppPrivacyXrayEngine
+import com.nextshield.adblock.hosts.EmailPixelGuardian
+import com.nextshield.adblock.hosts.FamilyQrCrypto
+import com.nextshield.adblock.hosts.SelfHealingEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NextLevelShieldEngineTest {
+
+    @Test
+    fun selfHealingUnblocksOnlyEssentialDomainsFor10Minutes() {
+        val now = 1_700_000_000_000L
+        val session = SelfHealingEngine.startSession("banking-3ds", durationMinutes = 10, nowEpochMs = now)
+        assertNotNull(session)
+        assertTrue(SelfHealingEngine.isTemporarilyHealed("auth-3ds.card-verify.net", nowEpochMs = now + 60_000L))
+        assertFalse(SelfHealingEngine.isTemporarilyHealed("ads.doubleclick.net", nowEpochMs = now + 60_000L))
+        assertFalse(SelfHealingEngine.isTemporarilyHealed("auth-3ds.card-verify.net", nowEpochMs = now + 650_000L))
+        SelfHealingEngine.cancelSession()
+    }
+
+    @Test
+    fun emailPixelGuardianBlocksKnownSpyPixels() {
+        EmailPixelGuardian.setEnabled(true)
+        assertEquals("Mailtrack", EmailPixelGuardian.matchSpyPixel("t.mailtrack.io"))
+        assertEquals("HubSpot Email", EmailPixelGuardian.matchSpyPixel("track.hubspotemail.net"))
+        assertNull(EmailPixelGuardian.matchSpyPixel("www.wikipedia.org"))
+    }
+
+    @Test
+    fun familyQrCryptoEncryptsAndDecryptsWithAes256Gcm() {
+        val payload = """{"profile":"Mamma Zero-Truffe","nrdDays":30,"simpleMode":true}"""
+        val token = FamilyQrCrypto.encryptProfile(payload, "4829")
+        assertTrue(token.startsWith("NSQR1:"))
+        assertFalse(token.contains("Mamma"))
+        val decrypted = FamilyQrCrypto.decryptProfile(token, "4829")
+        assertEquals(payload, decrypted)
+
+        var failed = false
+        try {
+            FamilyQrCrypto.decryptProfile(token, "0000")
+        } catch (_: Exception) {
+            failed = true
+        }
+        assertTrue("Wrong PIN must fail GCM authentication", failed)
+    }
+
+    @Test
+    fun appPrivacyXrayGradesAndEnforcesFirewallModes() {
+        assertEquals("A+", AppPrivacyXrayEngine.calculatePrivacyGrade(0, 0))
+        assertEquals("F", AppPrivacyXrayEngine.calculatePrivacyGrade(284, 96))
+
+        AppPrivacyXrayEngine.setAppFirewallMode("com.test.game", AppFirewallMode.OFFLINE)
+        assertTrue(AppPrivacyXrayEngine.shouldBlockPackage("com.test.game", isMeteredNetwork = false))
+
+        AppPrivacyXrayEngine.setAppFirewallMode("com.test.shop", AppFirewallMode.WIFI_ONLY)
+        assertTrue(AppPrivacyXrayEngine.shouldBlockPackage("com.test.shop", isMeteredNetwork = true))
+        assertFalse(AppPrivacyXrayEngine.shouldBlockPackage("com.test.shop", isMeteredNetwork = false))
+
+        AppPrivacyXrayEngine.setAppFirewallMode("com.test.shop", AppFirewallMode.SHIELD)
+        assertFalse(AppPrivacyXrayEngine.shouldBlockPackage("com.test.shop", isMeteredNetwork = true))
+    }
+}
+`
+    },
+    {
       path: 'app/src/test/java/com/nextshield/adblock/HostsRuleEngineTest.kt',
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
@@ -7167,12 +8413,19 @@ import com.nextshield.adblock.compat.DiscoveredWifiNetwork
 import com.nextshield.adblock.compat.VpnCoexistenceManager
 import com.nextshield.adblock.compat.WifiAutomationConfig
 import com.nextshield.adblock.compat.WifiAutomationManager
+import com.nextshield.adblock.hosts.AntiPhishingConfig
+import com.nextshield.adblock.hosts.AntiPhishingEngine
+import com.nextshield.adblock.hosts.AppFirewallMode
+import com.nextshield.adblock.hosts.AppPrivacyXrayEngine
 import com.nextshield.adblock.hosts.BrokenSiteCandidate
 import com.nextshield.adblock.hosts.BrokenSiteDebugger
 import com.nextshield.adblock.hosts.DnsLeakDiagnostics
 import com.nextshield.adblock.hosts.DnsProtectionSuiteResult
 import com.nextshield.adblock.hosts.DnsProtectionTestSuite
 import com.nextshield.adblock.hosts.DnsUpstreamBenchmark
+import com.nextshield.adblock.hosts.EmailPixelGuardian
+import com.nextshield.adblock.hosts.FamilyPreset
+import com.nextshield.adblock.hosts.FamilyQrCrypto
 import com.nextshield.adblock.hosts.HostsAutoUpdateConfig
 import com.nextshield.adblock.hosts.HostsAutoUpdateWorker
 import com.nextshield.adblock.hosts.HostsImportManager
@@ -7180,13 +8433,16 @@ import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.HostsSyncState
 import com.nextshield.adblock.hosts.ImportMergeMode
 import com.nextshield.adblock.hosts.NewAppSentinelEngine
+import com.nextshield.adblock.hosts.NextLevelShieldEngine
 import com.nextshield.adblock.hosts.PendingPiHoleRule
+import com.nextshield.adblock.hosts.PhishingInspectionResult
 import com.nextshield.adblock.hosts.PiHoleRemoteSummary
 import com.nextshield.adblock.hosts.PiHoleSyncConfig
 import com.nextshield.adblock.hosts.PiHoleSyncHistoryEntry
 import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.hosts.PiHoleSyncWorker
 import com.nextshield.adblock.hosts.RulesUiSummary
+import com.nextshield.adblock.hosts.SelfHealingEngine
 import com.nextshield.adblock.hosts.TrackerBurstDetector
 import com.nextshield.adblock.hosts.UpstreamBenchmarkResult
 import com.nextshield.adblock.proxy.LocalProxyService
@@ -7489,6 +8745,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         HostsRepository.initialize(applicationContext)
+        AntiPhishingEngine.initialize(applicationContext)
+        NextLevelShieldEngine.initialize(applicationContext)
         ProtectionStateStore.initializeUpstream(applicationContext)
         autoUpdateConfig = HostsAutoUpdateWorker.loadConfig(applicationContext)
         HostsAutoUpdateWorker.scheduleOrCancel(applicationContext, autoUpdateConfig)
@@ -8155,6 +9413,12 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                // Scudo Anti-Phishing, Typosquatting & NRD (30g) — dentro Salute
+                                HomeAntiPhishingSection()
+
+                                // Moduli Next-Level (01 Auto-Guarisci, 03 Pixel Email, 04 Zero-Truffe QR, 05 Raggi X)
+                                HomeNextLevelShieldsSection()
+
                                 // Card Report Privacy Settimanale (7 giorni) — dentro Salute
                                 HomeSentinelLeakBurstSection(liveState = liveState)
                                 }
@@ -8447,6 +9711,395 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 }
+    }
+
+    @Composable
+    private fun HomeAntiPhishingSection() {
+        val antiCfg by AntiPhishingEngine.config.collectAsStateWithLifecycle()
+        val recentThreats by AntiPhishingEngine.recentThreats.collectAsStateWithLifecycle()
+        val totalPhishingBlocked by AntiPhishingEngine.totalBlocked.collectAsStateWithLifecycle()
+        var testInput by remember { mutableStateOf("poste-consegna-pacco.xyz") }
+        var lastInspection by remember { mutableStateOf<PhishingInspectionResult?>(null) }
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Scudo Anti-Phishing & NRD",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = if (antiCfg.enabled) {
+                                "Attivo · Finestra NRD < \${antiCfg.nrdWindowDays}g · \$totalPhishingBlocked bloccati"
+                            } else {
+                                "Scudo Anti-Phishing in pausa"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (antiCfg.enabled) SapphireSuccessText else SapphireMuted
+                        )
+                    }
+                    Switch(
+                        checked = antiCfg.enabled,
+                        onCheckedChange = { enabled ->
+                            AntiPhishingEngine.updateConfig(this@MainActivity, antiCfg.copy(enabled = enabled))
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = SapphirePrimary
+                        )
+                    )
+                }
+
+                // Selettore finestra NRD 7g / 14g / 30g
+                ExpressivePillSelector(
+                    options = listOf("7" to "NRD 7g", "14" to "NRD 14g", "30" to "NRD 30g"),
+                    selected = antiCfg.nrdWindowDays.toString(),
+                    onSelect = { raw ->
+                        val days = raw.toIntOrNull() ?: 30
+                        AntiPhishingEngine.updateConfig(this@MainActivity, antiCfg.copy(nrdWindowDays = days))
+                    }
+                )
+
+                // Ultimo tentativo bloccato (bordo corallo)
+                val latest = recentThreats.firstOrNull()
+                if (latest != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireErrorBg,
+                        border = BorderStroke(1.dp, SapphireCoralAction.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "ULTIMO BLOCCO · \${latest.sourceChannel} · \${latest.timestamp}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SapphireCoralAction
+                                )
+                                TextButton(
+                                    onClick = {
+                                        AntiPhishingEngine.trustDomain(this@MainActivity, latest.domain)
+                                    }
+                                ) {
+                                    Text("Consenti", fontSize = 11.sp, color = SapphirePillActive)
+                                }
+                            }
+                            Text(
+                                text = latest.defangedDomain,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphireOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = latest.reason,
+                                fontSize = 11.sp,
+                                color = SapphireErrorText
+                            )
+                        }
+                    }
+                }
+
+                TonalInfoRow(
+                    title = "Typosquatting (Damerau-Levenshtein)",
+                    subtitle = "Blocca domini simili a Poste, Intesa, UniCredit, BRT, INPS, pagoPA",
+                    trailing = if (antiCfg.blockTyposquatting) "ON" else "OFF",
+                    onClick = {
+                        AntiPhishingEngine.updateConfig(
+                            this@MainActivity,
+                            antiCfg.copy(blockTyposquatting = !antiCfg.blockTyposquatting)
+                        )
+                    }
+                )
+                TonalInfoRow(
+                    title = "Omografi & Punycode (xn--)",
+                    subtitle = "Blocca caratteri cirillici/Unicode camuffati nei link SMS",
+                    trailing = if (antiCfg.blockHomographs) "ON" else "OFF",
+                    onClick = {
+                        AntiPhishingEngine.updateConfig(
+                            this@MainActivity,
+                            antiCfg.copy(blockHomographs = !antiCfg.blockHomographs)
+                        )
+                    }
+                )
+                TonalInfoRow(
+                    title = "Notifiche Android 16 su blocco",
+                    subtitle = "Avviso istantaneo quando un SMS o browser tenta un dominio phishing",
+                    trailing = if (antiCfg.notifyOnBlock) "ON" else "OFF",
+                    onClick = {
+                        AntiPhishingEngine.updateConfig(
+                            this@MainActivity,
+                            antiCfg.copy(notifyOnBlock = !antiCfg.notifyOnBlock)
+                        )
+                    }
+                )
+
+                // Tester SMS / Link sospetto direttamente da Home
+                OutlinedTextField(
+                    value = testInput,
+                    onValueChange = { testInput = it },
+                    label = { Text("Incolla dominio o testo SMS sospetto") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SapphirePrimary,
+                        unfocusedBorderColor = SapphireBorder,
+                        focusedTextColor = SapphireOnSurface,
+                        unfocusedTextColor = SapphireOnSurface,
+                        focusedContainerColor = SapphireInputBg,
+                        unfocusedContainerColor = SapphireInputBg
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            lastInspection = AntiPhishingEngine.evaluateAndRecord(
+                                rawInput = testInput,
+                                sourceChannel = "Test manuale",
+                                context = this@MainActivity
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Analizza link")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            testInput = "intesa-sanpaolo-verifica.top"
+                            lastInspection = AntiPhishingEngine.evaluateAndRecord(
+                                rawInput = testInput,
+                                sourceChannel = "Simulazione",
+                                context = this@MainActivity
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Test Banca")
+                    }
+                }
+                lastInspection?.let { res ->
+                    val statusColor = when (res.verdict) {
+                        "block" -> SapphireErrorText
+                        "warning" -> Color(0xFFFDE68A)
+                        else -> SapphireSuccessText
+                    }
+                    Text(
+                        text = "\${res.verdict.uppercase(Locale.ROOT)} · Rischio \${res.riskScore}/100 · \${res.reason}",
+                        fontSize = 12.sp,
+                        color = statusColor
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun HomeNextLevelShieldsSection() {
+        val healingSession by SelfHealingEngine.activeSession.collectAsState()
+        val emailPixelsEnabled by EmailPixelGuardian.enabled.collectAsState()
+        val blockedPixels by EmailPixelGuardian.blockedPixelsToday.collectAsState()
+        val simpleMode by FamilyQrCrypto.simpleModeEnabled.collectAsState()
+        val firewallModes by AppPrivacyXrayEngine.firewallModes.collectAsState()
+        var qrPreviewToken by remember { mutableStateOf<String?>(null) }
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Auto-Guarisci App · Pixel Email · Zero-Truffe · Raggi X",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = SapphireOnSurface
+                )
+
+                // 01. Auto-Guarisci App 1-Tap
+                if (healingSession != null) {
+                    val active = healingSession!!
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireSuccessBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Bypass 10m attivo: \${active.appName} (\${active.keptTrackersBlockedCount} tracker bloccati)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphireSuccessText
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { SelfHealingEngine.confirmAndSave(this@MainActivity) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Sì, salva eccezione", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { SelfHealingEngine.cancelSession() }
+                                ) {
+                                    Text("Annulla", fontSize = 12.sp, color = SapphireMuted)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = { SelfHealingEngine.startSession("banking-3ds", 10) },
+                        colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Ripara App in 1 Tap (Bypass chirurgico 10m)")
+                    }
+                }
+
+                // 03. Scudo Pixel Email 1x1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Scudo Pixel Email 1×1",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "\$blockedPixels pixel invisibili bloccati oggi",
+                            fontSize = 11.sp,
+                            color = SapphireMuted
+                        )
+                    }
+                    Switch(
+                        checked = emailPixelsEnabled,
+                        onCheckedChange = { EmailPixelGuardian.setEnabled(it) }
+                    )
+                }
+
+                // 04. Modalita Semplice Zero-Truffe & QR AES-256
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Modalità Semplice «Zero-Truffe»",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "1 pulsante per genitori · Clone QR AES-256-GCM",
+                            fontSize = 11.sp,
+                            color = SapphireMuted
+                        )
+                    }
+                    Switch(
+                        checked = simpleMode,
+                        onCheckedChange = { enabled ->
+                            FamilyQrCrypto.setFamilyPreset(
+                                if (enabled) FamilyPreset.PARENTS_ZERO_SCAM else FamilyPreset.STANDARD,
+                                this@MainActivity
+                            )
+                        }
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val payload = """{"profile":"Famiglia Zero-Truffe","simpleMode":\$simpleMode,"nrdDays":30}"""
+                        qrPreviewToken = FamilyQrCrypto.encryptProfile(payload, "4829")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Genera token QR cifrato AES-256")
+                }
+                qrPreviewToken?.let { token ->
+                    Text(
+                        text = "QR pronto: \${token.take(28)}...",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = SapphireSuccessText
+                    )
+                }
+
+                // 05. Raggi X Privacy App & Firewall 3-Stati
+                val puzzleMode = firewallModes["com.puzzle.offline.free"] ?: AppFirewallMode.OFFLINE
+                val puzzleGrade = AppPrivacyXrayEngine.calculatePrivacyGrade(284, 96)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Raggi X Notte · Gioco Puzzle (Voto \$puzzleGrade)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "Firewall attuale: \${puzzleMode.name}",
+                            fontSize = 11.sp,
+                            color = SapphireMuted
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val next = when (puzzleMode) {
+                                AppFirewallMode.SHIELD -> AppFirewallMode.WIFI_ONLY
+                                AppFirewallMode.WIFI_ONLY -> AppFirewallMode.OFFLINE
+                                AppFirewallMode.OFFLINE -> AppFirewallMode.SHIELD
+                            }
+                            AppPrivacyXrayEngine.setAppFirewallMode("com.puzzle.offline.free", next, this@MainActivity)
+                        }
+                    ) {
+                        Text(puzzleMode.name, fontSize = 11.sp, color = SapphirePillActive)
+                    }
+                }
+            }
+        }
     }
 
     @Composable

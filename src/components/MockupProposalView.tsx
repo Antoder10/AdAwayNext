@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, Sparkles, X } from 'lucide-react';
-import idea01AppSentinelImg from '../assets/images/new_idea_app_sentinel_1796854870707.jpg';
-import idea02LeakTestImg from '../assets/images/new_idea_leak_test_1796854872952.jpg';
-import idea03RegexSandboxImg from '../assets/images/new_idea_regex_sandbox_1796854873953.jpg';
-import idea04ForensicExportImg from '../assets/images/new_idea_forensic_export_1796854878273.jpg';
-import idea05BurstAlertImg from '../assets/images/new_idea_burst_alert_1796854878110.jpg';
+import idea01SelfHealingImg from '../assets/images/mockup_self_healing_dns_1796940660900.jpg';
+import idea02AutopilotContextImg from '../assets/images/mockup_autopilot_context_1796940664374.jpg';
+import idea03EmailClipboardImg from '../assets/images/mockup_email_clipboard_guardian_1796940669366.jpg';
+import idea04FamilyQrZeroScamImg from '../assets/images/mockup_family_qr_zero_scam_1796940671108.jpg';
+import idea05AppPrivacyXrayImg from '../assets/images/mockup_app_privacy_xray_1796940677143.jpg';
 
 export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
 
@@ -25,76 +25,76 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
     id: 'idea01',
     code: '01',
-    name: 'Sentinel Nuove App (Monitor 24h al 1° Avvio)',
-    styleTag: 'Rileva app appena installate · Profilo tracker in 24h · Azione rapida Split Tunnel o Blocco',
+    name: 'Auto-Guarisci App ("Smart Self-Healing DNS")',
+    styleTag: 'Ripara app/siti rotti in 1 tap · Mai più spegnere lo scudo · Bypass chirurgico 10m',
     summary:
-      'Ogni volta che installi una nuova app sul OnePlus 15, NextShield la mette sotto osservazione automatica per le prime 24 ore: conta quanti SDK pubblicitari, broker di dati e domini contatta al primo avvio e ti propone in un tap di blindarla o aggiungerla allo Split Tunnel.',
+      'Risolve il problema #1 di ogni adblocker: quando un sito bancario, un login SPID o uno streaming non carica, tocchi «Ripara App in 1 Tap». NextShield isola solo il dominio essenziale (auth/3DS/CDN), lo sblocca per 10 minuti lasciando bloccati tutti i tracker e, se funziona, salva l’eccezione solo per quell’app.',
     highlights: [
-      'Scheda automatica per ogni nuova app installata con contatore tracker 24h',
-      'Classificazione immediata degli SDK contattati (Ads, Analytics, Profilazione)',
-      'Bottoni rapidi: Blocca tracker dell’app, Consenti o Escludi da Split Tunnel'
+      'Grafo locale integrato di dipendenze critiche (SPID/CIE, 3DS bancario, pagamenti, Captcha)',
+      'Sblocco chirurgico di 10 minuti: i 14+ tracker pubblicitari restano completamente bloccati',
+      'Conferma semplice «Funziona adesso? Sì, salva eccezione» senza mai dover leggere log DNS'
     ],
-    url: idea01AppSentinelImg,
+    url: idea01SelfHealingImg,
     implemented: true
   },
   {
     id: 'idea02',
     code: '02',
-    name: 'Test Leak DNS, IPv6 & Bypass Browser (Chrome/Brave)',
-    styleTag: 'Verifica fughe IPv6 & DoH nascosto · Controlla bypass Chrome/Brave · Punteggio Tenuta',
+    name: 'Autopilot Contesto ("Casa · Viaggio · Banca · Notte")',
+    styleTag: 'Zero interruttori manuali · Adattamento automatico · Captive Portal 90s + DoQ',
     summary:
-      'Molti browser (Chrome, Brave, Edge) attivano il proprio DNS-over-HTTPS interno o usano IPv6/QUIC scavalcando il filtro locale. Questa diagnostica verifica in 1 tap se ci sono perdite DNS/IPv6 o bypass attivi e ti guida a chiuderli su Android 16 / ColorOS 16.',
+      'Sostituisce decine di opzioni con un unico pilota automatico intelligente: a Casa delega al Pi-hole (0,2% batteria); in Viaggio su Wi-Fi pubblico sblocca il Captive Portal per 90s e forza DoQ cifrato; su app Bancarie massimizza l’integrità; di Notte silenzia tracker e distrazioni fino al mattino.',
     highlights: [
-      'Test simultaneo di Leak DNS IPv4/IPv6, DoH interno dei browser e porte UDP 443',
-      'Semaforo chiaro per singolo controllo (Protetto / Leak Rilevato) con punteggio finale',
-      'Guida rapida in 1 tap per disattivare il bypass "DNS Sicuro" in Chrome e Brave'
+      '4 profili automatici in 1 tap o attivati dal contesto (Wi-Fi di casa, Wi-Fi aperto, orario, app)',
+      'Gestione trasparente di hotel/aeroporti/treni con pausa mirata 90s che si richiude da sola',
+      'Zero attrito quotidiano: lo imposti una volta e NextShield fa la scelta giusta al posto tuo'
     ],
-    url: idea02LeakTestImg,
-    implemented: true
+    url: idea02AutopilotContextImg,
+    implemented: false
   },
   {
     id: 'idea03',
     code: '03',
-    name: 'Regole RegEx & Sandbox Live (Compatibili Pi-hole v6)',
-    styleTag: 'Editor espressioni regolari · Test istantaneo su domini reali · Sync diretto con Pi-hole v6',
+    name: 'Scudo Pixel Email & Appunti ("Zero-Tracking Guardian")',
+    styleTag: 'Stop pixel spia 1×1 nelle email · Pulizia link copiati · Anti-Phishing istantaneo',
     summary:
-      'Oltre alle liste statiche e alle wildcard semplici, ti permette di creare e testare espressioni regolari (es. `^ad[0-9]+\\..*` o sottodomini dinamici) con una Sandbox istantanea che mostra subito quali domini recenti verrebbero bloccati, sincronizzandole poi 1:1 con Pi-hole v6.',
+      'Estende la privacy oltre le app e il browser: blocca a livello DNS i pixel invisibili 1×1 usati da newsletter ed email (Mailtrack, HubSpot, SendGrid) per sapere quando e da dove le apri, e rimuove automaticamente parametri traccianti (utm, fbclid, igsh) con controllo anti-phishing sui link copiati.',
     highlights: [
-      'Sandbox live: scrivi una RegEx e vedi subito il match verde/rosso su domini di test',
-      'Preset pronti all’uso per domini generati algoritmicamente, telemetria e tracker smart TV',
-      'Sincronizzazione bidirezionale compatibile con le RegEx native di Pi-hole v6'
+      'Blocco invisibile dei tracker di apertura email (ora, dispositivo e città mai più esposti)',
+      'Pulizia automatica + verifica Anti-Phishing NRD prima che un link esca dagli appunti',
+      'Riepilogo chiaro di pixel neutralizzati e parametri rimossi senza rallentare Gmail/Outlook'
     ],
-    url: idea03RegexSandboxImg,
-    implemented: false
+    url: idea03EmailClipboardImg,
+    implemented: true
   },
   {
     id: 'idea04',
     code: '04',
-    name: 'Esporta Log Forensi & Liste Hosts (.csv / .txt / .json)',
-    styleTag: 'Export filtrato per app/periodo · Formati CSV, Hosts e JSON · Condivisione o analisi PC',
+    name: 'Modalità «Zero-Truffe» & Clone QR Cifrato (Famiglia)',
+    styleTag: 'Configura un altro telefono in 10s · AES-256 offline · UI 1-tasto per genitori',
     summary:
-      'Trasforma il registro DNS di NextShield in uno strumento di analisi serio: filtra per singola app, solo domini bloccati o finestra temporale ed esporta in un tap un file pulito `.csv` (per Excel), `.txt` (formato hosts/Pi-hole) o `.json` per condividerlo o archiviarlo.',
+      'Porta la tua configurazione perfetta su un altro smartphone in 10 secondi senza cloud né account: genera un QR cifrato localmente (AES-256) con liste, banche fidate e scudo Anti-Phishing, e attiva la Modalità Semplice «Zero-Truffe» pensata per genitori o familiari (un solo grande scudo verde, impostazioni protette).',
     highlights: [
-      'Selettore formato immediato: CSV tabellare, lista Hosts standard o JSON strutturato',
-      'Filtri pre-esportazione per app specifica, verdetto (Bloccati/Consentiti) e intervallo ore',
-      'Anteprima in chiaro delle prime righe + condivisione nativa Android Share Sheet'
+      'Clonazione istantanea via QR offline cifrato: zero server esterni, zero registrazioni',
+      'Modalità Semplice «Zero-Truffe» con 1 solo pulsante e difesa massima contro truffe SMS/WhatsApp',
+      'Preset pronti Famiglia: Genitori (Anti-Truffa), Bambini (SafeSearch & no-adult) e Standard'
     ],
-    url: idea04ForensicExportImg,
-    implemented: false
+    url: idea04FamilyQrZeroScamImg,
+    implemented: true
   },
   {
     id: 'idea05',
     code: '05',
-    name: 'Allarme Picchi & Loop Batteria ("Tracker Burst Alert")',
-    styleTag: 'Rileva app bloccate in loop di retry · Risparmia batteria 5G · Sospensione intelligente',
+    name: 'Raggi X Privacy App & Attività Schermo Spento',
+    styleTag: 'Voto Privacy A+–F · Ping notturni 00:00–06:00 · Controllo Scudo / Wi-Fi / Offline',
     summary:
-      'Quando blocchi un tracker aggressivo, alcune app entrano in un loop frenetico di centinaia di richieste al minuto che prosciugano la batteria e scaldano il telefono. NextShield intercetta i picchi anomali, segnala l’app colpevole e propone la risposta anti-loop (NXDOMAIN/Null/Throttle).',
+      'Trasforma dati tecnici incomprensibili in trasparenza immediata: mostra quali app trasmettono dati di notte mentre dormi (00:00–06:00), assegna un voto privacy chiaro da A+ a F per ogni app e ti permette in un tap di metterla in «Scudo», «Solo Wi-Fi» o «Offline Totale» (perfetto per giochi pieni di pubblicità).',
     highlights: [
-      'Rilevamento automatico di tempeste DNS (>60 retry/min dalla stessa app in background)',
-      'Grafico picchi in tempo reale con stima dell’impatto batteria evitato su OnePlus 15',
-      'Rimedio in 1 tap: risposta anti-loop dedicata o pausa temporanea selettiva'
+      'Timeline notturna «Attività a Schermo Spento» per scoprire subito le app che spiano in background',
+      'Voto Privacy A+–F leggibile da chiunque con numero di tracker e ping notturni bloccati',
+      'Selettore rapido a 3 stati per singola app: Scudo DNS, Solo Wi-Fi (risparmio 5G) o Offline Totale'
     ],
-    url: idea05BurstAlertImg,
+    url: idea05AppPrivacyXrayImg,
     implemented: true
   }
 ];

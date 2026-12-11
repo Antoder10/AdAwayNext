@@ -1,4 +1,10 @@
+import { inspectPhishingInput } from './antiPhishingEngine';
 import { UPSTREAM_DNS_PROVIDERS } from './defaults';
+import {
+  evaluateAppFirewallPolicy,
+  isDomainTemporarilyHealed,
+  matchEmailSpyPixel
+} from './nextLevelShieldEngine';
 import type { AdAwayConfig, FilterEvaluation, TemporaryAllowRule } from './types';
 
 const DOMAIN_REGEX = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -125,6 +131,19 @@ export function evaluateDomain(
   }
 
   if (packageName) {
+    const fwCheck = evaluateAppFirewallPolicy(packageName, config);
+    if (fwCheck.blocked) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: fwCheck.reason,
+        matchedSource: 'Firewall Per-App',
+        resolvedIp: blockTarget,
+        latencyMs: 1
+      };
+    }
+
     const bypassedApp = config.apps.find((a) => a.packageName === packageName && a.bypassed);
     if (bypassedApp) {
       return {
@@ -136,6 +155,21 @@ export function evaluateDomain(
         latencyMs: deterministicLatency(normalizedDomain, 12)
       };
     }
+  }
+
+  if (
+    config.selfHealing?.enabled &&
+    isDomainTemporarilyHealed(normalizedDomain, config.selfHealing.activeSession, nowMs)
+  ) {
+    return {
+      domain: rawDomain,
+      normalizedDomain,
+      verdict: 'allowed',
+      reason: `Auto-Guarisci App (${config.selfHealing.activeSession?.appName}) · bypass chirurgico attivo`,
+      matchedSource: 'Auto-Guarisci App',
+      resolvedIp: provider.ipv4,
+      latencyMs: deterministicLatency(normalizedDomain, 10)
+    };
   }
 
   const tempAllowMatch = getActiveTemporaryAllows(config, nowMs).find((rule) =>
@@ -230,6 +264,36 @@ export function evaluateDomain(
         matchedSource: source.label,
         resolvedIp: blockTarget,
         latencyMs: 2
+      };
+    }
+  }
+
+  if (config.emailClipboardGuardian?.blockEmailPixels) {
+    const pixelProvider = matchEmailSpyPixel(normalizedDomain);
+    if (pixelProvider) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: `Pixel Spia 1×1 bloccato (${pixelProvider.provider})`,
+        matchedSource: 'Scudo Pixel Email',
+        resolvedIp: blockTarget,
+        latencyMs: 1
+      };
+    }
+  }
+
+  if (config.antiPhishing?.enabled) {
+    const phishCheck = inspectPhishingInput(normalizedDomain, config.antiPhishing);
+    if (phishCheck.verdict === 'blocked') {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: `Anti-Phishing & NRD: ${phishCheck.reason}`,
+        matchedSource: 'Scudo Anti-Phishing & NRD',
+        resolvedIp: blockTarget,
+        latencyMs: 1
       };
     }
   }

@@ -506,6 +506,91 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     antiLoopPolicy: 'nxdomain_fast',
     autoThrottleBackgroundLoops: false,
     mitigatedAppPackages: []
+  },
+  antiPhishing: {
+    enabled: true,
+    blockNrd: true,
+    nrdWindowDays: 30,
+    blockTyposquatting: true,
+    blockHomographs: true,
+    warnShorteners: true,
+    notifyOnBlock: true,
+    enabledFeedIds: ['hagezi_tif', 'nrd_30d', 'phishing_army_it'],
+    customProtectedBrands: [],
+    trustedDomains: [],
+    recentThreats: [
+      {
+        id: 'phish-1',
+        domain: 'poste-consegna-pacco.xyz',
+        category: 'nrd',
+        impersonatedBrand: 'poste.it',
+        domainAgeLabel: 'Creato 4 ore fa (NRD)',
+        riskScore: 98,
+        reason: 'Dominio appena registrato (< 30g) su TLD ad alto rischio che imita poste.it',
+        timestampLabel: 'Oggi 11:42',
+        sourceChannel: 'SMS / Share Sheet'
+      },
+      {
+        id: 'phish-2',
+        domain: 'intesa-sanpaolo-verifica.top',
+        category: 'typosquatting',
+        impersonatedBrand: 'intesasanpaolo.com',
+        domainAgeLabel: 'Creato 2 giorni fa (NRD)',
+        riskScore: 96,
+        reason: 'Imitazione marchio bancario intesasanpaolo.com con esca "verifica"',
+        timestampLabel: 'Ieri 18:15',
+        sourceChannel: 'WhatsApp'
+      },
+      {
+        id: 'phish-3',
+        domain: 'brt-svincolo-spedizione.click',
+        category: 'phishing_lure',
+        impersonatedBrand: 'brt.it',
+        domainAgeLabel: 'Creato 6 giorni fa (NRD)',
+        riskScore: 94,
+        reason: 'Truffa corriere: imita brt.it su TLD .click con esca "svincolo/spedizione"',
+        timestampLabel: '3 giorni fa',
+        sourceChannel: 'DNS-VPN'
+      }
+    ]
+  },
+  selfHealing: {
+    enabled: true,
+    bypassMinutes: 10,
+    activeSession: null,
+    savedExceptions: []
+  },
+  emailClipboardGuardian: {
+    blockEmailPixels: true,
+    autoCleanClipboard: true,
+    checkClipboardPhishing: true,
+    blockedPixelsCount: 47,
+    cleanedLinksCount: 19,
+    lastAnalyzedLink: {
+      rawUrl:
+        'https://www.amazon.it/dp/B09G9FPHY6?utm_source=newsletter&fbclid=IwAR3x9k2&igsh=MzRlODBiNWFlZA==',
+      cleanedUrl: 'https://www.amazon.it/dp/B09G9FPHY6',
+      removedParams: ['utm_source', 'fbclid', 'igsh'],
+      phishingVerdict: 'safe',
+      phishingReason: 'Dominio ufficiale verificato (Amazon).',
+      analyzedAt: 'Oggi 10:14'
+    }
+  },
+  familyQr: {
+    simpleModeEnabled: false,
+    lockAdvancedSettings: true,
+    activePreset: 'parents_zero_scam',
+    includeTrustedBanks: true,
+    includeCustomRules: true,
+    lastExportedAt: null
+  },
+  appPrivacyXray: {
+    nightShieldEnabled: true,
+    perAppFirewall: {
+      'com.casual.puzzle.ads': 'offline',
+      'com.instagram.android': 'shield',
+      'org.thoughtcrime.securesms': 'shield'
+    }
   }
 };
 

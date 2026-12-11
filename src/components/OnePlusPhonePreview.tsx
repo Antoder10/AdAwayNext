@@ -40,6 +40,11 @@ import {
   evaluateTrackerBursts,
   runDnsLeakDiagnostic
 } from '../engine/sentinelLeakBurstEngine';
+import { defangDomain } from '../engine/antiPhishingEngine';
+import {
+  computeAppPrivacyXray,
+  SELF_HEALING_APP_CATALOG
+} from '../engine/nextLevelShieldEngine';
 import {
   pushTabHistory,
   resolveSystemBackAction,
@@ -47,6 +52,8 @@ import {
 } from '../engine/backNavigationEngine';
 import type {
   AdAwayConfig,
+  AntiPhishingSettings,
+  AppFirewallMode,
   DnsLeakCheckRow,
   EngineMode,
   PiHoleRemoteMaintenanceAction,
@@ -93,6 +100,11 @@ interface OnePlusPhonePreviewProps {
   onBlockSentinelSdks: (appId: string) => void;
   onApplyDnsLeakFix: (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => void;
   onMitigateAllBursts: () => void;
+  onUpdateAntiPhishing: (patch: Partial<AntiPhishingSettings>) => void;
+  onSimulatePhishingThreat: () => void;
+  onStartSelfHealing?: (appId: string) => void;
+  onDisableSimpleMode?: () => void;
+  onSetAppFirewallMode?: (packageName: string, appName: string, mode: AppFirewallMode) => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -137,7 +149,12 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onCompactListIndex,
   onBlockSentinelSdks,
   onApplyDnsLeakFix,
-  onMitigateAllBursts
+  onMitigateAllBursts,
+  onUpdateAntiPhishing,
+  onSimulatePhishingThreat,
+  onStartSelfHealing,
+  onDisableSimpleMode,
+  onSetAppFirewallMode
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
@@ -146,6 +163,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const [phoneSelectedAppPkg, setPhoneSelectedAppPkg] = useState<string | null>(null);
   const [phoneTempSheetDomain, setPhoneTempSheetDomain] = useState<string | null>(null);
   const [phoneDnsTestOpen, setPhoneDnsTestOpen] = useState<boolean>(false);
+  const [phonePhishingOpen, setPhonePhishingOpen] = useState<boolean>(true);
   const [shieldHubTab, setShieldHubTab] = useState<'health' | 'battery' | 'apps'>('health');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [listsSubTab, setListsSubTab] = useState<'sources' | 'wildcard'>('sources');
@@ -499,6 +517,76 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                 <span className="w-24 h-1 rounded-full bg-[#93C5FD]/35" aria-hidden="true" />
               </div>
             </div>
+          ) : config.familyQr.simpleModeEnabled ? (
+            /* Modalità Semplice «Zero-Truffe» (Idea 04 — 1-tasto per genitori/familiari) */
+            <div
+              data-testid="phone-simple-zero-scam-mode"
+              className="flex-1 flex flex-col justify-between bg-[#0B1528] px-4 py-4 text-center"
+            >
+              <div className="space-y-1">
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#142646] text-[10px] font-semibold text-[#6EE7B7]">
+                  Modalità Semplice «Zero-Truffe»
+                </span>
+                <p className="text-[11px] text-[#A3BBE0]">
+                  {config.familyQr.activePreset === 'parents_zero_scam'
+                    ? 'Profilo Genitori'
+                    : config.familyQr.activePreset === 'kids_safesearch'
+                      ? 'Profilo Bambini'
+                      : 'Profilo Standard'}{' '}
+                  · Impostazioni protette
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center gap-4 my-auto">
+                <button
+                  type="button"
+                  data-testid="phone-simple-shield-toggle"
+                  onClick={onToggleProtection}
+                  aria-label={
+                    config.protectionEnabled
+                      ? 'Protezione attiva, tocca per sospendere'
+                      : 'Protezione spenta, tocca per attivare'
+                  }
+                  className={`w-36 h-36 rounded-full flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer shadow-lg ${
+                    config.protectionEnabled
+                      ? 'bg-[#10B981] text-[#06241B] ring-8 ring-[#10B981]/25'
+                      : 'bg-[#1E3764] text-[#C7DDFE] ring-8 ring-[#3B82F6]/20'
+                  }`}
+                >
+                  <Shield className="w-11 h-11" aria-hidden="true" />
+                  <span className="text-[13px] font-bold">
+                    {config.protectionEnabled ? 'PROTETTO' : 'TOCCA QUI'}
+                  </span>
+                </button>
+
+                <div className="space-y-1">
+                  <h2 className="font-display text-[16px] font-bold text-white">
+                    {config.protectionEnabled ? 'Protezione Attiva' : 'Protezione in Pausa'}
+                  </h2>
+                  <p className="text-[10.5px] text-[#A3BBE0] leading-relaxed px-2">
+                    {config.protectionEnabled
+                      ? `Truffe SMS, finte banche e pubblicità bloccate automaticamente (${config.antiPhishing.recentThreats.length} fermate).`
+                      : 'Tocca il grande scudo al centro per riattivare subito la difesa.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="rounded-[14px] bg-[#142646] px-3 py-2 text-[9.5px] text-[#93C5FD]">
+                  Anti-Phishing NRD 30g · Pixel Email ON · Link Puliti ON
+                </div>
+                {onDisableSimpleMode && (
+                  <button
+                    type="button"
+                    data-testid="phone-exit-simple-mode-btn"
+                    onClick={onDisableSimpleMode}
+                    className="w-full py-1.5 rounded-full bg-[#1E3764] hover:bg-[#294A82] text-[10px] font-semibold text-[#C7DDFE] cursor-pointer"
+                  >
+                    Sblocca modalità avanzata
+                  </button>
+                )}
+              </div>
+            </div>
           ) : (
             <>
               {/* Material 3 Expressive Top App Bar */}
@@ -832,6 +920,107 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
 
                           {shieldHubTab === 'health' && (
                             <div className="space-y-2">
+                              {/* Scudo Anti-Phishing & NRD 30g card (Idea 04) */}
+                              <div
+                                data-testid="phone-anti-phishing-card"
+                                className="rounded-[20px] bg-[#142646] p-3 space-y-2 border border-[#3B82F6]/30"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setPhonePhishingOpen((prev) => !prev)}
+                                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-white">
+                                      Scudo Anti-Phishing &amp; NRD
+                                    </p>
+                                    <p className="text-[9.5px] text-[#A3BBE0]">
+                                      {config.antiPhishing.enabled
+                                        ? `${config.antiPhishing.recentThreats.length} minacce bloccate · NRD < ${config.antiPhishing.nrdWindowDays}g`
+                                        : 'Difesa in pausa'}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${
+                                      config.antiPhishing.enabled
+                                        ? 'bg-[#3B82F6]/25 text-[#93C5FD]'
+                                        : 'bg-[#0E1B33] text-[#94A3B8]'
+                                    }`}
+                                  >
+                                    {config.antiPhishing.enabled ? 'Attivo' : 'Off'}
+                                  </span>
+                                </button>
+
+                                {phonePhishingOpen && (
+                                  <div className="pt-1.5 border-t border-[#1E3764] space-y-2">
+                                    {config.antiPhishing.recentThreats[0] && (
+                                      <div className="rounded-[14px] bg-[#1F1627] border border-[#FB7185]/60 p-2.5 space-y-1">
+                                        <p className="text-[9.5px] font-semibold text-[#FB7185]">
+                                          Ultimo Tentativo Bloccato
+                                        </p>
+                                        <p className="font-mono text-[10px] text-white break-all">
+                                          {defangDomain(config.antiPhishing.recentThreats[0].domain)}
+                                        </p>
+                                        <div className="flex flex-wrap gap-1">
+                                          {config.antiPhishing.recentThreats[0].domainAgeLabel && (
+                                            <span className="px-1.5 py-0.5 rounded-full bg-[#3A1E2E] text-[8.5px] text-[#FDA4AF]">
+                                              {config.antiPhishing.recentThreats[0].domainAgeLabel}
+                                            </span>
+                                          )}
+                                          {config.antiPhishing.recentThreats[0].impersonatedBrand && (
+                                            <span className="px-1.5 py-0.5 rounded-full bg-[#3A1E2E] text-[8.5px] text-[#FDA4AF]">
+                                              Imita {config.antiPhishing.recentThreats[0].impersonatedBrand}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onUpdateAntiPhishing({
+                                            blockNrd: !config.antiPhishing.blockNrd
+                                          })
+                                        }
+                                        className={`px-2 py-1.5 rounded-[12px] text-[9.5px] font-semibold text-left cursor-pointer ${
+                                          config.antiPhishing.blockNrd
+                                            ? 'bg-[#0E1B33] text-[#6EE7B7]'
+                                            : 'bg-[#0E1B33] text-[#94A3B8]'
+                                        }`}
+                                      >
+                                        NRD &lt; {config.antiPhishing.nrdWindowDays}g:{' '}
+                                        {config.antiPhishing.blockNrd ? 'ON' : 'OFF'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onUpdateAntiPhishing({
+                                            blockTyposquatting: !config.antiPhishing.blockTyposquatting
+                                          })
+                                        }
+                                        className={`px-2 py-1.5 rounded-[12px] text-[9.5px] font-semibold text-left cursor-pointer ${
+                                          config.antiPhishing.blockTyposquatting
+                                            ? 'bg-[#0E1B33] text-[#93C5FD]'
+                                            : 'bg-[#0E1B33] text-[#94A3B8]'
+                                        }`}
+                                      >
+                                        Typo: {config.antiPhishing.blockTyposquatting ? 'ON' : 'OFF'}
+                                      </button>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={onSimulatePhishingThreat}
+                                      className="w-full py-1.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[10px] font-semibold cursor-pointer"
+                                    >
+                                      Testa Blocco Phishing SMS
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
                               {/* DNS Protection Test expandable card */}
                               <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
                                 <button
@@ -922,6 +1111,34 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   <span className="text-[9.5px] font-semibold text-[#6EE7B7] shrink-0">
                                     0 Leak
                                   </span>
+                                )}
+                              </div>
+
+                              {/* Auto-Guarisci App + Pixel Email quick tiles (Ideas 01 & 03) */}
+                              <div
+                                data-testid="phone-self-healing-tile"
+                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white truncate">
+                                    Auto-Guarisci App
+                                  </p>
+                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                    {config.selfHealing.activeSession
+                                      ? `Attivo: ${config.selfHealing.activeSession.appName} (10m)`
+                                      : `Pixel Email: ${config.emailClipboardGuardian.blockedPixelsCount} fermati`}
+                                  </p>
+                                </div>
+                                {onStartSelfHealing && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onStartSelfHealing(SELF_HEALING_APP_CATALOG[0].id)
+                                    }
+                                    className="px-2.5 py-1 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    {config.selfHealing.activeSession ? 'Attivo' : 'Ripara 1-Tap'}
+                                  </button>
                                 )}
                               </div>
 
@@ -1075,6 +1292,69 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   </span>
                                 )}
                               </div>
+
+                              {/* Raggi X Privacy App & Firewall quick summary (Idea 05) */}
+                              {(() => {
+                                const xray = computeAppPrivacyXray(config);
+                                const nextMode = (m: AppFirewallMode): AppFirewallMode =>
+                                  m === 'shield' ? 'wifi_only' : m === 'wifi_only' ? 'offline' : 'shield';
+                                const modeLabel = (m: AppFirewallMode) =>
+                                  m === 'offline' ? 'Offline' : m === 'wifi_only' ? 'Wi-Fi' : 'Scudo';
+                                return (
+                                  <div
+                                    data-testid="phone-privacy-xray-card"
+                                    className="rounded-[18px] bg-[#142646] p-3 space-y-2"
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <p className="text-[10.5px] font-semibold text-white">
+                                        Raggi X Notte (00–06)
+                                      </p>
+                                      <span className="text-[9.5px] font-mono font-bold text-[#93C5FD]">
+                                        {xray.totalNightPingsBlocked} ping
+                                      </span>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      {xray.apps.slice(0, 2).map((app) => (
+                                        <div
+                                          key={app.packageName}
+                                          className="flex items-center justify-between gap-2 rounded-[12px] bg-[#0E1B33] px-2.5 py-1.5"
+                                        >
+                                          <div className="min-w-0">
+                                            <p className="text-[10px] font-semibold text-white truncate">
+                                              {app.appName} ·{' '}
+                                              <span className="text-[#FDA4AF]">Voto {app.grade}</span>
+                                            </p>
+                                            <p className="text-[8.5px] text-[#A3BBE0] truncate">
+                                              {app.nightPings} ping notturni
+                                            </p>
+                                          </div>
+                                          {onSetAppFirewallMode && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onSetAppFirewallMode(
+                                                  app.packageName,
+                                                  app.appName,
+                                                  nextMode(app.firewallMode)
+                                                )
+                                              }
+                                              className={`px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 cursor-pointer ${
+                                                app.firewallMode === 'offline'
+                                                  ? 'bg-[#FB7185] text-[#0B1528]'
+                                                  : app.firewallMode === 'wifi_only'
+                                                    ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                                    : 'bg-[#1E3764] text-[#93C5FD]'
+                                              }`}
+                                            >
+                                              {modeLabel(app.firewallMode)}
+                                            </button>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              })()}
 
                               {/* Split Tunnel Quick Entry */}
                               <button
