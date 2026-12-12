@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, Sparkles, X } from 'lucide-react';
-import idea01SelfHealingImg from '../assets/images/mockup_self_healing_dns_1796940660900.jpg';
-import idea02AutopilotContextImg from '../assets/images/mockup_autopilot_context_1796940664374.jpg';
-import idea03EmailClipboardImg from '../assets/images/mockup_email_clipboard_guardian_1796940669366.jpg';
-import idea04FamilyQrZeroScamImg from '../assets/images/mockup_family_qr_zero_scam_1796940671108.jpg';
-import idea05AppPrivacyXrayImg from '../assets/images/mockup_app_privacy_xray_1796940677143.jpg';
+import idea01GeoShieldImg from '../assets/images/mockup_geoshield_dns_radar_1797068500365.jpg';
+import idea02InAppBrowserImg from '../assets/images/mockup_inapp_browser_shield_1797068502379.jpg';
+import idea03CheckoutShieldImg from '../assets/images/mockup_checkout_antiskimmer_v2_1797068528224.jpg';
+import idea04HotspotGigaImg from '../assets/images/mockup_hotspot_giga_v2_1797068529013.jpg';
+import idea05SmartTvPiHoleImg from '../assets/images/mockup_smarttv_iot_pihole_shield_1797068508040.jpg';
 
 export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
 
@@ -25,77 +25,77 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
     id: 'idea01',
     code: '01',
-    name: 'Auto-Guarisci App ("Smart Self-Healing DNS")',
-    styleTag: 'Ripara app/siti rotti in 1 tap · Mai più spegnere lo scudo · Bypass chirurgico 10m',
+    name: 'Geo-Shield DNS & Paesi Server (Blocco Telemetria Extra-UE)',
+    styleTag: 'Mappa Paesi UE / USA / Extra-UE · Blocco telemetria CN/RU/SG · CDN protetti',
     summary:
-      'Risolve il problema #1 di ogni adblocker: quando un sito bancario, un login SPID o uno streaming non carica, tocchi «Ripara App in 1 Tap». NextShield isola solo il dominio essenziale (auth/3DS/CDN), lo sblocca per 10 minuti lasciando bloccati tutti i tracker e, se funziona, salva l’eccezione solo per quell’app.',
+      'Ti mostra in tempo reale verso quali aree geografiche inviano dati le tue app (Europa/Italia, USA, Extra-UE) e ti permette di bloccare in 1 tap la telemetria OEM e i server di raccolta dati fuori dall’Unione Europea senza rompere i CDN legittimi.',
     highlights: [
-      'Grafo locale integrato di dipendenze critiche (SPID/CIE, 3DS bancario, pagamenti, Captcha)',
-      'Sblocco chirurgico di 10 minuti: i 14+ tracker pubblicitari restano completamente bloccati',
-      'Conferma semplice «Funziona adesso? Sì, salva eccezione» senza mai dover leggere log DNS'
+      'Ripartizione live del traffico DNS per area geografica (UE, USA, Extra-UE) con mappa visiva',
+      'Switch dedicato per bloccare telemetria OEM e analytics verso server extra-UE (CN / RU / SG)',
+      'Salvaguardia automatica dei CDN globali per non rallentare app e navigazione'
     ],
-    url: idea01SelfHealingImg,
-    implemented: true
+    url: idea01GeoShieldImg,
+    implemented: false
   },
   {
     id: 'idea02',
     code: '02',
-    name: 'Autopilot Contesto ("Casa · Viaggio · Banca · Notte")',
-    styleTag: 'Zero interruttori manuali · Adattamento automatico · Captive Portal 90s + DoQ',
+    name: 'Scudo In-App Browser (Instagram · TikTok · X · LinkedIn)',
+    styleTag: 'WebView Social · Blocco JS injection · Meta IAB · TikTok · X · LinkedIn',
     summary:
-      'Sostituisce decine di opzioni con un unico pilota automatico intelligente: a Casa delega al Pi-hole (0,2% batteria); in Viaggio su Wi-Fi pubblico sblocca il Captive Portal per 90s e forza DoQ cifrato; su app Bancarie massimizza l’integrità; di Notte silenzia tracker e distrazioni fino al mattino.',
+      'Quando apri un link dentro Instagram, TikTok, X o LinkedIn, il loro browser interno inietta script che tracciano tap e pagine lette: NextShield blocca gli endpoint di iniezione WebView per singola app e ti guida ad aprire sempre in Chrome/Brave.',
     highlights: [
-      '4 profili automatici in 1 tap o attivati dal contesto (Wi-Fi di casa, Wi-Fi aperto, orario, app)',
-      'Gestione trasparente di hotel/aeroporti/treni con pausa mirata 90s che si richiude da sola',
-      'Zero attrito quotidiano: lo imposti una volta e NextShield fa la scelta giusta al posto tuo'
+      'Contatore giornaliero degli script in-app neutralizzati nei WebView di Instagram, TikTok, X e LinkedIn',
+      'Switch separati per ogni browser interno social senza compromettere feed o messaggi diretti',
+      'Checklist rapida ColorOS 16 per forzare l’apertura dei link nel browser esterno predefinito'
     ],
-    url: idea02AutopilotContextImg,
+    url: idea02InAppBrowserImg,
     implemented: false
   },
   {
     id: 'idea03',
     code: '03',
-    name: 'Scudo Pixel Email & Appunti ("Zero-Tracking Guardian")',
-    styleTag: 'Stop pixel spia 1×1 nelle email · Pulizia link copiati · Anti-Phishing istantaneo',
+    name: 'Checkout Pulito & Anti-Skimmer (Anti Session-Replay)',
+    styleTag: 'Hotjar · Clarity · FullStory · LogRocket · Magecart · Whitelist 3DS/PayPal',
     summary:
-      'Estende la privacy oltre le app e il browser: blocca a livello DNS i pixel invisibili 1×1 usati da newsletter ed email (Mailtrack, HubSpot, SendGrid) per sapere quando e da dove le apri, e rimuove automaticamente parametri traccianti (utm, fbclid, igsh) con controllo anti-phishing sui link copiati.',
+      'Molti e-commerce caricano registratori di schermo (Hotjar, Microsoft Clarity, FullStory, Mouseflow) o script terze parti vulnerabili a skimming mentre inserisci carta e indirizzo: questo scudo li blocca proteggendo i gateway Nexi, Stripe e PayPal.',
     highlights: [
-      'Blocco invisibile dei tracker di apertura email (ora, dispositivo e città mai più esposti)',
-      'Pulizia automatica + verifica Anti-Phishing NRD prima che un link esca dagli appunti',
-      'Riepilogo chiaro di pixel neutralizzati e parametri rimossi senza rallentare Gmail/Outlook'
+      'Blocca i 6 principali motori di session-replay (Hotjar, Clarity, FullStory, LogRocket, Mouseflow, Smartlook)',
+      'Feed dedicato Anti-Skimmer Magecart contro script malevoli nei moduli checkout',
+      'Whitelist automatica pagamenti 3DS (Nexi, Stripe, PayPal) per completare sempre gli acquisti'
     ],
-    url: idea03EmailClipboardImg,
-    implemented: true
+    url: idea03CheckoutShieldImg,
+    implemented: false
   },
   {
     id: 'idea04',
     code: '04',
-    name: 'Modalità «Zero-Truffe» & Clone QR Cifrato (Famiglia)',
-    styleTag: 'Configura un altro telefono in 10s · AES-256 offline · UI 1-tasto per genitori',
+    name: 'Hotspot 5G Pulito (Risparmio Giga & Telemetria PC/Tablet)',
+    styleTag: 'Protezione tethering · Blocco telemetria Windows/macOS · Contatore MB 5G risparmiati',
     summary:
-      'Porta la tua configurazione perfetta su un altro smartphone in 10 secondi senza cloud né account: genera un QR cifrato localmente (AES-256) con liste, banche fidate e scudo Anti-Phishing, e attiva la Modalità Semplice «Zero-Truffe» pensata per genitori o familiari (un solo grande scudo verde, impostazioni protette).',
+      'Quando usi l’Hotspot del OnePlus 15 per collegare laptop o tablet, Windows e macOS bruciano Giga in telemetria e aggiornamenti silenziosi: attiva il profilo Hotspot Pulito per filtrare annunci, tracker e ping OS risparmiando dati 5G.',
     highlights: [
-      'Clonazione istantanea via QR offline cifrato: zero server esterni, zero registrazioni',
-      'Modalità Semplice «Zero-Truffe» con 1 solo pulsante e difesa massima contro truffe SMS/WhatsApp',
-      'Preset pronti Famiglia: Genitori (Anti-Truffa), Bambini (SafeSearch & no-adult) e Standard'
+      'Stima in tempo reale dei MB 5G risparmiati e dei dispositivi collegati (Laptop, Tablet, Ospiti)',
+      'Switch dedicati per telemetria Windows/macOS, annunci hotspot e download background',
+      'Profilo rapido «Modalità Risparmio Giga» pensato per viaggi e connessioni mobili a consumo'
     ],
-    url: idea04FamilyQrZeroScamImg,
-    implemented: true
+    url: idea04HotspotGigaImg,
+    implemented: false
   },
   {
     id: 'idea05',
     code: '05',
-    name: 'Raggi X Privacy App & Attività Schermo Spento',
-    styleTag: 'Voto Privacy A+–F · Ping notturni 00:00–06:00 · Controllo Scudo / Wi-Fi / Offline',
+    name: 'Scudo Smart TV & IoT via Pi-hole LAN (Salotto)',
+    styleTag: 'Samsung Tizen ACR · LG WebOS · Android/Google TV · Prese Smart IoT · Pi-hole v6',
     summary:
-      'Trasforma dati tecnici incomprensibili in trasparenza immediata: mostra quali app trasmettono dati di notte mentre dormi (00:00–06:00), assegna un voto privacy chiaro da A+ a F per ogni app e ti permette in un tap di metterla in «Scudo», «Solo Wi-Fi» o «Offline Totale» (perfetto per giochi pieni di pubblicità).',
+      'Usa la connessione al tuo Pi-hole v6 domestico per schermare anche il salotto: blocca in 1 tap lo spionaggio ACR (riconoscimento contenuti a schermo) di Smart TV Samsung/LG/Google TV e la telemetria delle prese smart IoT.',
     highlights: [
-      'Timeline notturna «Attività a Schermo Spento» per scoprire subito le app che spiano in background',
-      'Voto Privacy A+–F leggibile da chiunque con numero di tracker e ping notturni bloccati',
-      'Selettore rapido a 3 stati per singola app: Scudo DNS, Solo Wi-Fi (risparmio 5G) o Offline Totale'
+      'Preset pronti per marca: Samsung Tizen ACR, LG WebOS, Android/Google TV Ads e IoT Extra-UE',
+      'Contatore dedicato dei ping TV/IoT bloccati sulla rete LAN di casa tramite Pi-hole v6',
+      'Pulsante «Applica Regole al Gruppo Salotto» per sincronizzare senza toccare il profilo smartphone'
     ],
-    url: idea05AppPrivacyXrayImg,
-    implemented: true
+    url: idea05SmartTvPiHoleImg,
+    implemented: false
   }
 ];
 

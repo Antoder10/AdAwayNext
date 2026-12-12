@@ -38,15 +38,22 @@ import {
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
 import { AntiPhishingShieldCard } from './AntiPhishingShieldCard';
 import { BrokenSiteDebuggerCard } from './BrokenSiteDebuggerCard';
+import { CaptivePortalPassCard } from './CaptivePortalPassCard';
+import { CnameCloakingRadarCard } from './CnameCloakingRadarCard';
+import { CookieAnnoyanceShieldCard } from './CookieAnnoyanceShieldCard';
 import { DnsLeakDiagnosticCard } from './DnsLeakDiagnosticCard';
 import { EmailClipboardGuardianCard } from './EmailClipboardGuardianCard';
+import { QuickUnblock5mCard } from './QuickUnblock5mCard';
 import { SelfHealingCard } from './SelfHealingCard';
+import { SleepGuardCard } from './SleepGuardCard';
 import { TrackerBurstAlertCard } from './TrackerBurstAlertCard';
+import { VideoPrerollShieldCard } from './VideoPrerollShieldCard';
 import type {
   AdAwayConfig,
   AntiPhishingInspectionResult,
   AntiPhishingSettings,
   BatteryOptimizationSettings,
+  CookieShieldModuleId,
   DnsLeakCheckRow,
   DnsProtectionCategoryId,
   EmailClipboardGuardianSettings,
@@ -59,6 +66,7 @@ import type {
   TemporaryAllowDurationMinutes,
   TrackerBurstAlertSettings,
   TrafficLogEntry,
+  VideoShieldModuleId,
   WifiAutomationSettings
 } from '../engine/types';
 
@@ -80,8 +88,12 @@ interface OverviewViewProps {
   onToggleAppBypass: (packageName: string) => void;
   onToggleUltraBatterySaver: () => void;
   onUpdateBatteryOptimization: (patch: Partial<BatteryOptimizationSettings>) => void;
+  onToggleSleepGuard: (enabled: boolean) => void;
+  onToggleSleepGuardDomain: (domain: string) => void;
   onUpdatePrivacyReport: (patch: Partial<PrivacyReportSettings>) => void;
-  onApplyDnsLeakFix: (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => void;
+  onApplyDnsLeakFix: (
+    fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']> | 'enable_doh_canary'
+  ) => void;
   onRerunDnsLeakDiagnostic: () => void;
   onUpdateTrackerBurstAlert: (patch: Partial<TrackerBurstAlertSettings>) => void;
   onMitigateAppBurst: (packageName: string, appName: string) => void;
@@ -101,6 +113,22 @@ interface OverviewViewProps {
   onUpdateEmailGuardian: (patch: Partial<EmailClipboardGuardianSettings>) => void;
   onAnalyzeClipboardUrl: (rawUrl: string) => void;
   onSimulateEmailPixelBlock: () => void;
+  onToggleCnameRadar: (enabled: boolean) => void;
+  onToggleCnameRadarException: (firstPartyHost: string) => void;
+  onSimulateCnameRadarDetection: () => void;
+  onToggleCookieShieldMaster: (enabled: boolean) => void;
+  onToggleCookieBankingSafeMode: (enabled: boolean) => void;
+  onToggleCookieShieldModule: (moduleId: CookieShieldModuleId) => void;
+  onSimulateCookieBannerBlock: () => void;
+  onStartCaptivePortalPass: (presetId: string) => void;
+  onEndCaptivePortalPass: () => void;
+  onChangeCaptivePortalDuration: (seconds: 60 | 90 | 180) => void;
+  onToggleCaptivePortalAutoDetect: (enabled: boolean) => void;
+  onToggleCaptivePortalLanScan: (enabled: boolean) => void;
+  onToggleVideoShieldMaster: (enabled: boolean) => void;
+  onToggleVideoZeroBlackScreen: (enabled: boolean) => void;
+  onToggleVideoShieldModule: (moduleId: VideoShieldModuleId) => void;
+  onSimulateVideoAdBlock: () => void;
   onNotify: (msg: string) => void;
   onNavigateSection: (
     section:
@@ -140,6 +168,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onToggleAppBypass,
   onToggleUltraBatterySaver,
   onUpdateBatteryOptimization,
+  onToggleSleepGuard,
+  onToggleSleepGuardDomain,
   onUpdatePrivacyReport,
   onApplyDnsLeakFix,
   onRerunDnsLeakDiagnostic,
@@ -161,6 +191,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onUpdateEmailGuardian,
   onAnalyzeClipboardUrl,
   onSimulateEmailPixelBlock,
+  onToggleCnameRadar,
+  onToggleCnameRadarException,
+  onSimulateCnameRadarDetection,
+  onToggleCookieShieldMaster,
+  onToggleCookieBankingSafeMode,
+  onToggleCookieShieldModule,
+  onSimulateCookieBannerBlock,
+  onStartCaptivePortalPass,
+  onEndCaptivePortalPass,
+  onChangeCaptivePortalDuration,
+  onToggleCaptivePortalAutoDetect,
+  onToggleCaptivePortalLanScan,
+  onToggleVideoShieldMaster,
+  onToggleVideoZeroBlackScreen,
+  onToggleVideoShieldModule,
+  onSimulateVideoAdBlock,
   onNotify,
   onNavigateSection
 }) => {
@@ -594,8 +640,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         })}
       </div>
 
-      {/* Quick Health Overview Strip (only on Live & Registro tab, jumps cleanly into each area) */}
+      {/* Quick Health Overview Strip + Quick Unblock 5m (only on Live & Registro tab) */}
       {activeSubTab === 'live' && (
+        <>
         <section
           aria-label="Stato rapido moduli NextShield"
           data-testid="overview-quick-hub"
@@ -671,6 +718,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </p>
           </button>
         </section>
+
+        <QuickUnblock5mCard
+          config={config}
+          logs={logs}
+          onUnblock5m={(domain) => onAddTemporaryAllow(domain, 5)}
+          onRevokeUnblock={onRemoveTemporaryAllow}
+        />
+
+        <CaptivePortalPassCard
+          config={config}
+          onStartPass={onStartCaptivePortalPass}
+          onEndPass={onEndCaptivePortalPass}
+          onChangeDuration={onChangeCaptivePortalDuration}
+          onToggleAutoDetect={onToggleCaptivePortalAutoDetect}
+          onToggleLanScanShield={onToggleCaptivePortalLanScan}
+        />
+        </>
       )}
 
       {/* TAB: STATISTICHE & PRIVACY (Part 1: Statistiche + App più rumorose) */}
@@ -1336,6 +1400,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         onRerunDiagnostic={onRerunDnsLeakDiagnostic}
       />
 
+      {/* Radar CNAME Cloaking (Smaschera Tracker Nascosti) */}
+      <CnameCloakingRadarCard
+        config={config}
+        onToggleRadar={onToggleCnameRadar}
+        onToggleException={onToggleCnameRadarException}
+        onSimulateDetection={onSimulateCnameRadarDetection}
+      />
+
+      {/* Wave 4 Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker) */}
+      <CookieAnnoyanceShieldCard
+        config={config}
+        onToggleMaster={onToggleCookieShieldMaster}
+        onToggleBankingSafeMode={onToggleCookieBankingSafeMode}
+        onToggleModule={onToggleCookieShieldModule}
+        onSimulateBlock={onSimulateCookieBannerBlock}
+      />
+
+      {/* Wave 4 Proposta 04: Scudo Video & Pre-Roll Web (Zero Schermo Nero) */}
+      <VideoPrerollShieldCard
+        config={config}
+        onToggleMaster={onToggleVideoShieldMaster}
+        onToggleZeroBlackScreenGuard={onToggleVideoZeroBlackScreen}
+        onToggleModule={onToggleVideoShieldModule}
+        onSimulateBlock={onSimulateVideoAdBlock}
+      />
+
       {/* Diagnostica "Sito Rotto?" & Diff DNS 15s */}
       <BrokenSiteDebuggerCard
         config={config}
@@ -1347,9 +1437,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </>
       )}
 
-      {/* TAB: BATTERIA & LOOP (Monitor Batteria + Tracker Burst Alert + Watchdog ColorOS) */}
+      {/* TAB: BATTERIA & LOOP (Sleep-Guard + Monitor Batteria + Tracker Burst Alert + Watchdog ColorOS) */}
       {activeSubTab === 'battery' && (
         <>
+      <SleepGuardCard
+        config={config}
+        onToggleSleepGuard={onToggleSleepGuard}
+        onToggleVampireDomain={onToggleSleepGuardDomain}
+      />
+
       {/* Idea 03: Monitor Batteria & Modalità Ultra-Risparmio */}
       <section
         aria-label="Monitor Batteria e Modalità Ultra-Risparmio"

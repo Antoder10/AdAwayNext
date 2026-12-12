@@ -481,6 +481,13 @@ test('DnsPacketEngine forwards DNS to Home Wi-Fi LAN / Pi-hole DNS instead of Do
   assert.ok(dnsKt.content.includes('private fun discoverHomeWifiDnsServers(): List<InetAddress>'));
   assert.ok(dnsKt.content.includes('NetworkCapabilities.TRANSPORT_WIFI'));
   assert.ok(dnsKt.content.includes('PiHoleSyncManager.loadConfig(ctx).baseUrl'));
+
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  assert.ok(vpnKt, 'AdAwayVpnService.kt must be generated');
+  assert.ok(vpnKt.content.includes('private fun suspendTunnelForHomeWifi()'));
+  assert.ok(vpnKt.content.includes('private fun resumeTunnelIfNeeded()'));
+  assert.ok(vpnKt.content.includes('private fun startHomeWifiStateObserver()'));
+  assert.ok(vpnKt.content.includes('NetworkCapabilities.NET_CAPABILITY_NOT_VPN'));
 });
 
 test('all generated Kotlin files contain zero illegal control characters and no missing Compose/Android imports', () => {
@@ -494,7 +501,12 @@ test('all generated Kotlin files contain zero illegal control characters and no 
     ['NetworkCapabilities.', 'import android.net.NetworkCapabilities'],
     ['Inet4Address', 'import java.net.Inet4Address'],
     ['URI(', 'import java.net.URI'],
-    ['PiHoleSyncManager.', 'import com.nextshield.adblock.hosts.PiHoleSyncManager']
+    ['PiHoleSyncManager.', 'import com.nextshield.adblock.hosts.PiHoleSyncManager'],
+    ['Settings.ACTION_WIRELESS_SETTINGS', 'import android.provider.Settings'],
+    ['Inet6Address', 'import java.net.Inet6Address'],
+    ['PiHoleRecentQuery', 'import com.nextshield.adblock.hosts.PiHoleRecentQuery'],
+    ['PiHoleGroupItem', 'import com.nextshield.adblock.hosts.PiHoleGroupItem'],
+    ['LiveAntiSevenAuditReport', 'import com.nextshield.adblock.hosts.LiveAntiSevenAuditReport']
   ];
 
   for (const file of files) {
@@ -516,6 +528,114 @@ test('all generated Kotlin files contain zero illegal control characters and no 
     }
   }
 });
+
+test('generated Kotlin project includes Upgrades 1-3: Pi-hole v6 Companion + WireGuard-Aware, Live Anti-7% Audit, and Pro DNS Engine', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  // Upgrade 1: Pi-hole v6 live queries + 1-tap allow/deny + WireGuard-aware companion
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  assert.ok(piHoleKt?.content.includes('data class PiHoleRecentQuery('));
+  assert.ok(piHoleKt?.content.includes('suspend fun probePiHoleReachable('));
+  assert.ok(piHoleKt?.content.includes('suspend fun fetchRecentQueries('));
+  assert.ok(piHoleKt?.content.includes('/api/queries?length='));
+  assert.ok(piHoleKt?.content.includes('suspend fun quickSetDomainRule('));
+
+  const coexistKt = files.find((f) => f.path.endsWith('VpnCoexistenceManager.kt'));
+  assert.ok(coexistKt?.content.includes('fun onLocalVpnRevoked('));
+  assert.ok(coexistKt?.content.includes('PiHoleSyncManager.probePiHoleReachable('));
+  assert.ok(coexistKt?.content.includes('ProtectionStateStore.setPiHoleCompanionState('));
+
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  assert.ok(vpnKt?.content.includes('VpnCoexistenceManager.onLocalVpnRevoked(applicationContext)'));
+
+  // Upgrade 2: Live Anti-7% Diagnostic Audit
+  const leakKt = files.find((f) => f.path.endsWith('DnsLeakDiagnostics.kt'));
+  assert.ok(leakKt?.content.includes('data class LiveAntiSevenAuditReport('));
+  assert.ok(leakKt?.content.includes('suspend fun runLiveAntiSevenAudit('));
+  assert.ok(leakKt?.content.includes('InetAddress.getAllByName(domain)'));
+  assert.ok(leakKt?.content.includes('use-application-dns.net'));
+
+  // Upgrade 3: Pro DNS Engine (DoH canary NXDOMAIN, HTTPS/SVCB QUIC, deep CNAME, safe Adblock parser)
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('DOH_CANARY_DOMAINS'));
+  assert.ok(dnsKt?.content.includes('QTYPE_HTTPS = 65'));
+  assert.ok(dnsKt?.content.includes('QTYPE_SVCB = 64'));
+  assert.ok(dnsKt?.content.includes('EmailPixelGuardian.matchSpyPixel(target)'));
+
+  const importKt = files.find((f) => f.path.endsWith('HostsImportManager.kt'));
+  assert.ok(importKt?.content.includes('line.contains("##")'));
+  assert.ok(importKt?.content.includes('mods.contains("third-party")'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('DnsLeakDiagnostics.runLiveAntiSevenAudit('));
+  assert.ok(mainKt?.content.includes('PiHoleSyncManager.fetchRecentQueries('));
+  assert.ok(mainKt?.content.includes('PiHoleSyncManager.quickSetDomainRule('));
+});
+
+test('generated Kotlin project includes Wave 2 proposals 02 (Sblocco Lampo 5m), 04 (Sleep-Guard), and 05 (Pi-hole v6 Groups)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  // Proposal 04: Sleep-Guard screen-off tracking in ProtectionStateStore.kt
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('val sleepGuardEnabled: Boolean'));
+  assert.ok(stateKt?.content.includes('val screenOffBlockedCount: Long'));
+  assert.ok(stateKt?.content.includes('fun setSleepGuardEnabled(enabled: Boolean)'));
+
+  // Proposal 05: Pi-hole v6 /api/groups & group-scoped rules in PiHoleSyncManager.kt
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  assert.ok(piHoleKt?.content.includes('data class PiHoleGroupItem('));
+  assert.ok(piHoleKt?.content.includes('suspend fun fetchGroups('));
+  assert.ok(piHoleKt?.content.includes('/api/groups'));
+  assert.ok(piHoleKt?.content.includes('fun loadTargetGroupId('));
+  assert.ok(piHoleKt?.content.includes('put("groups", JSONArray().put(resolvedGroupId))'));
+
+  // Proposals 02, 04, 05 wired into MainActivity.kt UI
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('Sblocco Lampo «5 Minuti»'));
+  assert.ok(mainKt?.content.includes('HostsRepository.addTemporaryAllow(blockedDom, 5)'));
+  assert.ok(mainKt?.content.includes('Sleep-Guard (Schermo Spento)'));
+  assert.ok(mainKt?.content.includes('PiHoleSyncManager.fetchGroups('));
+  assert.ok(mainKt?.content.includes('PiHoleSyncManager.saveTargetGroupId('));
+});
+
+test('generated Kotlin project includes Wave 3 proposal 05 (Radar CNAME Cloaking)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('data class CnameCloakingEvent('));
+  assert.ok(stateKt?.content.includes('val recentCnameEvents: List<CnameCloakingEvent>'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('hops = cnameTargets.size.coerceAtLeast(1)'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('Radar CNAME Cloaking'));
+  assert.ok(mainKt?.content.includes('HostsRepository.addCustomRule(ev.firstPartyHost, allow = true)'));
+});
+
+test('generated Kotlin project includes Wave 4 proposals 01–04 (Cookie CMP, Cross-App Brokers, Captive Portal 90s, Video Pre-Roll)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('fun recordCookieBannerBlocked()'));
+  assert.ok(stateKt?.content.includes('fun recordCrossAppBrokerBlocked()'));
+  assert.ok(stateKt?.content.includes('fun startCaptivePortalPass('));
+  assert.ok(stateKt?.content.includes('fun recordVideoAdBlocked()'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('ProtectionStateStore.isCaptivePortalPassActive()'));
+  assert.ok(dnsKt?.content.includes('cookielaw.org'));
+  assert.ok(dnsKt?.content.includes('appsflyer.com'));
+  assert.ok(dnsKt?.content.includes('teads.tv'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('Scudo Banner Cookie & Popup (CMP)'));
+  assert.ok(mainKt?.content.includes('Scudo Cross-App & Broker ID'));
+  assert.ok(mainKt?.content.includes('Pass Captive Portal 90s (Treni · Hotel)'));
+  assert.ok(mainKt?.content.includes('Scudo Video & Pre-Roll (Zero Schermo Nero)'));
+});
+
+
 
 
 

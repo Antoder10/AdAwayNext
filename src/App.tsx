@@ -52,6 +52,28 @@ import {
   EMAIL_SPY_PIXEL_PROVIDERS,
   type PortableFamilyProfile
 } from './engine/nextLevelShieldEngine';
+import {
+  applyQuickPiHoleCompanionDecision,
+  parsePiHoleV6QueriesPayload
+} from './engine/shieldProEngine';
+import {
+  toggleSleepGuardDomain,
+  upsertPiHoleGroupRule
+} from './engine/wave2FeaturesEngine';
+import {
+  simulateCnameCloakingProbe,
+  toggleCnameRadarException
+} from './engine/cnameRadarEngine';
+import {
+  endCaptivePortalPass,
+  severAllCrossAppBrokers,
+  simulateCookieBannerBlock,
+  simulateVideoAdBlock,
+  startCaptivePortalPass,
+  toggleCookieShieldModule,
+  toggleCrossAppBroker,
+  toggleVideoShieldModule
+} from './engine/wave4ShieldsEngine';
 import type {
   AdAwayConfig,
   AntiPhishingInspectionResult,
@@ -61,25 +83,32 @@ import type {
   BatteryOptimizationSettings,
   ColorOsSettings,
   ColorOsTelemetrySettings,
+  CookieShieldModuleId,
   CosmeticFilterSettings,
+  CrossAppBrokerId,
   DnsBlockResponse,
   DnsLeakCheckRow,
   EmailClipboardGuardianSettings,
   EngineMode,
+  ExternalVpnAppId,
   FamilyPresetId,
   FamilyQrSettings,
   LinkCleanerSettings,
   ListOptimizationSettings,
   NewAppSentinelSettings,
+  PiHoleCompanionSettings,
   PiHoleRemoteMaintenanceAction,
   PiHoleRemotePauseMinutes,
   PiHoleSyncSettings,
   PrivacyReportSettings,
+  ProDnsEngineSettings,
+  SimulatedNetworkType,
   TemporaryAllowDurationMinutes,
   TrackerBurstAlertSettings,
   TrafficLogEntry,
   UpstreamBenchmarkSettings,
   UpstreamDnsId,
+  VideoShieldModuleId,
   VpnCoexistenceSettings,
   WifiAutomationSettings
 } from './engine/types';
@@ -233,6 +262,84 @@ function loadInitialConfig(): AdAwayConfig {
           ...DEFAULT_CONFIG.appPrivacyXray.perAppFirewall,
           ...(parsed.appPrivacyXray?.perAppFirewall ?? {})
         }
+      },
+      piHoleCompanion: {
+        ...DEFAULT_CONFIG.piHoleCompanion,
+        ...(parsed.piHoleCompanion ?? {}),
+        recentQueries: Array.isArray(parsed.piHoleCompanion?.recentQueries)
+          ? parsed.piHoleCompanion.recentQueries
+          : DEFAULT_CONFIG.piHoleCompanion.recentQueries
+      },
+      proDnsEngine: {
+        ...DEFAULT_CONFIG.proDnsEngine,
+        ...(parsed.proDnsEngine ?? {})
+      },
+      quickUnblock: {
+        ...DEFAULT_CONFIG.quickUnblock,
+        ...(parsed.quickUnblock ?? {}),
+        recentBlockedDomains: Array.isArray(parsed.quickUnblock?.recentBlockedDomains)
+          ? parsed.quickUnblock.recentBlockedDomains
+          : DEFAULT_CONFIG.quickUnblock.recentBlockedDomains
+      },
+      sleepGuard: {
+        ...DEFAULT_CONFIG.sleepGuard,
+        ...(parsed.sleepGuard ?? {}),
+        vampireDomains: Array.isArray(parsed.sleepGuard?.vampireDomains)
+          ? parsed.sleepGuard.vampireDomains
+          : DEFAULT_CONFIG.sleepGuard.vampireDomains
+      },
+      piHoleGroups: {
+        ...DEFAULT_CONFIG.piHoleGroups,
+        ...(parsed.piHoleGroups ?? {}),
+        groups: Array.isArray(parsed.piHoleGroups?.groups)
+          ? parsed.piHoleGroups.groups
+          : DEFAULT_CONFIG.piHoleGroups.groups,
+        groupRules: Array.isArray(parsed.piHoleGroups?.groupRules)
+          ? parsed.piHoleGroups.groupRules
+          : DEFAULT_CONFIG.piHoleGroups.groupRules
+      },
+      cnameRadar: {
+        ...DEFAULT_CONFIG.cnameRadar,
+        ...(parsed.cnameRadar ?? {}),
+        detections: Array.isArray(parsed.cnameRadar?.detections)
+          ? parsed.cnameRadar.detections
+          : DEFAULT_CONFIG.cnameRadar.detections
+      },
+      cookieAnnoyanceShield: {
+        ...DEFAULT_CONFIG.cookieAnnoyanceShield,
+        ...(parsed.cookieAnnoyanceShield ?? {}),
+        protectedBankingHosts: Array.isArray(parsed.cookieAnnoyanceShield?.protectedBankingHosts)
+          ? parsed.cookieAnnoyanceShield.protectedBankingHosts
+          : DEFAULT_CONFIG.cookieAnnoyanceShield.protectedBankingHosts,
+        modules: Array.isArray(parsed.cookieAnnoyanceShield?.modules)
+          ? parsed.cookieAnnoyanceShield.modules
+          : DEFAULT_CONFIG.cookieAnnoyanceShield.modules
+      },
+      crossAppBrokerShield: {
+        ...DEFAULT_CONFIG.crossAppBrokerShield,
+        ...(parsed.crossAppBrokerShield ?? {}),
+        brokers: Array.isArray(parsed.crossAppBrokerShield?.brokers)
+          ? parsed.crossAppBrokerShield.brokers
+          : DEFAULT_CONFIG.crossAppBrokerShield.brokers
+      },
+      captivePortalPass: {
+        ...DEFAULT_CONFIG.captivePortalPass,
+        ...(parsed.captivePortalPass ?? {}),
+        activePass:
+          parsed.captivePortalPass?.activePass &&
+          parsed.captivePortalPass.activePass.expiresAtMs > Date.now()
+            ? parsed.captivePortalPass.activePass
+            : null
+      },
+      videoPrerollShield: {
+        ...DEFAULT_CONFIG.videoPrerollShield,
+        ...(parsed.videoPrerollShield ?? {}),
+        protectedStreamCdns: Array.isArray(parsed.videoPrerollShield?.protectedStreamCdns)
+          ? parsed.videoPrerollShield.protectedStreamCdns
+          : DEFAULT_CONFIG.videoPrerollShield.protectedStreamCdns,
+        modules: Array.isArray(parsed.videoPrerollShield?.modules)
+          ? parsed.videoPrerollShield.modules
+          : DEFAULT_CONFIG.videoPrerollShield.modules
       }
     };
   } catch {
@@ -276,13 +383,16 @@ function triggerFileDownload(blob: Blob, filename: string): void {
 
 export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
-  const [activeNav, setActiveNav] = useState<NavSection>('overview');
-  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
+  const [activeNav, setActiveNav] = useState<NavSection>('mockup');
+  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('mockup');
   const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const sentinelSimCursorRef = useRef<number>(0);
   const phishingSimCursorRef = useRef<number>(0);
   const emailPixelCursorRef = useRef<number>(0);
+  const cnameRadarSimCursorRef = useRef<number>(0);
+  const cookieSimCursorRef = useRef<number>(0);
+  const videoSimCursorRef = useRef<number>(0);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
   const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('xray');
@@ -523,11 +633,13 @@ export default function App() {
       ]
     }));
     const label =
-      durationMinutes === 15
-        ? '15 minuti'
-        : durationMinutes === 60
-          ? '1 ora'
-          : '4 ore';
+      durationMinutes === 5
+        ? '5 minuti'
+        : durationMinutes === 15
+          ? '15 minuti'
+          : durationMinutes === 60
+            ? '1 ora'
+            : '4 ore';
     showToast(`${clean} consentito temporaneamente per ${label}.`);
   };
 
@@ -990,7 +1102,9 @@ export default function App() {
     showToast('Nuova app rilevata da Sentinel 24h: monitoraggio primo avvio avviato.');
   };
 
-  const handleApplyDnsLeakFix = (fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']>) => {
+  const handleApplyDnsLeakFix = (
+    fixActionId: NonNullable<DnsLeakCheckRow['fixActionId']> | 'enable_doh_canary'
+  ) => {
     const nowTime = new Date().toTimeString().slice(0, 8);
     if (fixActionId === 'enable_protection') {
       updateConfigAndLogs((prev) => ({
@@ -1003,6 +1117,7 @@ export default function App() {
       setConfig((prev) => ({
         ...prev,
         colorOs: { ...prev.colorOs, ipv6DualStack: true },
+        proDnsEngine: { ...prev.proDnsEngine, fullIpv6Capture: true },
         dnsLeakDiagnostic: { ...prev.dnsLeakDiagnostic, lastRunAt: nowTime }
       }));
       showToast('Dual-Stack IPv6 (::/0) attivato: fuga DNS 5G chiusa.');
@@ -1021,13 +1136,21 @@ export default function App() {
       setConfig((prev) => ({
         ...prev,
         colorOs: { ...prev.colorOs, blockQuicHttp3Ads: true },
+        proDnsEngine: { ...prev.proDnsEngine, stripHttpsSvcbQuic: true },
         dnsLeakDiagnostic: {
           ...prev.dnsLeakDiagnostic,
           blockWebRtcCarrierDns: true,
           lastRunAt: nowTime
         }
       }));
-      showToast('Blocco QUIC UDP 443 e DNS Operatore attivati.');
+      showToast('Blocco QUIC UDP 443 e record HTTPS/SVCB attivati.');
+    } else if (fixActionId === 'enable_doh_canary') {
+      setConfig((prev) => ({
+        ...prev,
+        proDnsEngine: { ...prev.proDnsEngine, blockDohCanaries: true },
+        dnsLeakDiagnostic: { ...prev.dnsLeakDiagnostic, lastRunAt: nowTime }
+      }));
+      showToast('Blocco Canary DoH (NXDOMAIN) attivato: i browser non aggirano più NextShield.');
     }
   };
 
@@ -1474,6 +1597,441 @@ export default function App() {
     );
   };
 
+  // --- Upgrade 1: Pi-hole v6 Companion & WireGuard-Aware ---
+  const handleUpdatePiHoleCompanion = (patch: Partial<PiHoleCompanionSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      piHoleCompanion: {
+        ...prev.piHoleCompanion,
+        ...patch
+      }
+    }));
+  };
+
+  const handleSelectCompanionScenario = (
+    network: SimulatedNetworkType,
+    externalVpn: ExternalVpnAppId
+  ) => {
+    setConfig((prev) => ({
+      ...prev,
+      wifiAutomation: {
+        ...prev.wifiAutomation,
+        simulatedNetwork: network
+      },
+      vpnCoexistence: {
+        ...prev.vpnCoexistence,
+        simulatedExternalVpn: externalVpn
+      }
+    }));
+    const label =
+      externalVpn === 'wireguard'
+        ? '5G + WireGuard Casa (Modalità Companion Pi-hole)'
+        : network === 'home_wifi'
+          ? 'Wi-Fi Casa (Pi-hole LAN attivo)'
+          : '5G Autonomo (NextShield VPN Locale)';
+    showToast(`Contesto rete aggiornato: ${label}.`);
+  };
+
+  const handleQuickPiHoleCompanionDecision = (domain: string, allow: boolean) => {
+    const clean = normalizeDomain(domain);
+    if (!clean) return;
+    const today = new Date().toISOString().slice(0, 10);
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      whitelist: allow
+        ? prev.whitelist.some((r) => normalizeDomain(r.host) === clean)
+          ? prev.whitelist
+          : [
+              { id: `wl-comp-${Date.now()}`, host: clean, note: 'Pi-hole Companion 1-tap', addedAt: today },
+              ...prev.whitelist
+            ]
+        : prev.whitelist.filter((r) => normalizeDomain(r.host) !== clean),
+      blacklist: !allow
+        ? prev.blacklist.some((r) => normalizeDomain(r.host) === clean)
+          ? prev.blacklist
+          : [
+              { id: `bl-comp-${Date.now()}`, host: clean, note: 'Pi-hole Companion 1-tap', addedAt: today },
+              ...prev.blacklist
+            ]
+        : prev.blacklist.filter((r) => normalizeDomain(r.host) !== clean),
+      piHoleCompanion: {
+        ...prev.piHoleCompanion,
+        recentQueries: applyQuickPiHoleCompanionDecision(
+          prev.piHoleCompanion.recentQueries,
+          clean,
+          allow
+        )
+      },
+      piHoleSync: {
+        ...prev.piHoleSync,
+        pendingOutboundChanges: queuePiHoleOutboundChange(
+          prev.piHoleSync.pendingOutboundChanges,
+          clean,
+          allow ? 'allow' : 'deny',
+          'phone_log'
+        )
+      },
+      piHoleGroups: {
+        ...prev.piHoleGroups,
+        groupRules: upsertPiHoleGroupRule(
+          prev.piHoleGroups.groupRules,
+          clean,
+          allow ? 'allow' : 'deny',
+          prev.piHoleGroups.selectedGroupId
+        )
+      }
+    }));
+    const activeGroup = config.piHoleGroups.groups.find(
+      (g) => g.id === config.piHoleGroups.selectedGroupId
+    );
+    showToast(
+      allow
+        ? `${clean} aggiunto in Allowlist Pi-hole v6 · Gruppo ${activeGroup?.name ?? 'ID ' + config.piHoleGroups.selectedGroupId}.`
+        : `${clean} bloccato in Denylist Pi-hole v6 · Gruppo ${activeGroup?.name ?? 'ID ' + config.piHoleGroups.selectedGroupId}.`
+    );
+  };
+
+  const handleRefreshPiHoleCompanionQueries = () => {
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const simulatedPayload = {
+      queries: [
+        {
+          id: nowEpoch,
+          time: nowEpoch - 4,
+          domain: 'adservice.google.com',
+          client: { ip: '10.10.2.3' },
+          status: 'GRAVITY',
+          type: 'HTTPS'
+        },
+        {
+          id: nowEpoch - 1,
+          time: nowEpoch - 18,
+          domain: 'app-measurement.com',
+          client: { ip: '10.10.2.3' },
+          status: 'GRAVITY',
+          type: 'A'
+        },
+        {
+          id: nowEpoch - 2,
+          time: nowEpoch - 35,
+          domain: 'metrics.corriere.it',
+          client: { ip: '10.10.2.3' },
+          status: 'GRAVITY_CNAME',
+          type: 'A'
+        },
+        {
+          id: nowEpoch - 3,
+          time: nowEpoch - 51,
+          domain: 'adx.ads.oppomobile.com',
+          client: { ip: '10.10.2.3' },
+          status: 'DENYLIST',
+          type: 'AAAA'
+        },
+        {
+          id: nowEpoch - 4,
+          time: nowEpoch - 72,
+          domain: 'api.github.com',
+          client: { ip: '10.10.2.3' },
+          status: 'FORWARDED',
+          type: 'A'
+        }
+      ]
+    };
+    const parsed = parsePiHoleV6QueriesPayload(JSON.stringify(simulatedPayload));
+    const stamp = new Date().toTimeString().slice(0, 8);
+    setConfig((prev) => ({
+      ...prev,
+      piHoleCompanion: {
+        ...prev.piHoleCompanion,
+        lastQueryFetchAt: stamp,
+        recentQueries: parsed
+      }
+    }));
+    showToast(`Feed Pi-hole v6 /api/queries aggiornato (${parsed.length} query · ${stamp}).`);
+  };
+
+  // --- Upgrade 3: Motore DNS Android Pro ---
+  const handleUpdateProDns = (patch: Partial<ProDnsEngineSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      proDnsEngine: {
+        ...prev.proDnsEngine,
+        ...patch
+      },
+      colorOs: {
+        ...prev.colorOs,
+        ...(typeof patch.fullIpv6Capture === 'boolean'
+          ? { ipv6DualStack: patch.fullIpv6Capture }
+          : {}),
+        ...(typeof patch.stripHttpsSvcbQuic === 'boolean'
+          ? { blockQuicHttp3Ads: patch.stripHttpsSvcbQuic }
+          : {})
+      }
+    }));
+  };
+
+  // --- Wave 2: Proposta 04 (Sleep-Guard Schermo Spento) ---
+  const handleToggleSleepGuard = (enabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      sleepGuard: {
+        ...prev.sleepGuard,
+        enabled
+      }
+    }));
+    showToast(
+      enabled
+        ? 'Sleep-Guard attivo: monitoraggio e blocco tracker a schermo spento abilitato.'
+        : 'Sleep-Guard messo in pausa.'
+    );
+  };
+
+  const handleToggleSleepGuardDomain = (domain: string) => {
+    const target = config.sleepGuard.vampireDomains.find(
+      (v) => normalizeDomain(v.domain) === normalizeDomain(domain)
+    );
+    const willBlock = target ? !target.blockedInStandby : true;
+    updateConfigAndLogs((prev) => toggleSleepGuardDomain(prev, domain));
+    showToast(
+      willBlock
+        ? `${domain} silenziato in standby 5G (Schermo Spento).`
+        : `${domain} rimosso dal blocco Sleep-Guard.`
+    );
+  };
+
+  // --- Wave 2: Proposta 05 (Sync Intelligente Gruppi Pi-hole v6) ---
+  const handleSelectPiHoleGroup = (groupId: number) => {
+    const found = config.piHoleGroups.groups.find((g) => g.id === groupId);
+    setConfig((prev) => ({
+      ...prev,
+      piHoleGroups: {
+        ...prev.piHoleGroups,
+        selectedGroupId: groupId
+      }
+    }));
+    if (found) {
+      showToast(
+        found.protectedLan
+          ? `Gruppo Pi-hole impostato su «${found.name}» (ID ${groupId} · attenzione: gruppo LAN protetto).`
+          : `Gruppo target Pi-hole v6 impostato su «${found.name}» (ID ${groupId} · Smart TV e IoT isolati).`
+      );
+    }
+  };
+
+  const handleTogglePiHoleGroupAutoSync = (enabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      piHoleGroups: {
+        ...prev.piHoleGroups,
+        autoSyncOnHomeOrWireguard: enabled
+      }
+    }));
+    showToast(
+      enabled
+        ? 'Sync silenziosa gruppi Pi-hole attivata su Wi-Fi Casa e WireGuard.'
+        : 'Sync gruppi Pi-hole impostata su manuale.'
+    );
+  };
+
+  const handleSyncPiHoleGroupNow = () => {
+    const nowStamp = new Date().toTimeString().slice(0, 5);
+    const groupId = config.piHoleGroups.selectedGroupId;
+    const found = config.piHoleGroups.groups.find((g) => g.id === groupId);
+    const pending = config.piHoleSync.pendingOutboundChanges;
+
+    setConfig((prev) => {
+      let nextRules = prev.piHoleGroups.groupRules;
+      for (const change of prev.piHoleSync.pendingOutboundChanges) {
+        nextRules = upsertPiHoleGroupRule(
+          nextRules,
+          change.host,
+          change.action === 'allow' ? 'allow' : 'deny',
+          prev.piHoleGroups.selectedGroupId,
+          nowStamp
+        );
+      }
+      return {
+        ...prev,
+        piHoleGroups: {
+          ...prev.piHoleGroups,
+          lastGroupSyncAt: `Oggi ${nowStamp}`,
+          groupRules: nextRules
+        }
+      };
+    });
+    showToast(
+      `Gruppo «${found?.name ?? 'ID ' + groupId}» sincronizzato su Pi-hole v6 (groups: [${groupId}] · ${pending.length > 0 ? pending.length + ' nuove regole inviate' : 'allineato'}).`
+    );
+  };
+
+  const handleToggleCnameRadar = (enabled: boolean) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      cnameRadar: {
+        ...prev.cnameRadar,
+        enabled
+      },
+      proDnsEngine: {
+        ...prev.proDnsEngine,
+        deepMultiHopCname: enabled ? true : prev.proDnsEngine.deepMultiHopCname
+      }
+    }));
+    showToast(
+      enabled
+        ? 'Radar CNAME Cloaking attivato: ispezione multi-hop su sottodomini di prima parte attiva.'
+        : 'Radar CNAME Cloaking messo in pausa.'
+    );
+  };
+
+  const handleToggleCnameRadarException = (firstPartyHost: string) => {
+    const clean = normalizeDomain(firstPartyHost);
+    if (!clean) return;
+    const wasAllowed = config.whitelist.some((r) => normalizeDomain(r.host) === clean);
+    updateConfigAndLogs((prev) => toggleCnameRadarException(prev, clean).config);
+    showToast(
+      wasAllowed
+        ? `CNAME ${clean} ri-bloccato dal Radar CNAME Cloaking.`
+        : `Eccezione 1-tap aggiunta: ${clean} consentito nel Radar CNAME.`
+    );
+  };
+
+  const handleSimulateCnameRadarDetection = () => {
+    const cursor = cnameRadarSimCursorRef.current;
+    cnameRadarSimCursorRef.current += 1;
+    const nowLabel = new Date().toTimeString().slice(0, 5);
+    const preview = simulateCnameCloakingProbe(config, cursor, nowLabel);
+    setConfig((prev) => simulateCnameCloakingProbe(prev, cursor, nowLabel).config);
+    showToast(
+      `CNAME Cloaking smascherato: ${preview.detected.firstPartyHost} → ${preview.detected.hiddenTracker} (${preview.detected.trackerVendor}).`
+    );
+  };
+
+  // Wave 4 Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker)
+  const handleToggleCookieShieldMaster = (enabled: boolean) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      cookieAnnoyanceShield: { ...prev.cookieAnnoyanceShield, enabled }
+    }));
+    showToast(
+      enabled
+        ? 'Scudo Banner Cookie & Popup attivato (EasyList Cookie + Annoyances).'
+        : 'Scudo Banner Cookie messo in pausa.'
+    );
+  };
+
+  const handleToggleCookieBankingSafeMode = (enabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      cookieAnnoyanceShield: { ...prev.cookieAnnoyanceShield, bankingSafeMode: enabled }
+    }));
+    showToast(
+      enabled
+        ? 'Modalità sicura siti bancari attivata per home banking e 3DS.'
+        : 'Modalità sicura siti bancari disattivata.'
+    );
+  };
+
+  const handleToggleCookieShieldModule = (moduleId: CookieShieldModuleId) => {
+    setConfig((prev) => toggleCookieShieldModule(prev, moduleId));
+  };
+
+  const handleSimulateCookieBannerBlock = () => {
+    const cursor = cookieSimCursorRef.current;
+    cookieSimCursorRef.current += 1;
+    const preview = simulateCookieBannerBlock(config, cursor);
+    setConfig((prev) => simulateCookieBannerBlock(prev, cursor).config);
+    showToast(`Banner CMP bloccato: ${preview.domain} (${preview.moduleLabel}).`);
+  };
+
+  // Wave 4 Proposta 02: Scudo Cross-App & Broker Identità Pubblicitaria
+  const handleToggleCrossAppBroker = (brokerId: CrossAppBrokerId) => {
+    const preview = toggleCrossAppBroker(config, brokerId);
+    updateConfigAndLogs((prev) => toggleCrossAppBroker(prev, brokerId).config);
+    showToast(
+      preview.nowBlocked
+        ? `Broker cross-app ${preview.brokerName} isolato.`
+        : `Broker ${preview.brokerName} temporaneamente consentito.`
+    );
+  };
+
+  const handleSeverAllCrossAppBrokers = () => {
+    updateConfigAndLogs((prev) => severAllCrossAppBrokers(prev));
+    showToast('Tutti i 4 broker identità cross-app recisi in 1 tap (push FCM intatte).');
+  };
+
+  // Wave 4 Proposta 03: Pass Captive Portal 90s (Treni · Hotel · Aeroporti)
+  const handleStartCaptivePortalPass = (presetId: string) => {
+    const now = Date.now();
+    const preview = startCaptivePortalPass(config, presetId, now);
+    setConfig((prev) => startCaptivePortalPass(prev, presetId, now).config);
+    showToast(
+      `Pass Captive Portal (${config.captivePortalPass.defaultDurationSeconds}s) aperto per ${preview.preset.networkName}.`
+    );
+  };
+
+  const handleEndCaptivePortalPass = () => {
+    setConfig((prev) => endCaptivePortalPass(prev));
+    showToast('Login completato: DNS cifrato DoH e blocco tracker riattivati.');
+  };
+
+  const handleChangeCaptivePortalDuration = (defaultDurationSeconds: 60 | 90 | 180) => {
+    setConfig((prev) => ({
+      ...prev,
+      captivePortalPass: { ...prev.captivePortalPass, defaultDurationSeconds }
+    }));
+  };
+
+  const handleToggleCaptivePortalAutoDetect = (autoDetectEnabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      captivePortalPass: { ...prev.captivePortalPass, autoDetectEnabled }
+    }));
+  };
+
+  const handleToggleCaptivePortalLanScan = (blockPublicLanScansAfterLogin: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      captivePortalPass: { ...prev.captivePortalPass, blockPublicLanScansAfterLogin }
+    }));
+  };
+
+  // Wave 4 Proposta 04: Scudo Video & Pre-Roll Web (Zero Schermo Nero)
+  const handleToggleVideoShieldMaster = (enabled: boolean) => {
+    updateConfigAndLogs((prev) => ({
+      ...prev,
+      videoPrerollShield: { ...prev.videoPrerollShield, enabled }
+    }));
+    showToast(
+      enabled
+        ? 'Scudo Video & Pre-Roll attivato con protezione CDN Zero Schermo Nero.'
+        : 'Scudo Video & Pre-Roll messo in pausa.'
+    );
+  };
+
+  const handleToggleVideoZeroBlackScreen = (zeroBlackScreenCdnGuard: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      videoPrerollShield: { ...prev.videoPrerollShield, zeroBlackScreenCdnGuard }
+    }));
+    showToast(
+      zeroBlackScreenCdnGuard
+        ? 'Protezione flussi media CDN attiva: zero schermo nero nei player.'
+        : 'Protezione flussi media CDN disattivata.'
+    );
+  };
+
+  const handleToggleVideoShieldModule = (moduleId: VideoShieldModuleId) => {
+    setConfig((prev) => toggleVideoShieldModule(prev, moduleId));
+  };
+
+  const handleSimulateVideoAdBlock = () => {
+    const cursor = videoSimCursorRef.current;
+    videoSimCursorRef.current += 1;
+    const preview = simulateVideoAdBlock(config, cursor);
+    setConfig((prev) => simulateVideoAdBlock(prev, cursor).config);
+    showToast(`Spot video bloccato: ${preview.domain} (${preview.moduleLabel}) · CDN stream intatto.`);
+  };
+
   const handleDownloadAndroidZip = () => {
     const projectFiles = generateAndroidProject(config);
     const archiveBytes = buildZipArchive(
@@ -1731,6 +2289,8 @@ export default function App() {
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
               onUpdateBatteryOptimization={handleUpdateBatteryOptimization}
+              onToggleSleepGuard={handleToggleSleepGuard}
+              onToggleSleepGuardDomain={handleToggleSleepGuardDomain}
               onUpdatePrivacyReport={handleUpdatePrivacyReport}
               onApplyDnsLeakFix={handleApplyDnsLeakFix}
               onRerunDnsLeakDiagnostic={handleRerunDnsLeakDiagnostic}
@@ -1752,6 +2312,22 @@ export default function App() {
               onUpdateEmailGuardian={handleUpdateEmailGuardian}
               onAnalyzeClipboardUrl={handleAnalyzeClipboardUrl}
               onSimulateEmailPixelBlock={handleSimulateEmailPixelBlock}
+              onToggleCnameRadar={handleToggleCnameRadar}
+              onToggleCnameRadarException={handleToggleCnameRadarException}
+              onSimulateCnameRadarDetection={handleSimulateCnameRadarDetection}
+              onToggleCookieShieldMaster={handleToggleCookieShieldMaster}
+              onToggleCookieBankingSafeMode={handleToggleCookieBankingSafeMode}
+              onToggleCookieShieldModule={handleToggleCookieShieldModule}
+              onSimulateCookieBannerBlock={handleSimulateCookieBannerBlock}
+              onStartCaptivePortalPass={handleStartCaptivePortalPass}
+              onEndCaptivePortalPass={handleEndCaptivePortalPass}
+              onChangeCaptivePortalDuration={handleChangeCaptivePortalDuration}
+              onToggleCaptivePortalAutoDetect={handleToggleCaptivePortalAutoDetect}
+              onToggleCaptivePortalLanScan={handleToggleCaptivePortalLanScan}
+              onToggleVideoShieldMaster={handleToggleVideoShieldMaster}
+              onToggleVideoZeroBlackScreen={handleToggleVideoZeroBlackScreen}
+              onToggleVideoShieldModule={handleToggleVideoShieldModule}
+              onSimulateVideoAdBlock={handleSimulateVideoAdBlock}
               onNotify={showToast}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
@@ -1797,6 +2373,8 @@ export default function App() {
               onSimulateNewAppInstall={handleSimulateNewAppInstall}
               onSetAppFirewallMode={handleSetAppFirewallMode}
               onToggleNightShield={handleToggleNightShield}
+              onToggleCrossAppBroker={handleToggleCrossAppBroker}
+              onSeverAllCrossAppBrokers={handleSeverAllCrossAppBrokers}
             />
           )}
 
@@ -1806,6 +2384,14 @@ export default function App() {
               config={config}
               initialTab={settingsSubTab}
               onUpdatePiHoleSync={handleUpdatePiHoleSync}
+              onUpdatePiHoleCompanion={handleUpdatePiHoleCompanion}
+              onSelectCompanionScenario={handleSelectCompanionScenario}
+              onQuickPiHoleCompanionDecision={handleQuickPiHoleCompanionDecision}
+              onRefreshPiHoleCompanionQueries={handleRefreshPiHoleCompanionQueries}
+              onSelectPiHoleGroup={handleSelectPiHoleGroup}
+              onTogglePiHoleGroupAutoSync={handleTogglePiHoleGroupAutoSync}
+              onSyncPiHoleGroupNow={handleSyncPiHoleGroupNow}
+              onUpdateProDns={handleUpdateProDns}
               onSyncFromPiHoleNow={handleSyncFromPiHoleNow}
               onPushToPiHoleNow={handlePushToPiHoleNow}
               onRemovePendingPiHoleChange={handleRemovePendingPiHoleChange}

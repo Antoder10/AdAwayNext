@@ -17,10 +17,12 @@ import {
   runUpstreamLatencyBenchmark,
   SAMPLE_DIRTY_URLS
 } from '../engine/nextGenShieldEngine';
+import { ProDnsEngineCard } from './ProDnsEngineCard';
 import type {
   AdAwayConfig,
   CustomDnsProfileProvider,
   LinkCleanerSettings,
+  ProDnsEngineSettings,
   UpstreamBenchmarkSettings,
   UpstreamDnsId,
   UpstreamProtocol
@@ -32,6 +34,7 @@ interface DoqAndPrivacyToolsViewProps {
   onUpdateUpstreamBenchmark: (patch: Partial<UpstreamBenchmarkSettings>) => void;
   onUpdateLinkCleaner: (patch: Partial<LinkCleanerSettings>) => void;
   onToggleCnameHostWhitelist: (host: string, currentlyBlocked: boolean) => void;
+  onUpdateProDns: (patch: Partial<ProDnsEngineSettings>) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -47,6 +50,7 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
   onUpdateUpstreamBenchmark,
   onUpdateLinkCleaner,
   onToggleCnameHostWhitelist,
+  onUpdateProDns,
   onNotify
 }) => {
   const [benchmarkRound, setBenchmarkRound] = useState(0);
@@ -126,6 +130,9 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* UPGRADE 3: Motore DNS Android Pro (5G ~97%+ senza Pi-hole) */}
+      <ProDnsEngineCard config={config} onUpdateProDns={onUpdateProDns} />
+
       {/* IDEA 02: DNS-over-QUIC (DoQ) & Multi-Upstream Latency Benchmark */}
       <section
         aria-label="DNS-over-QUIC e Benchmark Latenza Multi-Upstream"

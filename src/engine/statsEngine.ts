@@ -493,6 +493,84 @@ export function parseFullBackupJson(
     colorOsTelemetry: {
       ...DEFAULT_CONFIG.colorOsTelemetry,
       ...(candidate.colorOsTelemetry ?? {})
+    },
+    piHoleCompanion: {
+      ...DEFAULT_CONFIG.piHoleCompanion,
+      ...(candidate.piHoleCompanion ?? {}),
+      recentQueries: Array.isArray(candidate.piHoleCompanion?.recentQueries)
+        ? candidate.piHoleCompanion.recentQueries
+        : DEFAULT_CONFIG.piHoleCompanion.recentQueries
+    },
+    proDnsEngine: {
+      ...DEFAULT_CONFIG.proDnsEngine,
+      ...(candidate.proDnsEngine ?? {})
+    },
+    quickUnblock: {
+      ...DEFAULT_CONFIG.quickUnblock,
+      ...(candidate.quickUnblock ?? {}),
+      recentBlockedDomains: Array.isArray(candidate.quickUnblock?.recentBlockedDomains)
+        ? candidate.quickUnblock.recentBlockedDomains
+        : DEFAULT_CONFIG.quickUnblock.recentBlockedDomains
+    },
+    sleepGuard: {
+      ...DEFAULT_CONFIG.sleepGuard,
+      ...(candidate.sleepGuard ?? {}),
+      vampireDomains: Array.isArray(candidate.sleepGuard?.vampireDomains)
+        ? candidate.sleepGuard.vampireDomains
+        : DEFAULT_CONFIG.sleepGuard.vampireDomains
+    },
+    piHoleGroups: {
+      ...DEFAULT_CONFIG.piHoleGroups,
+      ...(candidate.piHoleGroups ?? {}),
+      groups: Array.isArray(candidate.piHoleGroups?.groups)
+        ? candidate.piHoleGroups.groups
+        : DEFAULT_CONFIG.piHoleGroups.groups,
+      groupRules: Array.isArray(candidate.piHoleGroups?.groupRules)
+        ? candidate.piHoleGroups.groupRules
+        : DEFAULT_CONFIG.piHoleGroups.groupRules
+    },
+    cnameRadar: {
+      ...DEFAULT_CONFIG.cnameRadar,
+      ...(candidate.cnameRadar ?? {}),
+      detections: Array.isArray(candidate.cnameRadar?.detections)
+        ? candidate.cnameRadar.detections
+        : DEFAULT_CONFIG.cnameRadar.detections
+    },
+    cookieAnnoyanceShield: {
+      ...DEFAULT_CONFIG.cookieAnnoyanceShield,
+      ...(candidate.cookieAnnoyanceShield ?? {}),
+      protectedBankingHosts: Array.isArray(candidate.cookieAnnoyanceShield?.protectedBankingHosts)
+        ? candidate.cookieAnnoyanceShield.protectedBankingHosts
+        : DEFAULT_CONFIG.cookieAnnoyanceShield.protectedBankingHosts,
+      modules: Array.isArray(candidate.cookieAnnoyanceShield?.modules)
+        ? candidate.cookieAnnoyanceShield.modules
+        : DEFAULT_CONFIG.cookieAnnoyanceShield.modules
+    },
+    crossAppBrokerShield: {
+      ...DEFAULT_CONFIG.crossAppBrokerShield,
+      ...(candidate.crossAppBrokerShield ?? {}),
+      brokers: Array.isArray(candidate.crossAppBrokerShield?.brokers)
+        ? candidate.crossAppBrokerShield.brokers
+        : DEFAULT_CONFIG.crossAppBrokerShield.brokers
+    },
+    captivePortalPass: {
+      ...DEFAULT_CONFIG.captivePortalPass,
+      ...(candidate.captivePortalPass ?? {}),
+      activePass:
+        candidate.captivePortalPass?.activePass &&
+        candidate.captivePortalPass.activePass.expiresAtMs > Date.now()
+          ? candidate.captivePortalPass.activePass
+          : null
+    },
+    videoPrerollShield: {
+      ...DEFAULT_CONFIG.videoPrerollShield,
+      ...(candidate.videoPrerollShield ?? {}),
+      protectedStreamCdns: Array.isArray(candidate.videoPrerollShield?.protectedStreamCdns)
+        ? candidate.videoPrerollShield.protectedStreamCdns
+        : DEFAULT_CONFIG.videoPrerollShield.protectedStreamCdns,
+      modules: Array.isArray(candidate.videoPrerollShield?.modules)
+        ? candidate.videoPrerollShield.modules
+        : DEFAULT_CONFIG.videoPrerollShield.modules
     }
   };
 

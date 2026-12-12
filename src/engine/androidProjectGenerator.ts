@@ -971,6 +971,14 @@ data class UpstreamDnsOption(
     val ipv4: String
 )
 
+data class CnameCloakingEvent(
+    val firstPartyHost: String,
+    val hiddenTracker: String,
+    val hops: Int,
+    val appName: String?,
+    val timeLabel: String
+)
+
 data class LiveProtectionSnapshot(
     val active: Boolean = false,
     val mode: String = BuildConfig.DEFAULT_ENGINE_MODE,
@@ -1017,7 +1025,26 @@ data class LiveProtectionSnapshot(
         config.colorOsTelemetry?.global_search_shelf !== false,
         Boolean(config.colorOsTelemetry?.oppo_diagnostics)
       ].filter(Boolean).length
-    }
+    },
+    val piHoleCompanionActive: Boolean = false,
+    val piHoleCompanionSource: String? = null,
+    val blockDohCanaries: Boolean = ${config.proDnsEngine?.blockDohCanaries !== false ? 'true' : 'false'},
+    val stripHttpsSvcbQuic: Boolean = ${config.proDnsEngine?.stripHttpsSvcbQuic !== false ? 'true' : 'false'},
+    val deepMultiHopCname: Boolean = ${config.proDnsEngine?.deepMultiHopCname !== false ? 'true' : 'false'},
+    val sleepGuardEnabled: Boolean = ${config.sleepGuard?.enabled !== false ? 'true' : 'false'},
+    val screenOffBlockedCount: Long = 0L,
+    val screenOffHourlyBlocked: List<Int> = List(24) { 0 },
+    val screenOffTrackers: Map<String, Int> = emptyMap(),
+    val recentCnameEvents: List<CnameCloakingEvent> = emptyList(),
+    val cookieShieldEnabled: Boolean = ${config.cookieAnnoyanceShield?.enabled !== false ? 'true' : 'false'},
+    val cookieBannersBlockedCount: Long = 0L,
+    val crossAppBrokerShieldEnabled: Boolean = ${config.crossAppBrokerShield?.enabled !== false ? 'true' : 'false'},
+    val crossAppBrokerBlockedCount: Long = 0L,
+    val captivePortalPassUntilMs: Long = 0L,
+    val captivePortalNetworkName: String? = null,
+    val videoPrerollShieldEnabled: Boolean = ${config.videoPrerollShield?.enabled !== false ? 'true' : 'false'},
+    val videoZeroBlackScreenGuard: Boolean = ${config.videoPrerollShield?.zeroBlackScreenCdnGuard !== false ? 'true' : 'false'},
+    val videoAdsBlockedCount: Long = 0L
 )
 
 object ProtectionStateStore {
@@ -1289,10 +1316,80 @@ object ProtectionStateStore {
         domain: String,
         cloakedTarget: String,
         packageName: String? = null,
-        appName: String? = null
+        appName: String? = null,
+        hops: Int = 1
     ) {
-        _state.update { it.copy(cnameBlockedCount = it.cnameBlockedCount + 1L) }
+        val stamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val event = CnameCloakingEvent(
+            firstPartyHost = domain,
+            hiddenTracker = cloakedTarget,
+            hops = hops.coerceAtLeast(1),
+            appName = appName,
+            timeLabel = stamp
+        )
+        _state.update { current ->
+            val updated = (listOf(event) + current.recentCnameEvents.filterNot {
+                it.firstPartyHost.equals(domain, ignoreCase = true)
+            }).take(25)
+            current.copy(
+                cnameBlockedCount = current.cnameBlockedCount + 1L,
+                recentCnameEvents = updated
+            )
+        }
         recordBlocked("\$domain (CNAME -> \$cloakedTarget)", packageName, appName)
+    }
+
+    fun setCookieShieldEnabled(enabled: Boolean) {
+        _state.update { it.copy(cookieShieldEnabled = enabled) }
+    }
+
+    fun recordCookieBannerBlocked() {
+        _state.update { it.copy(cookieBannersBlockedCount = it.cookieBannersBlockedCount + 1L) }
+    }
+
+    fun setCrossAppBrokerShieldEnabled(enabled: Boolean) {
+        _state.update { it.copy(crossAppBrokerShieldEnabled = enabled) }
+    }
+
+    fun recordCrossAppBrokerBlocked() {
+        _state.update { it.copy(crossAppBrokerBlockedCount = it.crossAppBrokerBlockedCount + 1L) }
+    }
+
+    fun startCaptivePortalPass(networkName: String, durationSeconds: Int = 90) {
+        val until = System.currentTimeMillis() + durationSeconds.coerceIn(30, 300) * 1000L
+        _state.update {
+            it.copy(
+                captivePortalPassUntilMs = until,
+                captivePortalNetworkName = networkName
+            )
+        }
+    }
+
+    fun endCaptivePortalPass() {
+        _state.update {
+            it.copy(
+                captivePortalPassUntilMs = 0L,
+                captivePortalNetworkName = null
+            )
+        }
+    }
+
+    fun isCaptivePortalPassActive(): Boolean {
+        val until = _state.value.captivePortalPassUntilMs
+        if (until <= 0L) return false
+        if (System.currentTimeMillis() >= until) {
+            endCaptivePortalPass()
+            return false
+        }
+        return true
+    }
+
+    fun setVideoPrerollShieldEnabled(enabled: Boolean) {
+        _state.update { it.copy(videoPrerollShieldEnabled = enabled) }
+    }
+
+    fun recordVideoAdBlocked() {
+        _state.update { it.copy(videoAdsBlockedCount = it.videoAdsBlockedCount + 1L) }
     }
 
     fun recordLinkCleaned(context: Context) {
@@ -1356,6 +1453,33 @@ object ProtectionStateStore {
 
     fun setOverrideHomeWifiPause(override: Boolean) {
         _state.update { it.copy(overrideHomeWifiPause = override) }
+    }
+
+    fun setPiHoleCompanionState(active: Boolean, source: String? = null) {
+        _state.update {
+            it.copy(
+                piHoleCompanionActive = active,
+                piHoleCompanionSource = if (active) source else null
+            )
+        }
+    }
+
+    fun setProDnsOptions(
+        blockDohCanaries: Boolean? = null,
+        stripHttpsSvcbQuic: Boolean? = null,
+        deepMultiHopCname: Boolean? = null
+    ) {
+        _state.update { current ->
+            current.copy(
+                blockDohCanaries = blockDohCanaries ?: current.blockDohCanaries,
+                stripHttpsSvcbQuic = stripHttpsSvcbQuic ?: current.stripHttpsSvcbQuic,
+                deepMultiHopCname = deepMultiHopCname ?: current.deepMultiHopCname
+            )
+        }
+    }
+
+    fun setSleepGuardEnabled(enabled: Boolean) {
+        _state.update { it.copy(sleepGuardEnabled = enabled) }
     }
 
     fun clearLogs() {
@@ -1424,6 +1548,23 @@ object ProtectionStateStore {
             } else {
                 nextAppCounts
             }
+            val isScreenOffBlocked = !current.screenInteractive && current.sleepGuardEnabled
+            val nextScreenOffHourly = if (isScreenOffBlocked) {
+                current.screenOffHourlyBlocked.toMutableList().also { list -> list[hour] = list[hour] + 1 }
+            } else {
+                current.screenOffHourlyBlocked
+            }
+            val nextScreenOffTrackers = if (isScreenOffBlocked) {
+                val map = LinkedHashMap(current.screenOffTrackers)
+                map[domain] = (map[domain] ?: 0) + 1
+                if (map.size > 40) {
+                    map.entries.sortedByDescending { it.value }.take(40).associate { it.key to it.value }
+                } else {
+                    map
+                }
+            } else {
+                current.screenOffTrackers
+            }
             val skipUiLogUpdate = current.ultraBatterySaver && current.screenOffUiPause && !current.screenInteractive
             current.copy(
                 blockedCount = current.blockedCount + 1L,
@@ -1433,7 +1574,10 @@ object ProtectionStateStore {
                 appBlockedCounts = trimmedAppCounts,
                 appTopDomains = nextAppDomains,
                 appDisplayNames = nextAppNames,
-                recentLogs = if (skipUiLogUpdate) current.recentLogs else prependLog(current.recentLogs, entry)
+                recentLogs = if (skipUiLogUpdate) current.recentLogs else prependLog(current.recentLogs, entry),
+                screenOffBlockedCount = if (isScreenOffBlocked) current.screenOffBlockedCount + 1L else current.screenOffBlockedCount,
+                screenOffHourlyBlocked = nextScreenOffHourly,
+                screenOffTrackers = nextScreenOffTrackers
             )
         }
     }
@@ -1527,6 +1671,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
+import com.nextshield.adblock.compat.VpnCoexistenceManager
 import com.nextshield.adblock.compat.WifiAutomationManager
 import com.nextshield.adblock.dns.DnsPacketEngine
 import com.nextshield.adblock.hosts.AntiPhishingEngine
@@ -1550,10 +1695,12 @@ class AdAwayVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var packetJob: Job? = null
+    private var stateObserverJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private lateinit var dnsEngine: DnsPacketEngine
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val tunWriteLock = Any()
+    private val tunnelLifecycleLock = Any()
     private val uidOwnerCache = ConcurrentHashMap<Int, Pair<String, String>>()
 
     override fun onCreate() {
@@ -1630,6 +1777,7 @@ class AdAwayVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 registerNetworkWatchdog()
+                startHomeWifiStateObserver()
                 return START_STICKY
             }
             else -> {
@@ -1643,8 +1791,37 @@ class AdAwayVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 registerNetworkWatchdog()
+                startHomeWifiStateObserver()
                 return START_STICKY
             }
+        }
+    }
+
+    private fun buildForegroundNotification(pausedOnHomeWifi: Boolean = false): Notification {
+        val channelId = "adaway_next_vpn_channel"
+        val title = if (pausedOnHomeWifi) {
+            "NextShield in pausa (Wi-Fi Casa · Pi-hole)"
+        } else {
+            "NextShield attivo (VPN Locale)"
+        }
+        val text = if (pausedOnHomeWifi) {
+            "Tunnel VPN sospeso · DNS gestito direttamente da Pi-hole LAN"
+        } else {
+            "Filtro DNS rootless IPv4/IPv6 · ${provider.name}"
+        }
+        return NotificationCompat.Builder(this, channelId)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_shield_status)
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+    }
+
+    private fun updateForegroundNotification(pausedOnHomeWifi: Boolean) {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(NOTIFICATION_ID, buildForegroundNotification(pausedOnHomeWifi))
         }
     }
 
@@ -1661,13 +1838,7 @@ class AdAwayVpnService : VpnService() {
         }
         manager.createNotificationChannel(channel)
 
-        val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("NextShield attivo (VPN Locale)")
-            .setContentText("Filtro DNS rootless IPv4/IPv6 · ${provider.name}")
-            .setSmallIcon(R.drawable.ic_shield_status)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
+        val notification = buildForegroundNotification(pausedOnHomeWifi = false)
 
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -1734,16 +1905,68 @@ class AdAwayVpnService : VpnService() {
         }
     }
 
+    private fun suspendTunnelForHomeWifi() {
+        synchronized(tunnelLifecycleLock) {
+            if (tunInterface == null) return
+            stopPacketLoop()
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+            updateForegroundNotification(pausedOnHomeWifi = true)
+        }
+    }
+
+    private fun resumeTunnelIfNeeded() {
+        synchronized(tunnelLifecycleLock) {
+            if (tunInterface != null) return
+            if (prepare(this) != null) return
+            if (establishTunnel()) {
+                updateForegroundNotification(pausedOnHomeWifi = false)
+            }
+        }
+    }
+
+    private fun startHomeWifiStateObserver() {
+        stateObserverJob?.cancel()
+        stateObserverJob = serviceScope.launch {
+            ProtectionStateStore.state.collect { snapshot ->
+                if (!snapshot.active || snapshot.mode != "vpn") return@collect
+                val shouldSuspend = snapshot.pausedByHomeWifi && !snapshot.overrideHomeWifiPause
+                if (shouldSuspend) {
+                    suspendTunnelForHomeWifi()
+                } else {
+                    resumeTunnelIfNeeded()
+                }
+            }
+        }
+    }
+
+    private fun findPhysicalInternetCapabilities(cm: ConnectivityManager): NetworkCapabilities? {
+        val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return activeCaps
+        }
+        @Suppress("DEPRECATION")
+        return runCatching {
+            cm.allNetworks.asSequence()
+                .mapNotNull { cm.getNetworkCapabilities(it) }
+                .firstOrNull { caps ->
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                }
+        }.getOrNull()
+    }
+
     private fun registerNetworkWatchdog() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
 
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (BuildConfig.WATCHDOG_API36) {
+                if (BuildConfig.WATCHDOG_API36 && tunInterface != null) {
                     runCatching { setUnderlyingNetworks(arrayOf(network)) }
                 }
                 val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
@@ -1759,10 +1982,10 @@ class AdAwayVpnService : VpnService() {
             }
 
             override fun onLost(network: Network) {
-                if (BuildConfig.WATCHDOG_API36) {
+                if (BuildConfig.WATCHDOG_API36 && tunInterface != null) {
                     runCatching { setUnderlyingNetworks(null) }
                 }
-                val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+                val activeCaps = findPhysicalInternetCapabilities(cm)
                 serviceScope.launch {
                     WifiAutomationManager.evaluateActiveNetwork(applicationContext, activeCaps, forceProbe = true)
                 }
@@ -1770,7 +1993,7 @@ class AdAwayVpnService : VpnService() {
         }
         runCatching { cm.registerNetworkCallback(request, networkCallback!!) }
         serviceScope.launch {
-            val initialCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            val initialCaps = findPhysicalInternetCapabilities(cm)
             WifiAutomationManager.evaluateActiveNetwork(applicationContext, initialCaps, forceProbe = true)
         }
     }
@@ -1781,17 +2004,23 @@ class AdAwayVpnService : VpnService() {
     }
 
     private fun stopTunnel() {
+        stateObserverJob?.cancel()
+        stateObserverJob = null
         stopPacketLoop()
         val cm = getSystemService(ConnectivityManager::class.java)
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         networkCallback = null
-        runCatching { tunInterface?.close() }
-        tunInterface = null
+        synchronized(tunnelLifecycleLock) {
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+        }
         ProtectionStateStore.setRunning(active = false, mode = "vpn")
     }
 
     override fun onRevoke() {
         stopTunnel()
+        // Se WireGuard o un'altra VPN ha preso lo slot VPN Android, attiva la Modalità Companion Pi-hole
+        VpnCoexistenceManager.onLocalVpnRevoked(applicationContext)
         super.onRevoke()
     }
 
@@ -2106,6 +2335,7 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.URI
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
@@ -2261,13 +2491,82 @@ class DnsPacketEngine(
             }
         }
 
+        val currentSnapshot = ProtectionStateStore.state.value
         val healedTemporarily = SelfHealingEngine.isTemporarilyHealed(question.domain)
+
+        // Pro DNS Engine: blocca Canary DoH dei browser (RFC 9462) con NXDOMAIN per prevenire bypass DoH (anti-7%)
+        if (!isPaused && currentSnapshot.blockDohCanaries && DOH_CANARY_DOMAINS.contains(question.domain)) {
+            ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+            return buildBlockedDnsResponse(dnsQuery, question, nxDomain = true)
+        }
+
         if (!isPaused && !healedTemporarily && engine.shouldBlock(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+            if (currentSnapshot.stripHttpsSvcbQuic && (question.qType == QTYPE_HTTPS || question.qType == QTYPE_SVCB)) {
+                return buildBlockedDnsResponse(dnsQuery, question, nxDomain = false)
+            }
             return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
         }
 
+        // Wave 4 Proposta 03: Pass Captive Portal 90s (Treni · Hotel · Aeroporti)
+        if (ProtectionStateStore.isCaptivePortalPassActive()) {
+            val startNs = System.nanoTime()
+            val portalReply = forwardViaHomeWifiDns(dnsQuery)
+            if (portalReply != null) {
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceIn(1, 500)
+                ProtectionStateStore.recordAllowed(question.domain, elapsedMs, packageName, appName)
+                return portalReply
+            }
+        }
+
         if (!isPaused && !healedTemporarily && !engine.isExplicitlyAllowed(question.domain)) {
+            val hostLower = question.domain.lowercase(Locale.ROOT)
+
+            // Wave 4 Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker)
+            if (currentSnapshot.cookieShieldEnabled &&
+                (hostLower.endsWith("cookielaw.org") ||
+                    hostLower.endsWith("cookiebot.com") ||
+                    hostLower.endsWith("privacy-center.org") ||
+                    hostLower.endsWith("quantcast.com") ||
+                    hostLower.endsWith("klaviyo.com"))
+            ) {
+                ProtectionStateStore.recordCookieBannerBlocked()
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
+
+            // Wave 4 Proposta 02: Scudo Cross-App & Broker Identita Pubblicitaria
+            if (currentSnapshot.crossAppBrokerShieldEnabled &&
+                (hostLower.endsWith("appsflyer.com") ||
+                    hostLower.endsWith("adjust.com") ||
+                    hostLower.endsWith("branch.io") ||
+                    hostLower.endsWith("kochava.com") ||
+                    hostLower.endsWith("singular.net"))
+            ) {
+                ProtectionStateStore.recordCrossAppBrokerBlocked()
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
+
+            // Wave 4 Proposta 04: Scudo Video & Pre-Roll Web (Zero Schermo Nero)
+            val isProtectedMediaCdn = currentSnapshot.videoZeroBlackScreenGuard &&
+                (hostLower.endsWith("akamaized.net") ||
+                    hostLower.endsWith("cloudfront.net") ||
+                    hostLower.endsWith("fastly.net") ||
+                    hostLower.endsWith("mediaset.net") ||
+                    hostLower.endsWith("rai.it"))
+            if (currentSnapshot.videoPrerollShieldEnabled && !isProtectedMediaCdn &&
+                (hostLower.endsWith("teads.tv") ||
+                    hostLower.endsWith("taboola.com") ||
+                    hostLower.endsWith("fwmrm.net") ||
+                    hostLower.endsWith("spotxchange.com") ||
+                    hostLower.endsWith("imasdk.googleapis.com"))
+            ) {
+                ProtectionStateStore.recordVideoAdBlocked()
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
+
             val spyPixelProvider = EmailPixelGuardian.matchSpyPixel(question.domain)
             if (spyPixelProvider != null) {
                 EmailPixelGuardian.recordBlockedPixel(question.domain)
@@ -2312,11 +2611,21 @@ class DnsPacketEngine(
         ProtectionStateStore.recordCacheMiss()
         val startNs = System.nanoTime()
         val upstreamReply = forwardViaDoH(dnsQuery) ?: forwardViaProtectedUdp(dnsQuery) ?: return null
-        if (ProtectionStateStore.state.value.cnameCloakingShield && !ProtectionStateStore.isPausedNow()) {
+        if ((currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) && !ProtectionStateStore.isPausedNow()) {
             val cnameTargets = extractCnameTargets(upstreamReply)
-            val cloakedTarget = cnameTargets.firstOrNull { target -> engine.shouldBlock(target) }
+            val cloakedTarget = cnameTargets.firstOrNull { target ->
+                engine.shouldBlock(target) ||
+                    EmailPixelGuardian.matchSpyPixel(target) != null ||
+                    AntiPhishingEngine.evaluateAndRecord(target, appName ?: "DNS-CNAME", appContext).verdict == "block"
+            }
             if (cloakedTarget != null) {
-                ProtectionStateStore.recordCnameBlocked(question.domain, cloakedTarget, packageName, appName)
+                ProtectionStateStore.recordCnameBlocked(
+                    domain = question.domain,
+                    cloakedTarget = cloakedTarget,
+                    packageName = packageName,
+                    appName = appName,
+                    hops = cnameTargets.size.coerceAtLeast(1)
+                )
                 return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
             }
         }
@@ -2715,8 +3024,17 @@ class DnsPacketEngine(
     companion object {
         private const val QTYPE_A = 1
         private const val QTYPE_AAAA = 28
+        private const val QTYPE_SVCB = 64
+        private const val QTYPE_HTTPS = 65
         private const val MAX_CACHE_ENTRIES = 1024
         private const val CACHE_TTL_MS = 120_000L
+        private val DOH_CANARY_DOMAINS: Set<String> = setOf(
+            "use-application-dns.net",
+            "mask.icloud.com",
+            "mask-h2.icloud.com",
+            "doh.dns.apple.com",
+            "_dns.resolver.arpa"
+        )
     }
 }
 `
@@ -3641,15 +3959,27 @@ object HostsImportManager {
             return
         }
 
-        if (line.startsWith("@@||")) {
-            val candidate = line.substring(4).substringBefore('^').substringBefore('$').substringBefore('/')
-            normalizeHost(candidate)?.let(onAllowed)
+        if (line.contains("##") || line.contains("#@#") || line.contains("#?#")) {
             return
         }
 
-        if (line.startsWith("||")) {
-            val candidate = line.substring(2).substringBefore('^').substringBefore('$').substringBefore('/')
-            normalizeHost(candidate)?.let(onBlocked)
+        if (line.startsWith("@@||") || line.startsWith("||")) {
+            val isAllowRule = line.startsWith("@@||")
+            val body = if (isAllowRule) line.substring(4) else line.substring(2)
+            val dollarIdx = body.indexOf('$')
+            if (dollarIdx >= 0) {
+                val mods = body.substring(dollarIdx + 1).lowercase()
+                if (mods.contains("third-party") || mods.contains("script") || mods.contains("image")) {
+                    return
+                }
+            }
+            val beforeMod = if (dollarIdx >= 0) body.substring(0, dollarIdx) else body
+            val cleanPart = beforeMod.removeSuffix("^")
+            // Ignora regole basate su path URL (/ads.js) o wildcard complessi per evitare falsi positivi
+            if (cleanPart.contains('/') || cleanPart.contains('*') || cleanPart.contains(':')) {
+                return
+            }
+            normalizeHost(cleanPart)?.let(if (isAllowRule) onAllowed else onBlocked)
             return
         }
 
@@ -4767,6 +5097,21 @@ data class PiHoleRemoteSummary(
     val message: String = ""
 )
 
+data class PiHoleRecentQuery(
+    val domain: String,
+    val clientIp: String,
+    val status: String,
+    val blocked: Boolean,
+    val timestampLabel: String
+)
+
+data class PiHoleGroupItem(
+    val id: Int,
+    val name: String,
+    val description: String = "",
+    val enabled: Boolean = true
+)
+
 object PiHoleSyncManager {
 
     private const val PREFS_NAME = "adaway_pihole_sync"
@@ -4774,7 +5119,19 @@ object PiHoleSyncManager {
     private const val KEY_API_TOKEN_LEGACY = "api_token"
     private const val KEY_PENDING_OUTBOUND = "pending_outbound_json"
     private const val KEY_SYNC_HISTORY = "sync_history_json"
+    private const val KEY_TARGET_GROUP_ID = "pihole_target_group_id"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+    fun loadTargetGroupId(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_TARGET_GROUP_ID, ${config.piHoleGroups?.selectedGroupId ?? 0})
+
+    fun saveTargetGroupId(context: Context, groupId: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_TARGET_GROUP_ID, groupId)
+            .apply()
+    }
 
     private val standardClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -5540,6 +5897,230 @@ object PiHoleSyncManager {
                     httpClient.newCall(logoutReq).execute().close()
                 }
             }
+        }
+    }
+
+    suspend fun probePiHoleReachable(
+        context: Context,
+        overrideConfig: PiHoleSyncConfig? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cfg = overrideConfig ?: loadConfig(context)
+        val base = normalizeBaseUrl(cfg.baseUrl)
+        if (base.isBlank() || !SecureSecretStore.isAllowedPiHoleBaseUrl(base)) return@withContext false
+        runCatching {
+            val probeClient = standardClient.newBuilder()
+                .connectTimeout(1500, TimeUnit.MILLISECONDS)
+                .readTimeout(1500, TimeUnit.MILLISECONDS)
+                .build()
+            val url = if (cfg.apiVersion == "v5") "\$base/admin/api.php?version" else "\$base/api/info/version"
+            val req = Request.Builder().url(url).get().build()
+            probeClient.newCall(req).execute().use { resp ->
+                resp.code in 200..403
+            }
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchRecentQueries(
+        context: Context,
+        limit: Int = 15,
+        overrideConfig: PiHoleSyncConfig? = null
+    ): List<PiHoleRecentQuery> = withContext(Dispatchers.IO) {
+        val cfg = overrideConfig ?: loadConfig(context)
+        val base = normalizeBaseUrl(cfg.baseUrl)
+        if (base.isBlank()) return@withContext emptyList()
+        runCatching {
+            val httpClient = clientForUrl(base)
+            val safeLimit = limit.coerceIn(5, 40)
+            val fmt = SimpleDateFormat("HH:mm:ss", Locale.ITALY)
+            if (cfg.apiVersion == "v6") {
+                var sid: String? = null
+                if (cfg.apiToken.isNotBlank()) {
+                    val authBody = JSONObject().put("password", cfg.apiToken).toString().toRequestBody(JSON_MEDIA)
+                    val authReq = Request.Builder().url("\$base/api/auth").post(authBody).build()
+                    httpClient.newCall(authReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                            sid = root?.optJSONObject("session")?.optString("sid", "")?.ifBlank { null }
+                        }
+                    }
+                }
+                try {
+                    val qReq = Request.Builder().url("\$base/api/queries?length=\$safeLimit").apply {
+                        sid?.let { header("sid", it) }
+                    }.build()
+                    val body = httpClient.newCall(qReq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext emptyList()
+                        resp.body?.string().orEmpty()
+                    }
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("queries") ?: return@withContext emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val domain = item.optString("domain", "").trim().lowercase()
+                            if (domain.isBlank()) continue
+                            val rawStatus = item.optString("status", "FORWARDED").uppercase()
+                            val blocked = rawStatus.contains("GRAVITY") || rawStatus.contains("DENY") || rawStatus.contains("REGEX") || rawStatus.contains("BLOCKED")
+                            val clientObj = item.optJSONObject("client")
+                            val clientIp = clientObj?.optString("ip", "")?.ifBlank { null }
+                                ?: item.optString("client", "LAN")
+                            val sec = item.optDouble("time", 0.0)
+                            val ts = if (sec > 0.0) fmt.format(Date((sec * 1000.0).toLong())) else fmt.format(Date())
+                            add(
+                                PiHoleRecentQuery(
+                                    domain = domain,
+                                    clientIp = clientIp,
+                                    status = if (blocked) "GRAVITY" else rawStatus,
+                                    blocked = blocked,
+                                    timestampLabel = ts
+                                )
+                            )
+                        }
+                    }
+                } finally {
+                    sid?.let { activeSid ->
+                        runCatching {
+                            httpClient.newCall(
+                                Request.Builder().url("\$base/api/auth").delete().header("sid", activeSid).build()
+                            ).execute().close()
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchGroups(
+        context: Context,
+        overrideConfig: PiHoleSyncConfig? = null
+    ): List<PiHoleGroupItem> = withContext(Dispatchers.IO) {
+        val cfg = overrideConfig ?: loadConfig(context)
+        val base = normalizeBaseUrl(cfg.baseUrl)
+        if (base.isBlank() || cfg.apiVersion != "v6") return@withContext emptyList()
+        runCatching {
+            val httpClient = clientForUrl(base)
+            var sid: String? = null
+            if (cfg.apiToken.isNotBlank()) {
+                val authBody = JSONObject().put("password", cfg.apiToken.trim()).toString().toRequestBody(JSON_MEDIA)
+                val authReq = Request.Builder().url("\$base/api/auth").post(authBody).build()
+                httpClient.newCall(authReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                        sid = root?.optJSONObject("session")?.optString("sid", "")?.ifBlank { null }
+                    }
+                }
+            }
+            try {
+                val gReq = Request.Builder().url("\$base/api/groups").apply {
+                    sid?.let { header("sid", it) }
+                }.build()
+                val body = httpClient.newCall(gReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext emptyList()
+                    resp.body?.string().orEmpty()
+                }
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("groups") ?: return@withContext emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optInt("id", -1)
+                        val name = item.optString("name", "").trim()
+                        if (id < 0 || name.isBlank()) continue
+                        add(
+                            PiHoleGroupItem(
+                                id = id,
+                                name = name,
+                                description = item.optString("description", "").trim(),
+                                enabled = item.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                }
+            } finally {
+                sid?.let { activeSid ->
+                    runCatching {
+                        httpClient.newCall(
+                            Request.Builder().url("\$base/api/auth").delete().header("sid", activeSid).build()
+                        ).execute().close()
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun quickSetDomainRule(
+        context: Context,
+        domain: String,
+        allow: Boolean,
+        overrideConfig: PiHoleSyncConfig? = null,
+        targetGroupId: Int? = null
+    ): PiHoleSyncResult = withContext(Dispatchers.IO) {
+        val clean = HostsImportManager.normalizeHost(domain)
+            ?: return@withContext PiHoleSyncResult(false, "Dominio non valido")
+        val cfg = overrideConfig ?: loadConfig(context)
+        val base = normalizeBaseUrl(cfg.baseUrl)
+        if (base.isBlank()) return@withContext PiHoleSyncResult(false, "Inserisci prima l'indirizzo del Pi-hole")
+        val resolvedGroupId = targetGroupId ?: loadTargetGroupId(context)
+        try {
+            val httpClient = clientForUrl(base)
+            if (cfg.apiVersion == "v6") {
+                var sid: String? = null
+                if (cfg.apiToken.isNotBlank()) {
+                    val authBody = JSONObject().put("password", cfg.apiToken.trim()).toString().toRequestBody(JSON_MEDIA)
+                    val authReq = Request.Builder().url("\$base/api/auth").post(authBody).build()
+                    httpClient.newCall(authReq).execute().use { resp ->
+                        if (resp.code == 401 || resp.code == 403) error("Password Pi-hole v6 non valida (HTTP \${resp.code})")
+                        if (resp.isSuccessful) {
+                            val root = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                            sid = root?.optJSONObject("session")?.optString("sid", "")?.ifBlank { null }
+                        }
+                    }
+                }
+                try {
+                    val endpoint = if (allow) "\$base/api/domains/allow/exact" else "\$base/api/domains/deny/exact"
+                    val jsonPayload = JSONObject()
+                        .put("domain", clean)
+                        .put("comment", "NextShield Companion 1-Tap (Gruppo \$resolvedGroupId)")
+                        .put("enabled", true)
+                    if (resolvedGroupId >= 0) {
+                        jsonPayload.put("groups", JSONArray().put(resolvedGroupId))
+                    }
+                    val payload = jsonPayload.toString().toRequestBody(JSON_MEDIA)
+                    val req = Request.Builder().url(endpoint).post(payload).apply {
+                        sid?.let { header("sid", it) }
+                    }.build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful && resp.code != 409) {
+                            error("Pi-hole v6 HTTP \${resp.code}")
+                        }
+                    }
+                } finally {
+                    sid?.let { activeSid ->
+                        runCatching {
+                            httpClient.newCall(
+                                Request.Builder().url("\$base/api/auth").delete().header("sid", activeSid).build()
+                            ).execute().close()
+                        }
+                    }
+                }
+            } else {
+                val suffix = if (cfg.apiToken.isNotBlank()) "&auth=\${URLEncoder.encode(cfg.apiToken.trim(), "UTF-8")}" else ""
+                val listType = if (allow) "white" else "black"
+                val req = Request.Builder()
+                    .url("\$base/admin/api.php?list=\$listType&add=\${URLEncoder.encode(clean, "UTF-8")}\$suffix")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Pi-hole v5 HTTP \${resp.code}")
+                }
+            }
+            val actionText = if (allow) "consentito" else "bloccato"
+            val msg = "\$clean \$actionText su Pi-hole (Gruppo #\$resolvedGroupId)"
+            ProtectionStateStore.setSyncMessage(msg)
+            PiHoleSyncResult(true, msg)
+        } catch (t: Throwable) {
+            PiHoleSyncResult(false, "Errore regola rapida Pi-hole: \${t.message ?: t.javaClass.simpleName}")
         }
     }
 
@@ -7122,21 +7703,34 @@ class LinkCleanerActivity : ComponentActivity() {
       language: 'kotlin',
       category: 'Compatibilità ColorOS 16',
       description:
-        'Rilevamento automatico di VPN esterne (WireGuard, Tailscale, Proton, Mullvad) tramite ConnectivityManager.NetworkCallback con fallback Proxy Loopback :8118 o DNS Privato DoT e ripristino VPN al termine.',
+        'Modalità WireGuard-Aware & Pi-hole Companion: rileva WireGuard/Tailscale, sonda Pi-hole via VPN per attivare il telecomando live e ripristina NextShield VPN automaticamente alla disconnessione.',
       content: `package com.nextshield.adblock.compat
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.VpnService
+import androidx.core.content.ContextCompat
+import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.state.ProtectionStateStore
+import com.nextshield.adblock.vpn.AdAwayVpnService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 object VpnCoexistenceManager {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var callback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var shouldRestoreLocalVpnOnExternalLost: Boolean = false
 
     fun startMonitoring(context: Context) {
-        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val appCtx = context.applicationContext
+        val cm = appCtx.getSystemService(ConnectivityManager::class.java) ?: return
         if (callback != null) return
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
@@ -7149,15 +7743,51 @@ object VpnCoexistenceManager {
                 val externalRunning = !snapshot.active || snapshot.mode != "vpn"
                 if (externalRunning) {
                     ProtectionStateStore.setExternalVpnActive(true)
+                    scope.launch {
+                        val piHoleReachable = PiHoleSyncManager.probePiHoleReachable(appCtx)
+                        if (piHoleReachable) {
+                            ProtectionStateStore.setPiHoleCompanionState(active = true, source = "WireGuard / VPN Casa")
+                        }
+                    }
                 }
             }
 
             override fun onLost(network: Network) {
                 ProtectionStateStore.setExternalVpnActive(false)
+                val snapshot = ProtectionStateStore.state.value
+                if (!snapshot.pausedByHomeWifi) {
+                    ProtectionStateStore.setPiHoleCompanionState(active = false, source = null)
+                }
+                if (shouldRestoreLocalVpnOnExternalLost &&
+                    snapshot.vpnCoexistenceEnabled &&
+                    !ProtectionStateStore.isPausedByHomeWifiNow() &&
+                    VpnService.prepare(appCtx) == null
+                ) {
+                    shouldRestoreLocalVpnOnExternalLost = false
+                    runCatching {
+                        val intent = Intent(appCtx, AdAwayVpnService::class.java).apply {
+                            action = AdAwayVpnService.ACTION_START
+                        }
+                        ContextCompat.startForegroundService(appCtx, intent)
+                    }
+                }
             }
         }
         callback = cb
         runCatching { cm.registerNetworkCallback(request, cb) }
+    }
+
+    fun onLocalVpnRevoked(context: Context) {
+        val appCtx = context.applicationContext
+        shouldRestoreLocalVpnOnExternalLost = true
+        startMonitoring(appCtx)
+        ProtectionStateStore.setExternalVpnActive(true)
+        scope.launch {
+            val piHoleReachable = PiHoleSyncManager.probePiHoleReachable(appCtx)
+            if (piHoleReachable) {
+                ProtectionStateStore.setPiHoleCompanionState(active = true, source = "WireGuard / VPN Casa")
+            }
+        }
     }
 
     fun stopMonitoring(context: Context) {
@@ -7170,7 +7800,7 @@ object VpnCoexistenceManager {
     fun resolveFallbackLabel(mode: String, proxyPort: Int): String = when (mode) {
         "proxy_pac" -> "Proxy Loopback 127.0.0.1:\$proxyPort + PAC"
         "private_dns_dot" -> "DNS Privato Android 16 (DoT)"
-        else -> "Ripristino automatico VPN NextShield"
+        else -> "Modalità Companion Pi-hole + Ripristino VPN"
     }
 }
 `
@@ -7412,13 +8042,19 @@ object NewAppSentinelEngine {
       language: 'kotlin',
       category: 'Motore Regole, Test e UI',
       description:
-        'Test Leak DNS, IPv6 5G e Bypass Browser (Chrome/Brave): verifica link ConnectivityManager, Dual-Stack ::/0, DNS Privato Android 16 e blocco QUIC UDP 443.',
+        'Diagnostica Reale Anti-7%: verifica DNS Privato ColorOS, server DNS attivi, leak IPv6 5G ed esegue 10 query DNS canary reali per misurare la protezione effettiva (NextShield vs Pi-hole).',
       content: `package com.nextshield.adblock.hosts
 
 import android.content.Context
 import android.net.ConnectivityManager
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.state.LiveProtectionSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 
 data class DnsLeakCheckItem(
     val id: String,
@@ -7435,7 +8071,116 @@ data class DnsLeakReport(
     val checks: List<DnsLeakCheckItem>
 )
 
+data class LiveCanaryProbeResult(
+    val domain: String,
+    val label: String,
+    val blocked: Boolean,
+    val resolvedTo: String
+)
+
+data class LiveAntiSevenAuditReport(
+    val activeProtectorLabel: String,
+    val activeDnsServers: List<String>,
+    val privateDnsActive: Boolean,
+    val privateDnsServerName: String?,
+    val ipv6GlobalDnsDetected: Boolean,
+    val liveBlockScorePercent: Int,
+    val blockedCount: Int,
+    val totalCount: Int,
+    val probes: List<LiveCanaryProbeResult>,
+    val warningHeadline: String
+)
+
 object DnsLeakDiagnostics {
+
+    private val LIVE_CANARY_PROBES: List<Pair<String, String>> = listOf(
+        "doubleclick.net" to "DoubleClick Root",
+        "googleads.g.doubleclick.net" to "Google DoubleClick Ads",
+        "pagead2.googlesyndication.com" to "Google AdSense",
+        "adservice.google.com" to "Google AdService",
+        "an.facebook.com" to "Meta Audience Network",
+        "app-measurement.com" to "Firebase Analytics",
+        "ads-api.tiktok.com" to "TikTok Ads SDK",
+        "adx.ads.oppomobile.com" to "ColorOS App Market Ads",
+        "stat.heytapmobile.com" to "HeyTap Telemetry",
+        "use-application-dns.net" to "Canary DoH Browser"
+    )
+
+    suspend fun runLiveAntiSevenAudit(
+        context: Context,
+        liveState: LiveProtectionSnapshot
+    ): LiveAntiSevenAuditReport = withContext(Dispatchers.IO) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeLink = runCatching { cm?.getLinkProperties(cm.activeNetwork) }.getOrNull()
+        val privateDnsActive = activeLink?.isPrivateDnsActive == true
+        val privateDnsHost = activeLink?.privateDnsServerName?.takeIf { it.isNotBlank() }
+        val dnsServers = activeLink?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+        val ipv6GlobalDns = activeLink?.dnsServers.orEmpty().any { addr ->
+            addr is Inet6Address && !addr.isLinkLocalAddress && !addr.isLoopbackAddress && !addr.isSiteLocalAddress
+        }
+
+        val probes = LIVE_CANARY_PROBES.map { (domain, label) ->
+            val outcome = withTimeoutOrNull(1800L) {
+                try {
+                    val addrs = InetAddress.getAllByName(domain)
+                    val ips = addrs.mapNotNull { it.hostAddress }
+                    val isSinkholed = ips.isEmpty() || ips.all { ip ->
+                        ip == "0.0.0.0" || ip == "::" || ip == "0:0:0:0:0:0:0:0" || ip == "127.0.0.1"
+                    }
+                    if (isSinkholed) {
+                        true to (ips.firstOrNull() ?: "0.0.0.0")
+                    } else {
+                        false to ips.first()
+                    }
+                } catch (_: UnknownHostException) {
+                    true to "NXDOMAIN"
+                } catch (t: Throwable) {
+                    false to (t.javaClass.simpleName)
+                }
+            } ?: (false to "Timeout")
+
+            LiveCanaryProbeResult(
+                domain = domain,
+                label = label,
+                blocked = outcome.first,
+                resolvedTo = outcome.second
+            )
+        }
+
+        val blockedCount = probes.count { it.blocked }
+        val totalCount = probes.size
+        val score = if (totalCount > 0) (blockedCount * 100) / totalCount else 0
+
+        val protectorLabel = when {
+            privateDnsActive -> "Bypass: DNS Privato Android (\${privateDnsHost ?: "Automatico"})"
+            liveState.piHoleCompanionActive -> "Pi-hole (\${liveState.piHoleCompanionSource ?: "WireGuard"})"
+            liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause -> "Pi-hole LAN (Wi-Fi Casa)"
+            liveState.active -> "NextShield VPN Locale"
+            score >= 80 -> "DNS LAN / Pi-hole Esterno"
+            else -> "Nessuno Scudo Attivo"
+        }
+
+        val warning = when {
+            privateDnsActive -> "Disattiva 'DNS Privato' in ColorOS 16: sta scavalcando Pi-hole/NextShield!"
+            score < 70 -> "Punteggio basso (\$score%): verifica 'Usa DNS sicuro = OFF' in Chrome/Brave e IPv6."
+            ipv6GlobalDns && !BuildConfig.ENABLE_IPV6 -> "Server DNS IPv6 rilevato senza tunnel Dual-Stack attivo."
+            else -> "Scudo verificato (\$score%): nessun bypass attivo rilevato."
+        }
+
+        LiveAntiSevenAuditReport(
+            activeProtectorLabel = protectorLabel,
+            activeDnsServers = dnsServers,
+            privateDnsActive = privateDnsActive,
+            privateDnsServerName = privateDnsHost,
+            ipv6GlobalDnsDetected = ipv6GlobalDns,
+            liveBlockScorePercent = score,
+            blockedCount = blockedCount,
+            totalCount = totalCount,
+            probes = probes,
+            warningHeadline = warning
+        )
+    }
+
     fun evaluate(
         context: Context,
         liveState: LiveProtectionSnapshot,
@@ -7444,9 +8189,9 @@ object DnsLeakDiagnostics {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val activeLink = runCatching { cm?.getLinkProperties(cm.activeNetwork) }.getOrNull()
         val hasPrivateDnsOverride = activeLink?.isPrivateDnsActive == true
-        val ipv4Safe = liveState.active
-        val ipv6Safe = liveState.active && BuildConfig.ENABLE_IPV6 && !hasPrivateDnsOverride
-        val quicSafe = liveState.active && BuildConfig.BLOCK_QUIC_ADS
+        val ipv4Safe = liveState.active || liveState.pausedByHomeWifi || liveState.piHoleCompanionActive
+        val ipv6Safe = ipv4Safe && BuildConfig.ENABLE_IPV6 && !hasPrivateDnsOverride
+        val quicSafe = ipv4Safe && BuildConfig.BLOCK_QUIC_ADS
 
         val checks = listOf(
             DnsLeakCheckItem(
@@ -7454,7 +8199,7 @@ object DnsLeakDiagnostics {
                 title = "DNS Leak IPv4",
                 badge = if (ipv4Safe) "Sicuro" else "Esposto",
                 protected = ipv4Safe,
-                detail = if (ipv4Safe) "Tunnel VpnService API 36 attivo" else "Avvia protezione per chiudere il leak IPv4"
+                detail = if (ipv4Safe) "Scudo attivo (NextShield o Pi-hole Companion)" else "Avvia protezione per chiudere il leak IPv4"
             ),
             DnsLeakCheckItem(
                 id = "ipv6",
@@ -7472,16 +8217,16 @@ object DnsLeakDiagnostics {
             ),
             DnsLeakCheckItem(
                 id = "quic_443",
-                title = "QUIC UDP 443 & Operatore",
+                title = "QUIC UDP 443 & HTTPS/SVCB",
                 badge = if (quicSafe) "Bloccato" else "Parziale",
                 protected = quicSafe,
-                detail = if (quicSafe) "Sinkhole HTTP/3 QUIC UDP 443 attivo" else "Traffico QUIC non filtrato"
+                detail = if (quicSafe) "Sinkhole HTTP/3 QUIC + record HTTPS Type 65 attivo" else "Traffico QUIC non filtrato"
             )
         )
 
         val leaks = checks.count { !it.protected }
         val score = ((checks.size - leaks) * 100) / checks.size
-        val headline = if (leaks == 0) "0 Leak Rilevati" else "$leaks Leak / Avvisi Rilevati"
+        val headline = if (leaks == 0) "0 Leak Rilevati" else "\$leaks Leak / Avvisi Rilevati"
 
         return DnsLeakReport(
             leakCount = leaks,
@@ -8434,10 +9179,14 @@ import com.nextshield.adblock.hosts.HostsImportManager
 import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.HostsSyncState
 import com.nextshield.adblock.hosts.ImportMergeMode
+import android.provider.Settings
+import com.nextshield.adblock.hosts.LiveAntiSevenAuditReport
 import com.nextshield.adblock.hosts.NewAppSentinelEngine
 import com.nextshield.adblock.hosts.NextLevelShieldEngine
 import com.nextshield.adblock.hosts.PendingPiHoleRule
 import com.nextshield.adblock.hosts.PhishingInspectionResult
+import com.nextshield.adblock.hosts.PiHoleGroupItem
+import com.nextshield.adblock.hosts.PiHoleRecentQuery
 import com.nextshield.adblock.hosts.PiHoleRemoteSummary
 import com.nextshield.adblock.hosts.PiHoleSyncConfig
 import com.nextshield.adblock.hosts.PiHoleSyncHistoryEntry
@@ -10106,9 +10855,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeSentinelLeakBurstSection(liveState: LiveProtectionSnapshot) {
+        val scope = rememberCoroutineScope()
         var browserDohClosed by remember { mutableStateOf(${config.dnsLeakDiagnostic.chromeDohBypassClosed ? 'true' : 'false'}) }
         var mitigatedBurstPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var shieldedSentinelPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var liveAuditReport by remember { mutableStateOf<LiveAntiSevenAuditReport?>(null) }
+        var runningLiveAudit by remember { mutableStateOf(false) }
 
         val sentinelApps = remember(liveState.recentLogs, shieldedSentinelPackages) {
             NewAppSentinelEngine.scanRecentApps(
@@ -10117,7 +10869,7 @@ class MainActivity : ComponentActivity() {
                 shieldedPackages = shieldedSentinelPackages
             )
         }
-        val leakReport = remember(liveState.active, browserDohClosed) {
+        val leakReport = remember(liveState.active, liveState.pausedByHomeWifi, liveState.piHoleCompanionActive, browserDohClosed) {
             DnsLeakDiagnostics.evaluate(
                 context = this@MainActivity,
                 liveState = liveState,
@@ -10141,11 +10893,197 @@ class MainActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Sentinel 24h, Test Leak DNS & Burst Alert",
+                    text = "Diagnostica Anti-7%, Sblocco 5m & Sleep-Guard",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = SapphireOnSurface
                 )
+                // Proposta 02: Sblocco Lampo 5 Minuti sugli ultimi 3 domini bloccati
+                val recentQuickBlocked = remember(liveState.recentLogs) {
+                    liveState.recentLogs.filter { it.blocked }.map { it.domain }.distinct().take(3)
+                }
+                if (recentQuickBlocked.isNotEmpty()) {
+                    var quickUnblockMsg by remember { mutableStateOf<String?>(null) }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SapphireInputBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sblocco Lampo «5 Minuti» (Ultimi bloccati)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphirePillActive
+                            )
+                            recentQuickBlocked.forEach { blockedDom ->
+                                TonalInfoRow(
+                                    title = blockedDom,
+                                    subtitle = "Sblocca solo questo dominio per 5 min · altri tracker bloccati",
+                                    trailing = "Sblocca 5m",
+                                    onClick = {
+                                        HostsRepository.addTemporaryAllow(blockedDom, 5)
+                                        quickUnblockMsg = "\$blockedDom sbloccato per 5 minuti (auto-riblocco attivo)"
+                                    }
+                                )
+                            }
+                            quickUnblockMsg?.let { StatusBanner(message = it, isSuccess = true) }
+                        }
+                    }
+                }
+                // Proposta 04: Sleep-Guard (Tracker a Schermo Spento / Standby 5G)
+                val savedStandbyMin = ((liveState.screenOffBlockedCount * 8L) / 60L).toInt()
+                TonalInfoRow(
+                    title = "Sleep-Guard (Schermo Spento)",
+                    subtitle = "\${liveState.screenOffBlockedCount} ping bloccati in standby · +\${savedStandbyMin} min 5G risparmiati",
+                    trailing = if (liveState.sleepGuardEnabled) "Attivo" else "Spento",
+                    onClick = {
+                        ProtectionStateStore.setSleepGuardEnabled(!liveState.sleepGuardEnabled)
+                    }
+                )
+                // Proposta 05: Radar CNAME Cloaking (Smaschera Tracker Nascosti)
+                var cnameRadarNotice by remember { mutableStateOf<String?>(null) }
+                TonalInfoRow(
+                    title = "Radar CNAME Cloaking",
+                    subtitle = "\${liveState.cnameBlockedCount} tracker camuffati bloccati · catena CNAME multi-hop",
+                    trailing = if (liveState.cnameCloakingShield) "Attivo" else "Spento",
+                    onClick = {
+                        ProtectionStateStore.setCnameCloakingShield(
+                            this@MainActivity,
+                            !liveState.cnameCloakingShield
+                        )
+                    }
+                )
+                if (liveState.recentCnameEvents.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SapphireInputBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            liveState.recentCnameEvents.take(4).forEach { ev ->
+                                TonalInfoRow(
+                                    title = "\${ev.firstPartyHost} -> \${ev.hiddenTracker}",
+                                    subtitle = "Bloccato (\${ev.hops} hop · \${ev.timeLabel})",
+                                    trailing = "Consenti",
+                                    onClick = {
+                                        HostsRepository.addCustomRule(ev.firstPartyHost, allow = true)
+                                        cnameRadarNotice = "\${ev.firstPartyHost} aggiunto in Whitelist"
+                                    }
+                                )
+                            }
+                            cnameRadarNotice?.let { StatusBanner(message = it, isSuccess = true) }
+                        }
+                    }
+                }
+                // Wave 4 Proposte 01–04: CMP Cookie, Broker Cross-App, Captive Portal 90s, Video Pre-Roll
+                TonalInfoRow(
+                    title = "Scudo Banner Cookie & Popup (CMP)",
+                    subtitle = "\${liveState.cookieBannersBlockedCount} banner CMP bloccati · Modalita sicura siti bancari",
+                    trailing = if (liveState.cookieShieldEnabled) "Attivo" else "Spento",
+                    onClick = {
+                        ProtectionStateStore.setCookieShieldEnabled(!liveState.cookieShieldEnabled)
+                    }
+                )
+                TonalInfoRow(
+                    title = "Scudo Cross-App & Broker ID",
+                    subtitle = "\${liveState.crossAppBrokerBlockedCount} ping AppsFlyer/Adjust/Branch isolati",
+                    trailing = if (liveState.crossAppBrokerShieldEnabled) "Isolati" else "Spento",
+                    onClick = {
+                        ProtectionStateStore.setCrossAppBrokerShieldEnabled(!liveState.crossAppBrokerShieldEnabled)
+                    }
+                )
+                val portalActive = liveState.captivePortalPassUntilMs > System.currentTimeMillis()
+                val portalRemSec = if (portalActive) {
+                    ((liveState.captivePortalPassUntilMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(1L)
+                } else 0L
+                TonalInfoRow(
+                    title = "Pass Captive Portal 90s (Treni · Hotel)",
+                    subtitle = if (portalActive) {
+                        "\${liveState.captivePortalNetworkName ?: "Wi-Fi Pubblico"} · scudo riattivo tra \${portalRemSec}s"
+                    } else {
+                        "Apre 90s per login Wi-Fi senza spegnere la VPN NextShield"
+                    },
+                    trailing = if (portalActive) "Riattiva" else "Pass 90s",
+                    onClick = {
+                        if (portalActive) {
+                            ProtectionStateStore.endCaptivePortalPass()
+                        } else {
+                            ProtectionStateStore.startCaptivePortalPass("Wi-Fi Pubblico", 90)
+                        }
+                    }
+                )
+                TonalInfoRow(
+                    title = "Scudo Video & Pre-Roll (Zero Schermo Nero)",
+                    subtitle = "\${liveState.videoAdsBlockedCount} spot Teads/VAST bloccati · Media CDN protetti",
+                    trailing = if (liveState.videoPrerollShieldEnabled) "Attivo" else "Spento",
+                    onClick = {
+                        ProtectionStateStore.setVideoPrerollShieldEnabled(!liveState.videoPrerollShieldEnabled)
+                    }
+                )
+                TonalInfoRow(
+                    title = if (runningLiveAudit) "Audit Live Anti-7% in corso..." else "Audit Reale Anti-7% (10 sonde DNS)",
+                    subtitle = liveAuditReport?.let { rep ->
+                        "\${rep.activeProtectorLabel} · Blocco reale \${rep.liveBlockScorePercent}% (\${rep.blockedCount}/\${rep.totalCount})"
+                    } ?: "Verifica dal vivo DNS Privato ColorOS, IPv6 5G e blocco tracker reale",
+                    trailing = liveAuditReport?.let { "\${it.liveBlockScorePercent}%" } ?: "Avvia",
+                    onClick = {
+                        if (!runningLiveAudit) {
+                            runningLiveAudit = true
+                            scope.launch {
+                                liveAuditReport = DnsLeakDiagnostics.runLiveAntiSevenAudit(
+                                    context = this@MainActivity,
+                                    liveState = liveState
+                                )
+                                runningLiveAudit = false
+                            }
+                        }
+                    }
+                )
+                liveAuditReport?.let { rep ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SapphireInputBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = rep.warningHeadline,
+                                fontSize = 12.sp,
+                                color = if (rep.liveBlockScorePercent >= 80 && !rep.privateDnsActive) SapphireSuccessText else SapphireCoralAction,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "DNS attivi: \${rep.activeDnsServers.ifEmpty { listOf("Default sistema") }.joinToString(", ")}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = SapphireMuted
+                            )
+                            if (rep.privateDnsActive) {
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Apri Impostazioni Rete (Disattiva DNS Privato)", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
                 TonalInfoRow(
                     title = "Sentinel Nuove App (24h)",
                     subtitle = if (sentinelApps.isEmpty()) {
@@ -12074,6 +13012,116 @@ class MainActivity : ComponentActivity() {
                                                 modifier = Modifier.weight(1f)
                                             ) {
                                                 Text("Riavvia FTL DNS", fontSize = 12.sp, maxLines = 1)
+                                            }
+                                        }
+
+                                        var companionQueries by remember { mutableStateOf<List<PiHoleRecentQuery>>(emptyList()) }
+                                        var loadingCompanionQueries by remember { mutableStateOf(false) }
+                                        var piHoleGroups by remember { mutableStateOf<List<PiHoleGroupItem>>(emptyList()) }
+                                        var selectedGroupId by remember { mutableIntStateOf(PiHoleSyncManager.loadTargetGroupId(this@MainActivity)) }
+
+                                        OutlinedButton(
+                                            enabled = !loadingCompanionQueries,
+                                            onClick = {
+                                                loadingCompanionQueries = true
+                                                coroutineScope.launch {
+                                                    val fetchedGroups = PiHoleSyncManager.fetchGroups(
+                                                        context = this@MainActivity,
+                                                        overrideConfig = piHoleConfig
+                                                    )
+                                                    if (fetchedGroups.isNotEmpty()) {
+                                                        piHoleGroups = fetchedGroups
+                                                    }
+                                                    companionQueries = PiHoleSyncManager.fetchRecentQueries(
+                                                        context = this@MainActivity,
+                                                        limit = 12,
+                                                        overrideConfig = piHoleConfig
+                                                    )
+                                                    if (companionQueries.isEmpty()) {
+                                                        remoteActionFeedback = "Nessuna query recente o Pi-hole v6 non raggiungibile"
+                                                        remoteActionOk = false
+                                                    } else {
+                                                        remoteActionFeedback = "Caricate \${companionQueries.size} query live e \${piHoleGroups.size} gruppi Pi-hole v6"
+                                                        remoteActionOk = true
+                                                    }
+                                                    loadingCompanionQueries = false
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = if (loadingCompanionQueries) "Carico query e gruppi Pi-hole v6..." else "Apri Query Live & Gruppi Pi-hole v6",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+
+                                        if (piHoleGroups.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Gruppo Pi-hole v6 target (Smartphone isolato da Smart TV)",
+                                                    fontSize = 11.sp,
+                                                    color = SapphireMuted
+                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    piHoleGroups.take(3).forEach { grp ->
+                                                        val isSelected = selectedGroupId == grp.id
+                                                        FilledTonalButton(
+                                                            onClick = {
+                                                                selectedGroupId = grp.id
+                                                                PiHoleSyncManager.saveTargetGroupId(this@MainActivity, grp.id)
+                                                                remoteActionFeedback = "Gruppo target impostato: \${grp.name} (#\${grp.id})"
+                                                                remoteActionOk = true
+                                                            },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                                containerColor = if (isSelected) SapphirePrimary else SapphireContainerHigh,
+                                                                contentColor = SapphireOnSurface
+                                                            ),
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Text(grp.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (companionQueries.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                companionQueries.take(6).forEach { q ->
+                                                    TonalInfoRow(
+                                                        title = q.domain,
+                                                        subtitle = "\${q.clientIp} · \${q.status} · \${q.timestampLabel}",
+                                                        trailing = if (q.blocked) "Consenti" else "Blocca",
+                                                        onClick = {
+                                                            coroutineScope.launch {
+                                                                val res = PiHoleSyncManager.quickSetDomainRule(
+                                                                    context = this@MainActivity,
+                                                                    domain = q.domain,
+                                                                    allow = q.blocked,
+                                                                    overrideConfig = piHoleConfig,
+                                                                    targetGroupId = selectedGroupId
+                                                                )
+                                                                remoteActionFeedback = res.message
+                                                                remoteActionOk = res.success
+                                                                if (res.success) {
+                                                                    companionQueries = companionQueries.map { item ->
+                                                                        if (item.domain == q.domain) {
+                                                                            item.copy(
+                                                                                blocked = !q.blocked,
+                                                                                status = if (q.blocked) "ALLOWLIST" else "GRAVITY"
+                                                                            )
+                                                                        } else item
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
 

@@ -591,6 +591,359 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
       'com.instagram.android': 'shield',
       'org.thoughtcrime.securesms': 'shield'
     }
+  },
+  piHoleCompanion: {
+    wireguardAwareCompanion: true,
+    autoResumeAfterWireguard: true,
+    showLivePiHoleQueries: true,
+    recentQueries: [
+      {
+        id: 'phq-1',
+        domain: 'googleads.g.doubleclick.net',
+        clientIp: '10.10.2.3',
+        status: 'GRAVITY',
+        blocked: true,
+        timestamp: '14:04:18'
+      },
+      {
+        id: 'phq-2',
+        domain: 'pagead2.googlesyndication.com',
+        clientIp: '10.10.2.3',
+        status: 'GRAVITY',
+        blocked: true,
+        timestamp: '14:04:11'
+      },
+      {
+        id: 'phq-3',
+        domain: 'adx.ads.oppomobile.com',
+        clientIp: '10.10.2.3',
+        status: 'GRAVITY',
+        blocked: true,
+        timestamp: '14:03:54'
+      },
+      {
+        id: 'phq-4',
+        domain: 'api.sofascore.com',
+        clientIp: '10.10.2.3',
+        status: 'FORWARDED',
+        blocked: false,
+        timestamp: '14:03:42'
+      },
+      {
+        id: 'phq-5',
+        domain: 'app-measurement.com',
+        clientIp: '10.10.2.3',
+        status: 'GRAVITY',
+        blocked: true,
+        timestamp: '14:03:29'
+      }
+    ]
+  },
+  proDnsEngine: {
+    blockDohCanaries: true,
+    stripHttpsSvcbQuic: true,
+    deepMultiHopCname: true,
+    adblockSyntaxIndex: true,
+    fullIpv6Capture: true
+  },
+  quickUnblock: {
+    enabled: true,
+    windowSeconds: 10,
+    defaultDurationMinutes: 5,
+    recentBlockedDomains: [
+      {
+        domain: 'auth-3ds.nexi.it',
+        appName: 'Google Chrome · Pagamenti',
+        categoryLabel: '3DS / Autenticazione',
+        secondsAgo: 3
+      },
+      {
+        domain: 'cdn.spid.gov.it',
+        appName: 'PosteID / SPID',
+        categoryLabel: 'Identità Digitale',
+        secondsAgo: 6
+      },
+      {
+        domain: 'checkout.stripe.com',
+        appName: 'Amazon / Shopping',
+        categoryLabel: 'Checkout Pagamento',
+        secondsAgo: 9
+      }
+    ]
+  },
+  sleepGuard: {
+    enabled: true,
+    startHour: 0,
+    endHour: 7,
+    vampireDomains: [
+      {
+        domain: 'ads-api.tiktok.com',
+        appName: 'TikTok / Instagram',
+        pingsPerNight: 94,
+        blockedInStandby: true
+      },
+      {
+        domain: 'stat.heytapmobile.com',
+        appName: 'Servizi ColorOS',
+        pingsPerNight: 68,
+        blockedInStandby: true
+      },
+      {
+        domain: 'app-measurement.com',
+        appName: 'Firebase Analytics',
+        pingsPerNight: 51,
+        blockedInStandby: true
+      },
+      {
+        domain: 'events.data.microsoft.com',
+        appName: 'Outlook / Telemetria',
+        pingsPerNight: 38,
+        blockedInStandby: true
+      },
+      {
+        domain: 'sdk.iad-01.braze.com',
+        appName: 'Marketing SDK',
+        pingsPerNight: 61,
+        blockedInStandby: false
+      }
+    ]
+  },
+  piHoleGroups: {
+    enabled: true,
+    selectedGroupId: 2,
+    autoSyncOnHomeOrWireguard: true,
+    lastGroupSyncAt: 'Oggi 14:12',
+    groups: [
+      {
+        id: 2,
+        name: 'Smartphone OnePlus 15',
+        description: 'Regole mobili dedicate (WireGuard + Wi-Fi Casa)',
+        enabled: true
+      },
+      {
+        id: 0,
+        name: 'Default',
+        description: 'Gruppo globale predefinito Pi-hole v6',
+        enabled: true
+      },
+      {
+        id: 1,
+        name: 'Smart TV LAN',
+        description: 'Protetto · nessuna eccezione da smartphone',
+        enabled: true,
+        protectedLan: true
+      },
+      {
+        id: 3,
+        name: 'IoT',
+        description: 'Domotica VLAN isolata',
+        enabled: true,
+        protectedLan: true
+      }
+    ],
+    groupRules: [
+      {
+        domain: 'api.sofascore.com',
+        listType: 'allow',
+        groupId: 2,
+        syncedAt: '14:12'
+      },
+      {
+        domain: 'metrics.corriere.it',
+        listType: 'deny',
+        groupId: 2,
+        syncedAt: '14:08'
+      },
+      {
+        domain: 'adx.ads.oppomobile.com',
+        listType: 'deny',
+        groupId: 2,
+        syncedAt: '13:55'
+      }
+    ]
+  },
+  cnameRadar: {
+    enabled: true,
+    detections: [
+      {
+        id: 'cname-corriere',
+        firstPartyHost: 'metrics.corriere.it',
+        cnameChain: ['corriere.it.102.112.2o7.net', 'adobe.omtrdc.net'],
+        hiddenTracker: 'adobe.omtrdc.net',
+        trackerVendor: 'Adobe Analytics',
+        appName: 'Google Chrome',
+        hitsToday: 7,
+        lastSeenAt: '14:18'
+      },
+      {
+        id: 'cname-subito',
+        firstPartyHost: 's.subito.it',
+        cnameChain: ['subito.it.eulerian.net', 'eulerian.net'],
+        hiddenTracker: 'eulerian.net',
+        trackerVendor: 'Eulerian Technologies',
+        appName: 'Subito / Chrome',
+        hitsToday: 5,
+        lastSeenAt: '14:11'
+      },
+      {
+        id: 'cname-zalando',
+        firstPartyHost: 'trk.zalando.it',
+        cnameChain: ['dnsdelegation.zalando.criteo.com', 'criteo.com'],
+        hiddenTracker: 'criteo.com',
+        trackerVendor: 'Criteo Retargeting',
+        appName: 'Zalando',
+        hitsToday: 4,
+        lastSeenAt: '13:54'
+      },
+      {
+        id: 'cname-ansa',
+        firstPartyHost: 'data.ansa.it',
+        cnameChain: ['ansa.pardot.com', 'go.pardot.com'],
+        hiddenTracker: 'go.pardot.com',
+        trackerVendor: 'Salesforce Pardot',
+        appName: 'Google Chrome',
+        hitsToday: 2,
+        lastSeenAt: '13:29'
+      }
+    ]
+  },
+  cookieAnnoyanceShield: {
+    enabled: true,
+    bankingSafeMode: true,
+    protectedBankingHosts: [
+      'intesasanpaolo.com',
+      'unicredit.it',
+      'poste.it',
+      'nexi.it',
+      'paypal.com'
+    ],
+    modules: [
+      {
+        id: 'onetrust_cookiebot',
+        label: 'OneTrust & Cookiebot',
+        vendors: 'cdn.cookielaw.org · consent.cookiebot.com',
+        domains: ['cdn.cookielaw.org', 'consent.cookiebot.com', 'geolocation.onetrust.com'],
+        blockedToday: 28,
+        enabled: true
+      },
+      {
+        id: 'quantcast_didomi',
+        label: 'Quantcast Choice & Didomi',
+        vendors: 'sdk.privacy-center.org · cmp.quantcast.com',
+        domains: ['sdk.privacy-center.org', 'api.privacy-center.org', 'cmp.quantcast.com'],
+        blockedToday: 19,
+        enabled: true
+      },
+      {
+        id: 'app_banners_newsletter',
+        label: 'Popup «Apri nell’App» & Newsletter',
+        vendors: 'static.klaviyo.com · optinmonster.com',
+        domains: ['static.klaviyo.com', 'a.optmnstr.com', 'smartbanner.app.link'],
+        blockedToday: 11,
+        enabled: true
+      },
+      {
+        id: 'support_chat_widgets',
+        label: 'Widget Chat Supporto Invasivi',
+        vendors: 'widget.intercom.io · js.driftt.com',
+        domains: ['widget.intercom.io', 'js.driftt.com', 'static.zdassets.com'],
+        blockedToday: 5,
+        enabled: false
+      }
+    ]
+  },
+  crossAppBrokerShield: {
+    enabled: true,
+    brokers: [
+      {
+        id: 'appsflyer',
+        name: 'AppsFlyer',
+        sdkLabel: 'Attribuzione & Device Graph',
+        domains: ['t.appsflyer.com', 'launches.appsflyer.com', 'inapps.appsflyer.com'],
+        connectedApps: ['Instagram', 'Subito', 'Zalando', 'Temu', 'Deliveroo', 'TikTok'],
+        blocked: true,
+        hitsToday: 34
+      },
+      {
+        id: 'adjust',
+        name: 'Adjust SDK',
+        sdkLabel: 'Cross-App Identity Matching',
+        domains: ['app.adjust.com', 'app.eu.adjust.com', 's2s.adjust.com'],
+        connectedApps: ['Spotify', 'Glovo', 'Booking', 'Vinted', 'eBay'],
+        blocked: true,
+        hitsToday: 27
+      },
+      {
+        id: 'branch',
+        name: 'Branch Deep-Link',
+        sdkLabel: 'Persona & Cross-Device Graph',
+        domains: ['api2.branch.io', 'cdn.branch.io', 'bnc.lt'],
+        connectedApps: ['Reddit', 'Pinterest', 'Airbnb', 'Spotify'],
+        blocked: true,
+        hitsToday: 19
+      },
+      {
+        id: 'kochava_singular',
+        name: 'Kochava & Singular',
+        sdkLabel: 'Ad Attribution & Retargeting ID',
+        domains: ['control.kochava.com', 'sdk-api-v1.singular.net'],
+        connectedApps: ['TikTok', 'Temu', 'Booking'],
+        blocked: true,
+        hitsToday: 14
+      }
+    ]
+  },
+  captivePortalPass: {
+    autoDetectEnabled: true,
+    defaultDurationSeconds: 90,
+    blockPublicLanScansAfterLogin: true,
+    activePass: null,
+    lastCompletedPortal: 'Frecciarossa Wi-Fi · portal.frecciarossa.it'
+  },
+  videoPrerollShield: {
+    enabled: true,
+    zeroBlackScreenCdnGuard: true,
+    protectedStreamCdns: [
+      'akamaized.net',
+      'cloudfront.net',
+      'fastly.net',
+      'mediaset.net',
+      'rai.it'
+    ],
+    modules: [
+      {
+        id: 'teads_outstream',
+        label: 'Teads Outstream Autoplay',
+        description: 'Blocca video pubblicitari in-read tra i paragrafi di notizie',
+        domains: ['a.teads.tv', 'cdn.teads.tv', 't.teads.tv'],
+        blockedToday: 14,
+        enabled: true
+      },
+      {
+        id: 'taboola_video',
+        label: 'Taboola & Outbrain Video',
+        description: 'Ferma riquadri video sponsorizzati e widget autoplay in fondo articolo',
+        domains: ['cdn.taboola.com', 'trc.taboola.com', 'video.outbrain.com'],
+        blockedToday: 9,
+        enabled: true
+      },
+      {
+        id: 'freewheel_spotx',
+        label: 'Freewheel & SpotX Pre-Roll',
+        description: 'Intercetta server VAST/DAI prima dell’avvio dei video web',
+        domains: ['v.fwmrm.net', 'search.spotxchange.com', 'sync.spotxchange.com'],
+        blockedToday: 8,
+        enabled: true
+      },
+      {
+        id: 'ima_vast_beacons',
+        label: 'Google IMA & Beacon Video',
+        description: 'Elimina telemetria di visualizzazione spot e tag VPAID',
+        domains: ['imasdk.googleapis.com', 'pubads.g.doubleclick.net', 'pixel.moatads.com'],
+        blockedToday: 6,
+        enabled: true
+      }
+    ]
   }
 };
 

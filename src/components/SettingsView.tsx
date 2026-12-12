@@ -46,15 +46,18 @@ import type {
   CosmeticFilterSettings,
   DnsBlockResponse,
   DnsSecurityAuditResult,
+  ExternalVpnAppId,
   FamilyPresetId,
   FamilyQrSettings,
   LinkCleanerSettings,
   PiHoleApiVersion,
+  PiHoleCompanionSettings,
   PiHoleConflictPolicy,
   PiHoleRemoteMaintenanceAction,
   PiHoleRemotePauseMinutes,
   PiHoleSyncIntervalHours,
   PiHoleSyncSettings,
+  ProDnsEngineSettings,
   SimulatedNetworkType,
   UpstreamBenchmarkSettings,
   UpstreamDnsId,
@@ -64,6 +67,8 @@ import type {
 import { ColorOsCompatView } from './ColorOsCompatView';
 import { DoqAndPrivacyToolsView } from './DoqAndPrivacyToolsView';
 import { FamilyQrZeroScamCard } from './FamilyQrZeroScamCard';
+import { PiHoleCompanionCard } from './PiHoleCompanionCard';
+import { PiHoleGroupsSyncCard } from './PiHoleGroupsSyncCard';
 
 export type SettingsSubTab = 'pihole' | 'dns_privacy' | 'family_qr' | 'import' | 'coloros';
 
@@ -71,6 +76,14 @@ interface SettingsViewProps {
   config: AdAwayConfig;
   initialTab?: SettingsSubTab;
   onUpdatePiHoleSync: (patch: Partial<PiHoleSyncSettings>) => void;
+  onUpdatePiHoleCompanion: (patch: Partial<PiHoleCompanionSettings>) => void;
+  onSelectCompanionScenario: (network: SimulatedNetworkType, externalVpn: ExternalVpnAppId) => void;
+  onQuickPiHoleCompanionDecision: (domain: string, allow: boolean) => void;
+  onRefreshPiHoleCompanionQueries: () => void;
+  onSelectPiHoleGroup: (groupId: number) => void;
+  onTogglePiHoleGroupAutoSync: (enabled: boolean) => void;
+  onSyncPiHoleGroupNow: () => void;
+  onUpdateProDns: (patch: Partial<ProDnsEngineSettings>) => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onSyncFromPiHoleNow: () => void;
   onPushToPiHoleNow: () => void;
@@ -108,6 +121,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   config,
   initialTab = 'pihole',
   onUpdatePiHoleSync,
+  onUpdatePiHoleCompanion,
+  onSelectCompanionScenario,
+  onQuickPiHoleCompanionDecision,
+  onRefreshPiHoleCompanionQueries,
+  onSelectPiHoleGroup,
+  onTogglePiHoleGroupAutoSync,
+  onSyncPiHoleGroupNow,
+  onUpdateProDns,
   onUpdateWifiAutomation,
   onSyncFromPiHoleNow,
   onPushToPiHoleNow,
@@ -348,6 +369,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* SUB-TAB 1: AUTO-SYNC PI-HOLE */}
       {activeTab === 'pihole' && (
         <div className="space-y-6">
+          <PiHoleCompanionCard
+            config={config}
+            onUpdateCompanion={onUpdatePiHoleCompanion}
+            onSelectScenario={onSelectCompanionScenario}
+            onQuickDomainDecision={onQuickPiHoleCompanionDecision}
+            onRefreshLiveQueries={onRefreshPiHoleCompanionQueries}
+          />
+
+          <PiHoleGroupsSyncCard
+            config={config}
+            onSelectGroup={onSelectPiHoleGroup}
+            onToggleAutoSync={onTogglePiHoleGroupAutoSync}
+            onSyncGroupNow={onSyncPiHoleGroupNow}
+          />
+
           <section
             aria-label="Configurazione Auto-Sync Pi-hole"
             className="bg-white dark:bg-[#142646] rounded-[26px] p-5 sm:p-6 space-y-5"
@@ -1673,6 +1709,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onUpdateUpstreamBenchmark={onUpdateUpstreamBenchmark}
           onUpdateLinkCleaner={onUpdateLinkCleaner}
           onToggleCnameHostWhitelist={onToggleCnameHostWhitelist}
+          onUpdateProDns={onUpdateProDns}
           onNotify={onNotify}
         />
       )}

@@ -171,7 +171,7 @@ export interface TopTrackerItem {
   sharePercent: number;
 }
 
-export type TemporaryAllowDurationMinutes = 15 | 60 | 240;
+export type TemporaryAllowDurationMinutes = 5 | 15 | 60 | 240;
 
 export interface TemporaryAllowRule {
   id: string;
@@ -664,6 +664,269 @@ export interface AppPrivacyXraySettings {
   perAppFirewall: Record<string, AppFirewallMode>;
 }
 
+// Upgrade 01 — Pi-hole v6 Companion & WireGuard-Aware Mode
+export interface PiHoleCompanionQueryEntry {
+  id: string;
+  domain: string;
+  clientIp: string;
+  status: 'GRAVITY' | 'FORWARDED' | 'CACHE' | 'ALLOWLIST';
+  blocked: boolean;
+  timestamp: string;
+}
+
+export interface PiHoleCompanionSettings {
+  wireguardAwareCompanion: boolean;
+  autoResumeAfterWireguard: boolean;
+  showLivePiHoleQueries: boolean;
+  recentQueries: PiHoleCompanionQueryEntry[];
+}
+
+export type ActiveProtectorKind =
+  | 'nextshield_local'
+  | 'pihole_home_wifi'
+  | 'pihole_wireguard'
+  | 'unprotected';
+
+export interface PiHoleCompanionRuntimeStatus {
+  mode: 'companion_home_wifi' | 'companion_wireguard' | 'local_shield' | 'idle';
+  activeProtector: ActiveProtectorKind;
+  headline: string;
+  detail: string;
+  piHoleTargetHost: string;
+  vpnTunnelSuspended: boolean;
+}
+
+// Upgrade 02 — Diagnostica Reale "Anti-7%" (Live Shield & DNS Leak Audit)
+export interface AntiSevenProbeItem {
+  domain: string;
+  label: string;
+  category: 'Ads' | 'Tracker' | 'ColorOS' | 'Canary DoH';
+  blocked: boolean;
+  resolvedTo: string;
+  reason: string;
+}
+
+export interface AntiSevenRemediation {
+  id: string;
+  title: string;
+  detail: string;
+  fixActionId:
+    | 'enable_protection'
+    | 'enable_ipv6'
+    | 'close_browser_doh'
+    | 'enable_doh_canary'
+    | 'block_quic';
+  ctaLabel: string;
+}
+
+export interface AntiSevenAuditReport {
+  activeProtector: ActiveProtectorKind;
+  protectorLabel: string;
+  protectorDetail: string;
+  liveBlockScorePercent: number;
+  blockedProbes: number;
+  totalProbes: number;
+  privateDnsRisk: boolean;
+  ipv6LeakRisk: boolean;
+  dohCanaryProtected: boolean;
+  testedAt: string;
+  probes: AntiSevenProbeItem[];
+  remediations: AntiSevenRemediation[];
+}
+
+// Upgrade 03 — Motore DNS Android Pro (5G ~97%+)
+export interface ProDnsEngineSettings {
+  blockDohCanaries: boolean;
+  stripHttpsSvcbQuic: boolean;
+  deepMultiHopCname: boolean;
+  adblockSyntaxIndex: boolean;
+  fullIpv6Capture: boolean;
+}
+
+// Wave 2 — Proposta 02: Sblocco Lampo «5 Minuti» (Ultimi Domini Bloccati)
+export interface QuickUnblockCandidate {
+  domain: string;
+  appName: string;
+  categoryLabel: string;
+  secondsAgo: number;
+  activeUnblockExpiresAtMs: number | null;
+}
+
+export interface QuickUnblockSettings {
+  enabled: boolean;
+  windowSeconds: number;
+  defaultDurationMinutes: 5 | 10 | 15;
+  recentBlockedDomains: Array<{
+    domain: string;
+    appName: string;
+    categoryLabel: string;
+    secondsAgo: number;
+  }>;
+}
+
+// Wave 2 — Proposta 04: Sleep-Guard (Tracker a Schermo Spento / Standby 5G)
+export interface SleepGuardVampireDomain {
+  domain: string;
+  appName: string;
+  pingsPerNight: number;
+  blockedInStandby: boolean;
+}
+
+export interface SleepGuardHourlyBucket {
+  hourLabel: string;
+  blockedPings: number;
+  wakeupPeaks: number;
+}
+
+export interface SleepGuardSettings {
+  enabled: boolean;
+  startHour: number;
+  endHour: number;
+  vampireDomains: SleepGuardVampireDomain[];
+}
+
+export interface SleepGuardReport {
+  totalBlockedPings: number;
+  estimatedStandbyMinutesSaved: number;
+  activeVampireBlocks: number;
+  totalVampires: number;
+  hourlyBuckets: SleepGuardHourlyBucket[];
+}
+
+// Wave 2 — Proposta 05: Sync Intelligente Gruppi Pi-hole v6
+export interface PiHoleV6Group {
+  id: number;
+  name: string;
+  description: string;
+  enabled: boolean;
+  protectedLan?: boolean;
+}
+
+export interface PiHoleGroupRuleItem {
+  domain: string;
+  listType: 'allow' | 'deny';
+  groupId: number;
+  syncedAt: string;
+}
+
+export interface PiHoleGroupSyncSettings {
+  enabled: boolean;
+  selectedGroupId: number;
+  autoSyncOnHomeOrWireguard: boolean;
+  lastGroupSyncAt: string;
+  groups: PiHoleV6Group[];
+  groupRules: PiHoleGroupRuleItem[];
+}
+
+// Wave 3 — Proposta 05: Radar CNAME Cloaking (Smaschera Tracker Nascosti)
+export interface CnameRadarDetection {
+  id: string;
+  firstPartyHost: string;
+  cnameChain: string[];
+  hiddenTracker: string;
+  trackerVendor: string;
+  appName: string;
+  hitsToday: number;
+  lastSeenAt: string;
+}
+
+export interface CnameRadarSettings {
+  enabled: boolean;
+  detections: CnameRadarDetection[];
+}
+
+// Wave 4 — Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker)
+export type CookieShieldModuleId =
+  | 'onetrust_cookiebot'
+  | 'quantcast_didomi'
+  | 'app_banners_newsletter'
+  | 'support_chat_widgets';
+
+export interface CookieShieldModule {
+  id: CookieShieldModuleId;
+  label: string;
+  vendors: string;
+  domains: string[];
+  blockedToday: number;
+  enabled: boolean;
+}
+
+export interface CookieAnnoyanceShieldSettings {
+  enabled: boolean;
+  bankingSafeMode: boolean;
+  protectedBankingHosts: string[];
+  modules: CookieShieldModule[];
+}
+
+// Wave 4 — Proposta 02: Scudo Cross-App & Broker Identità Pubblicitaria
+export type CrossAppBrokerId = 'appsflyer' | 'adjust' | 'branch' | 'kochava_singular';
+
+export interface CrossAppBrokerEntry {
+  id: CrossAppBrokerId;
+  name: string;
+  sdkLabel: string;
+  domains: string[];
+  connectedApps: string[];
+  blocked: boolean;
+  hitsToday: number;
+}
+
+export interface CrossAppBrokerShieldSettings {
+  enabled: boolean;
+  brokers: CrossAppBrokerEntry[];
+}
+
+// Wave 4 — Proposta 03: Pass Captive Portal 90s (Treni · Hotel · Aeroporti)
+export type CaptivePortalCategory = 'train' | 'hotel' | 'airport';
+
+export interface CaptivePortalPreset {
+  id: string;
+  networkName: string;
+  portalHost: string;
+  category: CaptivePortalCategory;
+}
+
+export interface ActiveCaptivePortalPass {
+  presetId: string;
+  networkName: string;
+  portalHost: string;
+  category: CaptivePortalCategory;
+  startedAtMs: number;
+  expiresAtMs: number;
+  durationSeconds: number;
+}
+
+export interface CaptivePortalPassSettings {
+  autoDetectEnabled: boolean;
+  defaultDurationSeconds: 60 | 90 | 180;
+  blockPublicLanScansAfterLogin: boolean;
+  activePass: ActiveCaptivePortalPass | null;
+  lastCompletedPortal: string | null;
+}
+
+// Wave 4 — Proposta 04: Scudo Video & Pre-Roll Web (Zero Schermo Nero)
+export type VideoShieldModuleId =
+  | 'teads_outstream'
+  | 'taboola_video'
+  | 'freewheel_spotx'
+  | 'ima_vast_beacons';
+
+export interface VideoShieldModule {
+  id: VideoShieldModuleId;
+  label: string;
+  description: string;
+  domains: string[];
+  blockedToday: number;
+  enabled: boolean;
+}
+
+export interface VideoPrerollShieldSettings {
+  enabled: boolean;
+  zeroBlackScreenCdnGuard: boolean;
+  protectedStreamCdns: string[];
+  modules: VideoShieldModule[];
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -695,6 +958,16 @@ export interface AdAwayConfig {
   emailClipboardGuardian: EmailClipboardGuardianSettings;
   familyQr: FamilyQrSettings;
   appPrivacyXray: AppPrivacyXraySettings;
+  piHoleCompanion: PiHoleCompanionSettings;
+  proDnsEngine: ProDnsEngineSettings;
+  quickUnblock: QuickUnblockSettings;
+  sleepGuard: SleepGuardSettings;
+  piHoleGroups: PiHoleGroupSyncSettings;
+  cnameRadar: CnameRadarSettings;
+  cookieAnnoyanceShield: CookieAnnoyanceShieldSettings;
+  crossAppBrokerShield: CrossAppBrokerShieldSettings;
+  captivePortalPass: CaptivePortalPassSettings;
+  videoPrerollShield: VideoPrerollShieldSettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

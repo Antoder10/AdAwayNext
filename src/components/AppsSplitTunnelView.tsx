@@ -5,10 +5,12 @@ import type {
   AdAwayConfig,
   AppCategory,
   AppFirewallMode,
+  CrossAppBrokerId,
   NewAppSentinelSettings
 } from '../engine/types';
 import { AppPrivacyXrayCard } from './AppPrivacyXrayCard';
 import { AppSentinelCard } from './AppSentinelCard';
+import { CrossAppBrokerShieldCard } from './CrossAppBrokerShieldCard';
 
 export type AppsSubTab = 'xray' | 'split_tunnel' | 'sentinel';
 
@@ -24,6 +26,8 @@ interface AppsSplitTunnelViewProps {
   onSimulateNewAppInstall: () => void;
   onSetAppFirewallMode: (packageName: string, appName: string, mode: AppFirewallMode) => void;
   onToggleNightShield: (enabled: boolean) => void;
+  onToggleCrossAppBroker: (brokerId: CrossAppBrokerId) => void;
+  onSeverAllCrossAppBrokers: () => void;
 }
 
 const PACKAGE_REGEX = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
@@ -47,7 +51,9 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
   onSplitTunnelSentinelApp,
   onSimulateNewAppInstall,
   onSetAppFirewallMode,
-  onToggleNightShield
+  onToggleNightShield,
+  onToggleCrossAppBroker,
+  onSeverAllCrossAppBrokers
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<AppsSubTab>(initialTab);
   const [search, setSearch] = useState('');
@@ -182,11 +188,18 @@ export const AppsSplitTunnelView: React.FC<AppsSplitTunnelViewProps> = ({
       </div>
 
       {activeSubTab === 'xray' ? (
-        <AppPrivacyXrayCard
-          config={config}
-          onSetAppFirewallMode={onSetAppFirewallMode}
-          onToggleNightShield={onToggleNightShield}
-        />
+        <div className="space-y-6">
+          <CrossAppBrokerShieldCard
+            config={config}
+            onToggleBroker={onToggleCrossAppBroker}
+            onSeverAllBrokers={onSeverAllCrossAppBrokers}
+          />
+          <AppPrivacyXrayCard
+            config={config}
+            onSetAppFirewallMode={onSetAppFirewallMode}
+            onToggleNightShield={onToggleNightShield}
+          />
+        </div>
       ) : activeSubTab === 'sentinel' ? (
         <AppSentinelCard
           config={config}
