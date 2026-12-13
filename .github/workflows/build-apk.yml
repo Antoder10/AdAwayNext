@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Nome versione (es. 7.1.1 — lascia vuoto per versione automatica)'
+        description: 'Nome versione (es. 1.0.42 — lascia vuoto per v1.0.<run_number>)'
         required: false
         default: ''
       publish_release:
-        description: 'Pubblica una GitHub Release con APK firmato pronto al download'
+        description: 'Pubblica su GitHub Releases con APK firmato pronto al download'
         type: boolean
         default: true
 
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Test, Sign & Release APK (Android 16 / OnePlus 15)
+    name: Test, Sign & Publish APK Release (Android 16 / OnePlus 15)
     runs-on: ubuntu-latest
 
     steps:
@@ -55,26 +55,29 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Compute Auto-Incrementing Version Code & Official Release Tag
+      - name: Compute Auto-Incrementing Version Code & Release Tag
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((72000 + RUN_NUMBER))
           if [ -n "$INPUT_VERSION_NAME" ]; then
             if ! printf '%s' "$INPUT_VERSION_NAME" | grep -Eq '^[vV]?[0-9A-Za-z._-]{1,32}$'; then
               echo "::error::Nome versione non valido: ammessi solo caratteri alfanumerici, punti, trattini e underscore."
               exit 1
             fi
-            VERSION_NAME="$INPUT_VERSION_NAME"
+            VERSION_NAME="${INPUT_VERSION_NAME#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF#refs/tags/v}"
           else
-            VERSION_NAME="7.2.${GITHUB_RUN_NUMBER}"
+            VERSION_NAME="1.0.${RUN_NUMBER}"
           fi
-          RELEASE_TAG="v${VERSION_NAME#v}"
+          RELEASE_TAG="v1.0.${RUN_NUMBER}"
+          APK_TITLE="NextShield-${RELEASE_TAG}.apk"
           echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=${VERSION_NAME#v}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "APK_TITLE=${APK_TITLE}" >> "$GITHUB_ENV"
 
       - name: Run All 5 Kotlin JUnit 4 Test Suites
         run: gradle -p android-build testDebugUnitTest --stacktrace
@@ -141,11 +144,18 @@ jobs:
 
       - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
         run: |
-          mkdir -p dist-apk
+          rm -rf release-assets
+          mkdir -p release-assets
           RELEASE_APK=$(ls android-build/app/build/outputs/apk/release/*.apk | head -n 1)
-          FINAL_APK="dist-apk/NextShield-v${APP_VERSION_NAME}-release.apk"
+          FINAL_APK="release-assets/${APK_TITLE}"
           cp "$RELEASE_APK" "$FINAL_APK"
           echo "FINAL_APK=${FINAL_APK}" >> "$GITHUB_ENV"
+
+          # Se presente anche un modulo Wear OS compilato, include 'wear' nel nome per GithubDock
+          WEAR_APK=$(find android-build -path "*/build/outputs/apk/release/*wear*.apk" -o -path "*/wear/build/outputs/apk/release/*.apk" 2>/dev/null | head -n 1 || true)
+          if [ -n "$WEAR_APK" ] && [ -f "$WEAR_APK" ]; then
+            cp "$WEAR_APK" "release-assets/NextShield-${RELEASE_TAG}-wear.apk"
+          fi
 
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           BADGING=$("$AAPT2" dump badging "$FINAL_APK")
@@ -172,8 +182,8 @@ jobs:
             echo "| --- | --- |"
             echo "| Package ID | \`com.nextshield.adblock\` (indipendente da \`org.adaway\`) |"
             echo "| Tipo Build | **Release Ufficiale** (R8, \`debuggable=false\`, V2/V3) |"
-            echo "| Versione | \`${APP_VERSION_NAME}\` (\`versionCode: ${APP_VERSION_CODE}\`) |"
-            echo "| File APK | \`NextShield-v${APP_VERSION_NAME}-release.apk\` |"
+            echo "| Release Tag | \`${RELEASE_TAG}\` (\`versionCode: ${APP_VERSION_CODE}\`) |"
+            echo "| File APK | \`${APK_TITLE}\` |"
             echo "| Firma | \`${SIGNING_MODE}\` |"
             echo "| Certificato SHA-256 | \`${SHA256}\` |"
             echo ""
@@ -184,19 +194,36 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Official Signed Release APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdAwayNext-Android16-Release-Signed-APK
-          path: dist-apk/NextShield-*-release.apk
-          if-no-files-found: error
+      - name: Publish Signed APK Directly to GitHub Releases (Zero Artifact Quota)
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish_release != false)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_FULL_NAME: ${{ github.repository }}
+        run: |
+          TAG="v1.0.${RUN_NUMBER}"
+          shopt -s nullglob
+          ASSETS=(release-assets/*.apk)
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "::error::Nessun APK Release trovato in release-assets/ da pubblicare."
+            exit 1
+          fi
 
-      - name: Publish Official GitHub Release
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: NextShield ${{ env.RELEASE_TAG }} (Release Ufficiale Android 16)
-          generate_release_notes: true
-          files: |
-            ${{ env.FINAL_APK }}
+          if gh release view "$TAG" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO_FULL_NAME" --clobber
+            echo "✅ GitHub Release \`${TAG}\` aggiornata con \`${APK_TITLE}\` (--clobber)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            RELEASE_FLAGS=(--latest)
+            if [[ "$REF_NAME" == autofix/* ]]; then
+              RELEASE_FLAGS=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --repo "$REPO_FULL_NAME" \
+              --target "$COMMIT_SHA" \
+              --title "NextShield ${TAG}" \
+              --generate-notes \
+              "${RELEASE_FLAGS[@]}"
+            echo "✅ GitHub Release \`${TAG}\` pubblicata con \`${APK_TITLE}\` (${RELEASE_FLAGS[*]})." >> "$GITHUB_STEP_SUMMARY"
+          fi

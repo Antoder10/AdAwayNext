@@ -36,7 +36,9 @@ test('generateAndroidProject passes 10/10 Million-Dollar API 36 / ColorOS 16 / G
   assert.ok(appGradle?.content.includes('providers.gradleProperty("appVersionCode")'));
 
   const ciWorkflow = files.find((f) => f.path === '.github/workflows/build-apk.yml');
-  assert.ok(ciWorkflow?.content.includes('softprops/action-gh-release@v2'));
+  assert.ok(ciWorkflow?.content.includes('gh release create'));
+  assert.ok(ciWorkflow?.content.includes('gh release upload'));
+  assert.ok(!ciWorkflow?.content.includes('actions/upload-artifact'));
   assert.ok(ciWorkflow?.content.includes('apksigner'));
 
   const manifest = files.find((f) => f.path === 'app/src/main/AndroidManifest.xml');
@@ -478,7 +480,7 @@ test('DnsPacketEngine forwards DNS to Home Wi-Fi LAN / Pi-hole DNS instead of Do
   assert.ok(dnsKt.content.includes('val pausedByHomeWifi = ProtectionStateStore.isPausedByHomeWifiNow()'));
   assert.ok(dnsKt.content.includes('dnsCache.clear()'));
   assert.ok(dnsKt.content.includes('val lanReply = forwardViaHomeWifiDns(dnsQuery)'));
-  assert.ok(dnsKt.content.includes('private fun discoverHomeWifiDnsServers(): List<InetAddress>'));
+  assert.ok(dnsKt.content.includes('private fun discoverHomeWifiDnsServers(): List<Pair<Network?, InetAddress>>'));
   assert.ok(dnsKt.content.includes('NetworkCapabilities.TRANSPORT_WIFI'));
   assert.ok(dnsKt.content.includes('PiHoleSyncManager.loadConfig(ctx).baseUrl'));
 
@@ -633,6 +635,56 @@ test('generated Kotlin project includes Wave 4 proposals 01–04 (Cookie CMP, Cr
   assert.ok(mainKt?.content.includes('Scudo Cross-App & Broker ID'));
   assert.ok(mainKt?.content.includes('Pass Captive Portal 90s (Treni · Hotel)'));
   assert.ok(mainKt?.content.includes('Scudo Video & Pre-Roll (Zero Schermo Nero)'));
+});
+
+test('all R.drawable.* and R.string.* references in generated Kotlin files resolve to generated Android resources', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const drawableNames = new Set(
+    files
+      .filter((f) => f.path.startsWith('app/src/main/res/drawable/') && f.path.endsWith('.xml'))
+      .map((f) => f.path.slice('app/src/main/res/drawable/'.length, -'.xml'.length))
+  );
+  const stringsXml = files.find((f) => f.path === 'app/src/main/res/values/strings.xml')?.content ?? '';
+  const stringNames = new Set(
+    Array.from(stringsXml.matchAll(/<string\s+name="([^"]+)"/g)).map((m) => m[1])
+  );
+
+  for (const file of files.filter((f) => f.path.endsWith('.kt'))) {
+    for (const match of file.content.matchAll(/\bR\.drawable\.([a-zA-Z0-9_]+)/g)) {
+      assert.ok(
+        drawableNames.has(match[1]),
+        `Unresolved R.drawable.${match[1]} in ${file.path}`
+      );
+    }
+    for (const match of file.content.matchAll(/\bR\.string\.([a-zA-Z0-9_]+)/g)) {
+      assert.ok(
+        stringNames.has(match[1]),
+        `Unresolved R.string.${match[1]} in ${file.path}`
+      );
+    }
+  }
+});
+
+test('Home Wi-Fi Auto-Pause prevents 97%->7% ad leak (no tun0 on Home Wi-Fi, Wi-Fi-first watchdog, bound UDP socket, no unfiltered Cloudflare fallthrough)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'))?.content ?? '';
+  assert.ok(vpnKt.includes('private fun startVpnLifecycle()'));
+  assert.ok(vpnKt.includes('private fun findPhysicalWifiNetwork(cm: ConnectivityManager): Network?'));
+  assert.ok(vpnKt.includes('if (ProtectionStateStore.isPausedByHomeWifiNow()) {'));
+  assert.ok(vpnKt.includes('dnsEngine.clearCache()'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'))?.content ?? '';
+  assert.ok(dnsKt.includes('import android.net.Network'));
+  assert.ok(dnsKt.includes('val bypassLocalBlocking = isPaused && !pausedByHomeWifi'));
+  assert.ok(dnsKt.includes('bindNetwork?.let { runCatching { it.bindSocket(socket) } }'));
+  assert.ok(dnsKt.includes('fun clearCache()'));
+
+  const wifiKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'))?.content ?? '';
+  assert.ok(wifiKt.includes('import android.net.Network'));
+  assert.ok(wifiKt.includes('fun readCurrentSsid(context: Context, capabilities: NetworkCapabilities? = null): String?'));
+  assert.ok(wifiKt.includes('val currentSsid = readCurrentSsid(context, capabilities)'));
+  assert.ok(wifiKt.includes('wifiNetwork?.let { runCatching { it.bindSocket(socket) } }'));
 });
 
 

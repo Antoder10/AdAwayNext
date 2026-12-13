@@ -56,8 +56,9 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         !ciYaml.includes('assembleDebug') &&
         !ciYaml.includes('AdAwayNext-Android16-Debug-APK') &&
         ciYaml.includes('apksigner') &&
-        ciYaml.includes('softprops/action-gh-release@v2') &&
-        ciYaml.includes('AdAwayNext-Android16-Release-Signed-APK') &&
+        ciYaml.includes('gh release create') &&
+        ciYaml.includes('gh release upload') &&
+        !ciYaml.includes('actions/upload-artifact') &&
         byPath.has('app/proguard-rules.pro'),
       detail: 'Build solo Release ufficiale (debuggable=false), package com.nextshield.adblock verificato via aapt2 (zero conflitti con org.adaway) e GitHub Release automatica.'
     },

@@ -6,18 +6,11 @@ on:
     types: [completed]
     branches: [main, master]
   workflow_dispatch:
-    inputs:
-      push_mode:
-        description: "Modalità applicazione fix (pr = apre Pull Request sicura, direct = commit diretto sul branch)"
-        type: choice
-        default: "pr"
-        options:
-          - "pr"
-          - "direct"
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: nextshield-autofix-${{ github.ref }}
@@ -25,25 +18,33 @@ concurrency:
 
 jobs:
   autofix:
-    name: Auto-diagnose, Repair & Verify Build
+    name: Auto-diagnose, Repair & Trigger Official APK Build
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'failure' &&
-       github.event.workflow_run.event != 'pull_request')
+       github.event.workflow_run.event != 'pull_request' &&
+       !startsWith(github.event.workflow_run.head_commit.message, 'fix(ci): auto-fix'))
 
     steps:
-      - name: Resolve Target Branch
+      - name: Resolve Target Branch & Failed Run ID
         id: target
         env:
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
           REF_NAME: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           if [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$WORKFLOW_BRANCH" ]; then
             echo "branch=$WORKFLOW_BRANCH" >> "$GITHUB_OUTPUT"
           else
             echo "branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$WORKFLOW_RUN_ID" ]; then
+            echo "failed_run_id=$WORKFLOW_RUN_ID" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed_run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout repository
@@ -58,12 +59,12 @@ jobs:
           LAST_MSG=$(git log -1 --pretty=%s)
           LAST_AUTHOR=$(git log -1 --pretty=%an)
           echo "Last commit: $LAST_MSG (author: $LAST_AUTHOR)"
-          if echo "$LAST_MSG" | grep -Eqi '\[autofix-ci\]|\[skip ci\]|^fix\(ci-autofix\):' || echo "$LAST_AUTHOR" | grep -qi 'github-actions\[bot\]'; then
+          if echo "$LAST_MSG" | grep -Eqi '^fix\(ci\): auto-fix|\[autofix-ci\]|\[skip ci\]|^fix\(ci-autofix\):' || echo "$LAST_AUTHOR" | grep -qi 'github-actions\[bot\]'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             {
               echo "## NextShield CI Autofix · Saltato (Anti-Loop)"
               echo ""
-              echo "L'ultimo commit proviene già dal bot di autofix: esecuzione saltata per evitare loop infiniti."
+              echo "L'ultimo commit proviene già da un auto-fix CI: esecuzione saltata per evitare loop infiniti."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -94,67 +95,141 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run Automated CI Diagnosis, Repair & Full Verification
+      - name: Run Automated CI Diagnosis, Repair & Local assembleRelease Verification
+        id: verify_fix
         if: steps.loop_guard.outputs.skip != 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AUTOFIX_GEMINI_MODEL: gemini-2.5-flash
         run: |
+          set +e
           npx --yes tsx scripts/autofix-android-ci.ts --with-gradle
+          AUTOFIX_STATUS=$?
 
-      - name: Clean temporary Android build directory before git check
+          BUILD_PASSED="false"
+          if [ "$AUTOFIX_STATUS" -eq 0 ]; then
+            if [ ! -d android-build ]; then
+              npx --yes tsx scripts/export-android-project.ts android-build
+            fi
+            gradle -p android-build :app:assembleRelease --stacktrace
+            if [ $? -eq 0 ]; then
+              BUILD_PASSED="true"
+            fi
+          fi
+          set -e
+
+          echo "build_passed=${BUILD_PASSED}" >> "$GITHUB_OUTPUT"
+
+      - name: Protect Sensitive Files & Clean Temporary Build Directory
         if: steps.loop_guard.outputs.skip != 'true'
-        run: rm -rf android-build
+        run: |
+          rm -rf android-build
+          # Protezione file sensibili: impedisce modifiche a keystore, .env* e workflow CI
+          git checkout -- .github/workflows/ 2>/dev/null || true
+          git checkout -- '*.keystore' '*.jks' '.env' '.env.*' 2>/dev/null || true
+          git clean -fd -- '*.keystore' '*.jks' '.env' '.env.*' '.github/workflows/' 2>/dev/null || true
 
-      - name: Check for verified fixes
+      - name: Check for safe modified files
         id: changes
         if: steps.loop_guard.outputs.skip != 'true'
         run: |
-          if [ -n "$(git status --porcelain src/ scripts/ .github/)" ]; then
+          if [ -n "$(git status --porcelain src/ scripts/)" ]; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit & Open Pull Request (or Direct Push)
+      - name: Apply Verified Fix & Trigger Official APK Build (or PR Fallback)
         if: steps.loop_guard.outputs.skip != 'true' && steps.changes.outputs.has_changes == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PUSH_MODE: ${{ inputs.push_mode || 'pr' }}
-          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
-          RUN_ID: ${{ github.run_id }}
+          BASE_BRANCH: ${{ steps.target.outputs.branch }}
+          FAILED_RUN_ID: ${{ steps.target.outputs.failed_run_id }}
+          BUILD_PASSED: ${{ steps.verify_fix.outputs.build_passed }}
+          REPO_FULL_NAME: ${{ github.repository }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add src/ scripts/ .github/
+          git add src/ scripts/
 
-          if [ "$PUSH_MODE" = "direct" ]; then
-            git commit -m "fix(ci-autofix): riparazione automatica build Android 16 [autofix-ci]"
-            git push origin "HEAD:${TARGET_BRANCH}"
-            echo "✅ Patch verificata committata direttamente su \`${TARGET_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+          # Doppia verifica anti-manomissione sui file sensibili prima del commit
+          while IFS= read -r staged_file; do
+            if printf '%s' "$staged_file" | grep -Eq '(\.keystore$|\.jks$|(^|/)\.env|^\.github/workflows/)'; then
+              echo "::warning::File sensibile escluso dallo staging: ${staged_file}"
+              git reset HEAD -- "$staged_file"
+            fi
+          done < <(git diff --cached --name-only)
+
+          if git diff --cached --quiet; then
+            echo "Nessuna modifica sicura da committare."
+            exit 0
+          fi
+
+          if [ "$BUILD_PASSED" = "true" ]; then
+            git commit -m "fix(ci): auto-fix failed build #${FAILED_RUN_ID}"
+            DISPATCH_REF="$BASE_BRANCH"
+
+            if git push origin "HEAD:refs/heads/${BASE_BRANCH}"; then
+              echo "✅ Fix verificato (:app:assembleRelease OK) applicato direttamente su \`${BASE_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              FIX_BRANCH="autofix/run-${FAILED_RUN_ID}"
+              DISPATCH_REF="$FIX_BRANCH"
+              git checkout -B "$FIX_BRANCH"
+              git push --force-with-lease -u origin "$FIX_BRANCH"
+
+              {
+                echo "Verifica locale \`:app:assembleRelease\` superata."
+                echo ""
+                echo "Il push diretto su \`${BASE_BRANCH}\` è stato rifiutato (branch protetto): questa PR contiene il fix verificato e il workflow ufficiale \`build-apk.yml\` è stato avviato automaticamente su \`${FIX_BRANCH}\`."
+              } > /tmp/autofix-pr-body.md
+
+              if gh pr view "$FIX_BRANCH" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+                gh pr edit "$FIX_BRANCH" --repo "$REPO_FULL_NAME" \
+                  --title "fix(ci): auto-fix failed build #${FAILED_RUN_ID}" \
+                  --body-file /tmp/autofix-pr-body.md
+              else
+                gh pr create --repo "$REPO_FULL_NAME" \
+                  --base "$BASE_BRANCH" \
+                  --head "$FIX_BRANCH" \
+                  --title "fix(ci): auto-fix failed build #${FAILED_RUN_ID}" \
+                  --body-file /tmp/autofix-pr-body.md
+              fi
+              echo "ℹ️ Push diretto su \`${BASE_BRANCH}\` rifiutato (branch protetto): aperta/aggiornata PR su \`${FIX_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+            fi
+
+            gh workflow run build-apk.yml --repo "$REPO_FULL_NAME" --ref "$DISPATCH_REF"
+            echo "🚀 Avviato automaticamente il workflow ufficiale \`build-apk.yml\` su \`${DISPATCH_REF}\` (keystore ufficiale, artifact e GitHub Release)." >> "$GITHUB_STEP_SUMMARY"
           else
-            FIX_BRANCH="autofix/ci-${RUN_ID}"
-            git checkout -b "$FIX_BRANCH"
-            git commit -m "fix(ci-autofix): riparazione automatica build Android 16 [autofix-ci]"
-            git push -u origin "$FIX_BRANCH"
+            FIX_BRANCH="autofix/run-${FAILED_RUN_ID}"
+            git checkout -B "$FIX_BRANCH"
+            git commit -m "fix(ci): auto-fix failed build #${FAILED_RUN_ID} (manual review)"
+            git push --force-with-lease -u origin "$FIX_BRANCH"
 
             {
-              echo "Questa Pull Request è stata generata automaticamente dalla GitHub Action **AutoFix CI** e **verificata con successo** su:"
+              echo "⚠️ La verifica locale \`:app:assembleRelease\` **non** è andata a buon fine."
               echo ""
-              echo "- Test unitari TypeScript (\`src/engine/*.test.ts\`)"
-              echo "- Export progetto Android 16 (API 36)"
-              echo "- Test JUnit 4 Kotlin (\`testDebugUnitTest\`)"
-              echo "- Compilazione Release (\`compileReleaseKotlin\`) + \`lintVitalRelease\`"
-              echo ""
-              echo "Fai merge per ricostruire e firmare automaticamente l'APK ufficiale."
+              echo "- \`${BASE_BRANCH}\` non è stato modificato."
+              echo "- La build ufficiale dell'APK (\`build-apk.yml\`) **non** è stata avviata."
+              echo "- Revisiona manualmente questa Pull Request prima del merge."
             } > /tmp/autofix-pr-body.md
 
-            gh pr create \
-              --base "$TARGET_BRANCH" \
-              --head "$FIX_BRANCH" \
-              --title "fix(ci-autofix): riparazione automatica build Android 16" \
-              --body-file /tmp/autofix-pr-body.md
-
-            echo "✅ Pull Request automatica aperta su branch \`${FIX_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
+            if gh pr view "$FIX_BRANCH" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+              gh pr edit "$FIX_BRANCH" --repo "$REPO_FULL_NAME" \
+                --title "fix(ci): auto-fix failed build #${FAILED_RUN_ID} (manual review)" \
+                --body-file /tmp/autofix-pr-body.md
+            else
+              gh pr create --repo "$REPO_FULL_NAME" \
+                --base "$BASE_BRANCH" \
+                --head "$FIX_BRANCH" \
+                --title "fix(ci): auto-fix failed build #${FAILED_RUN_ID} (manual review)" \
+                --body-file /tmp/autofix-pr-body.md
+            fi
+            echo "⚠️ Verifica locale fallita: \`${BASE_BRANCH}\` intatto e build APK non avviata. PR aperta su \`${FIX_BRANCH}\`." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Fail job if verification failed without recoverable patch
+        if: steps.loop_guard.outputs.skip != 'true' && steps.verify_fix.outputs.build_passed != 'true' && steps.changes.outputs.has_changes != 'true'
+        run: |
+          echo "::error::Auto-fix non riuscito: la verifica locale :app:assembleRelease è fallita senza patch committabili."
+          exit 1

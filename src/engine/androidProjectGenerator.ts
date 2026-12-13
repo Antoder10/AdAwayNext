@@ -60,7 +60,7 @@ export function generateAndroidProject(config: AdAwayConfig): GeneratedProjectFi
       language: 'yaml',
       category: 'Build, Risorse e CI',
       description:
-        'Workflow GitHub Actions blindato: SDK 36, 4 suite JUnit, versionCode automatico, firma persistente V2/V3 verificata con apksigner e GitHub Release automatica.',
+        'Workflow GitHub Actions blindato: SDK 36, 5 suite JUnit, firma persistente V2/V3 verificata con apksigner e pubblicazione diretta su GitHub Releases (zero quota Actions Artifacts).',
       content: `name: Android 16 CI & Signed Release APK
 
 on:
@@ -72,11 +72,11 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Nome versione (es. 7.1.1 — lascia vuoto per versione automatica)'
+        description: 'Nome versione (es. 1.0.42 — lascia vuoto per v1.0.<run_number>)'
         required: false
         default: ''
       publish_release:
-        description: 'Pubblica una GitHub Release con APK firmato pronto al download'
+        description: 'Pubblica su GitHub Releases con APK firmato pronto al download'
         type: boolean
         default: true
 
@@ -85,7 +85,7 @@ permissions:
 
 jobs:
   build:
-    name: Test, Sign & Release APK (API 36)
+    name: Test, Sign & Publish APK Release (API 36)
     runs-on: ubuntu-latest
 
     steps:
@@ -108,26 +108,29 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Compute Auto-Incrementing Version Code & Official Release Tag
+      - name: Compute Auto-Incrementing Version Code & Release Tag
         env:
           INPUT_VERSION_NAME: \${{ inputs.version_name }}
+          RUN_NUMBER: \${{ github.run_number }}
         run: |
-          VERSION_CODE=$((72000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((72000 + RUN_NUMBER))
           if [ -n "$INPUT_VERSION_NAME" ]; then
             if [[ ! "$INPUT_VERSION_NAME" =~ ^[vV]?[0-9A-Za-z._-]{1,32}$ ]]; then
               echo "::error::Invalid version_name format: only alphanumerics, dots, dashes and underscores allowed."
               exit 1
             fi
-            VERSION_NAME="$INPUT_VERSION_NAME"
+            VERSION_NAME="\${INPUT_VERSION_NAME#v}"
           elif [[ "\${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_NAME="\${GITHUB_REF#refs/tags/v}"
           else
-            VERSION_NAME="7.2.\${GITHUB_RUN_NUMBER}"
+            VERSION_NAME="1.0.\${RUN_NUMBER}"
           fi
-          RELEASE_TAG="v\${VERSION_NAME#v}"
+          RELEASE_TAG="v1.0.\${RUN_NUMBER}"
+          APK_TITLE="NextShield-\${RELEASE_TAG}.apk"
           echo "APP_VERSION_CODE=\${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=\${VERSION_NAME#v}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=\${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=\${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "APK_TITLE=\${APK_TITLE}" >> "$GITHUB_ENV"
 
       - name: Run All 5 Unit Test Suites (6M Compact Index, Hosts, Import, Pi-hole Sync, IPv4/IPv6 DNS)
         run: gradle testDebugUnitTest --stacktrace
@@ -194,11 +197,18 @@ jobs:
 
       - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
         run: |
-          mkdir -p dist-apk
+          rm -rf release-assets
+          mkdir -p release-assets
           RELEASE_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          FINAL_APK="dist-apk/NextShield-v\${APP_VERSION_NAME}-release.apk"
+          FINAL_APK="release-assets/\${APK_TITLE}"
           cp "$RELEASE_APK" "$FINAL_APK"
           echo "FINAL_APK=\${FINAL_APK}" >> "$GITHUB_ENV"
+
+          # Se presente anche un modulo Wear OS compilato, include 'wear' nel nome per GithubDock
+          WEAR_APK=$(find . -path "*/build/outputs/apk/release/*wear*.apk" -o -path "*/wear/build/outputs/apk/release/*.apk" 2>/dev/null | head -n 1 || true)
+          if [ -n "$WEAR_APK" ] && [ -f "$WEAR_APK" ]; then
+            cp "$WEAR_APK" "release-assets/NextShield-\${RELEASE_TAG}-wear.apk"
+          fi
 
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           BADGING=$("$AAPT2" dump badging "$FINAL_APK")
@@ -223,22 +233,39 @@ jobs:
             echo "- **Firma**: \\\`\${SIGNING_MODE}\\\` · SHA-256: \\\`\${SHA256}\\\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Official Signed Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdAwayNext-Android16-Release-Signed-APK
-          path: dist-apk/NextShield-*-release.apk
-          if-no-files-found: error
+      - name: Publish Signed APK Directly to GitHub Releases (Zero Artifact Quota)
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish_release != false)
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: \${{ github.run_number }}
+          COMMIT_SHA: \${{ github.sha }}
+          REF_NAME: \${{ github.ref_name }}
+          REPO_FULL_NAME: \${{ github.repository }}
+        run: |
+          TAG="v1.0.\${RUN_NUMBER}"
+          shopt -s nullglob
+          ASSETS=(release-assets/*.apk)
+          if [ \${#ASSETS[@]} -eq 0 ]; then
+            echo "::error::Nessun APK Release trovato in release-assets/ da pubblicare."
+            exit 1
+          fi
 
-      - name: Publish Official GitHub Release
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: \${{ env.RELEASE_TAG }}
-          name: NextShield \${{ env.RELEASE_TAG }} (Release Ufficiale Android 16)
-          generate_release_notes: true
-          files: |
-            \${{ env.FINAL_APK }}
+          if gh release view "$TAG" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG" "\${ASSETS[@]}" --repo "$REPO_FULL_NAME" --clobber
+            echo "✅ GitHub Release \${TAG} aggiornata con \${APK_TITLE} (--clobber)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            RELEASE_FLAGS=(--latest)
+            if [[ "$REF_NAME" == autofix/* ]]; then
+              RELEASE_FLAGS=(--prerelease)
+            fi
+            gh release create "$TAG" "\${ASSETS[@]}" \\
+              --repo "$REPO_FULL_NAME" \\
+              --target "$COMMIT_SHA" \\
+              --title "NextShield \${TAG}" \\
+              --generate-notes \\
+              "\${RELEASE_FLAGS[@]}"
+            echo "✅ GitHub Release \${TAG} pubblicata con \${APK_TITLE} (\${RELEASE_FLAGS[*]})." >> "$GITHUB_STEP_SUMMARY"
+          fi
 `
     },
     {
@@ -246,7 +273,7 @@ jobs:
       language: 'yaml',
       category: 'Build, Risorse e CI',
       description:
-        'GitHub Action di AutoFix automatico: si attiva se la build APK fallisce, applica patch sicure verificate da Gradle/Kotlin e apre una Pull Request.',
+        'GitHub Action di AutoFix automatico: verifica :app:assembleRelease, applica il fix su branch (con fallback PR se protetto) e avvia automaticamente build-apk.yml.',
       content: `name: AutoFix CI (Android 16 Kotlin & Lint)
 
 on:
@@ -259,6 +286,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: nextshield-android-autofix-\${{ github.ref }}
@@ -266,17 +294,39 @@ concurrency:
 
 jobs:
   autofix:
-    name: Auto-diagnose, Repair & Verify Kotlin Build
+    name: Auto-diagnose, Repair & Trigger Official APK Build
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'failure' &&
-       github.event.workflow_run.event != 'pull_request')
+       github.event.workflow_run.event != 'pull_request' &&
+       !startsWith(github.event.workflow_run.head_commit.message, 'fix(ci): auto-fix'))
 
     steps:
+      - name: Resolve Target Branch & Failed Run ID
+        id: target
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+          WORKFLOW_BRANCH: \${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_ID: \${{ github.event.workflow_run.id }}
+          REF_NAME: \${{ github.ref_name }}
+          RUN_ID: \${{ github.run_id }}
+        run: |
+          if [ "\$EVENT_NAME" = "workflow_run" ] && [ -n "\$WORKFLOW_BRANCH" ]; then
+            echo "branch=\$WORKFLOW_BRANCH" >> "\$GITHUB_OUTPUT"
+          else
+            echo "branch=\$REF_NAME" >> "\$GITHUB_OUTPUT"
+          fi
+          if [ "\$EVENT_NAME" = "workflow_run" ] && [ -n "\$WORKFLOW_RUN_ID" ]; then
+            echo "failed_run_id=\$WORKFLOW_RUN_ID" >> "\$GITHUB_OUTPUT"
+          else
+            echo "failed_run_id=\$RUN_ID" >> "\$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: \${{ steps.target.outputs.branch }}
           fetch-depth: 2
 
       - name: Guard against infinite autofix loops
@@ -284,7 +334,7 @@ jobs:
         run: |
           LAST_MSG=\$(git log -1 --pretty=%s)
           LAST_AUTHOR=\$(git log -1 --pretty=%an)
-          if echo "\$LAST_MSG" | grep -Eqi '\\[autofix-ci\\]|\\[skip ci\\]|^fix\\(ci-autofix\\):' || echo "\$LAST_AUTHOR" | grep -qi 'github-actions\\[bot\\]'; then
+          if echo "\$LAST_MSG" | grep -Eqi '^fix\\(ci\\): auto-fix|\\[autofix-ci\\]|\\[skip ci\\]|^fix\\(ci-autofix\\):' || echo "\$LAST_AUTHOR" | grep -qi 'github-actions\\[bot\\]'; then
             echo "skip=true" >> "\$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "\$GITHUB_OUTPUT"
@@ -309,15 +359,17 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Diagnose, Apply Safe Kotlin/Compose Fixes & Verify
+      - name: Diagnose, Apply Safe Kotlin/Compose Fixes & Verify assembleRelease
+        id: verify_fix
         if: steps.loop_guard.outputs.skip != 'true'
         run: |
           set +e
-          gradle testDebugUnitTest compileReleaseKotlin lintVitalRelease --stacktrace > build.log 2>&1
+          gradle testDebugUnitTest :app:assembleRelease lintVitalRelease --stacktrace > build.log 2>&1
           STATUS=\$?
           set -e
           if [ "\$STATUS" -eq 0 ]; then
-            echo "✅ Build Kotlin/Gradle già verde: nessuna modifica necessaria." >> "\$GITHUB_STEP_SUMMARY"
+            echo "build_passed=true" >> "\$GITHUB_OUTPUT"
+            echo "✅ Build Kotlin/Gradle (:app:assembleRelease) già verde: nessuna modifica necessaria." >> "\$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -341,41 +393,115 @@ jobs:
                   kt.write_text(updated, encoding="utf-8")
           PY
 
+          BUILD_PASSED="false"
           if [ -n "\$(git status --porcelain app/)" ]; then
-            if gradle testDebugUnitTest compileReleaseKotlin lintVitalRelease --stacktrace; then
-              echo "✅ Build riparata e verificata automaticamente." >> "\$GITHUB_STEP_SUMMARY"
-              exit 0
-            else
-              git checkout -- app/
+            if gradle testDebugUnitTest :app:assembleRelease lintVitalRelease --stacktrace; then
+              BUILD_PASSED="true"
+              echo "✅ Build (:app:assembleRelease) riparata e verificata automaticamente." >> "\$GITHUB_STEP_SUMMARY"
             fi
           fi
 
-          {
-            echo "## NextShield AutoFix CI · Estratto Errore"
-            echo ""
-            echo '\`\`\`text'
-            grep -E '^(e:|FAILURE:|Caused by:|\\* What went wrong:|> Task .* FAILED)|UnrememberedMutableState|Argument type mismatch|Unresolved reference' build.log | head -n 40 || tail -n 40 build.log
-            echo '\`\`\`'
-          } >> "\$GITHUB_STEP_SUMMARY"
-          exit 1
+          if [ "\$BUILD_PASSED" != "true" ]; then
+            {
+              echo "## NextShield AutoFix CI · Estratto Errore"
+              echo ""
+              echo '\`\`\`text'
+              grep -E '^(e:|FAILURE:|Caused by:|\\* What went wrong:|> Task .* FAILED)|UnrememberedMutableState|Argument type mismatch|Unresolved reference' build.log | head -n 40 || tail -n 40 build.log
+              echo '\`\`\`'
+            } >> "\$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f build.log
+          echo "build_passed=\${BUILD_PASSED}" >> "\$GITHUB_OUTPUT"
 
-      - name: Open AutoFix Pull Request
+      - name: Protect Sensitive Files
         if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          git checkout -- .github/workflows/ 2>/dev/null || true
+          git checkout -- '*.keystore' '*.jks' '.env' '.env.*' 2>/dev/null || true
+          git clean -fd -- '*.keystore' '*.jks' '.env' '.env.*' '.github/workflows/' 2>/dev/null || true
+
+      - name: Check for safe modified files
+        id: changes
+        if: steps.loop_guard.outputs.skip != 'true'
+        run: |
+          if [ -n "\$(git status --porcelain app/)" ]; then
+            echo "has_changes=true" >> "\$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "\$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply Verified Fix & Trigger Official APK Build (or PR Fallback)
+        if: steps.loop_guard.outputs.skip != 'true' && steps.changes.outputs.has_changes == 'true'
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: \${{ github.run_id }}
+          BASE_BRANCH: \${{ steps.target.outputs.branch }}
+          FAILED_RUN_ID: \${{ steps.target.outputs.failed_run_id }}
+          BUILD_PASSED: \${{ steps.verify_fix.outputs.build_passed }}
+          REPO_FULL_NAME: \${{ github.repository }}
         run: |
-          if [ -z "\$(git status --porcelain app/)" ]; then
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          FIX_BRANCH="autofix/ci-\${RUN_ID}"
-          git checkout -b "\$FIX_BRANCH"
           git add app/
-          git commit -m "fix(ci-autofix): riparazione automatica Kotlin/Compose [autofix-ci]"
-          git push -u origin "\$FIX_BRANCH"
-          gh pr create --head "\$FIX_BRANCH" --title "fix(ci-autofix): riparazione automatica build Android 16" --body "Patch verificata automaticamente con Gradle (testDebugUnitTest, compileReleaseKotlin, lintVitalRelease)."
+
+          while IFS= read -r staged_file; do
+            if printf '%s' "\$staged_file" | grep -Eq '(\\.keystore\$|\\.jks\$|(^|/)\\.env|^\\.github/workflows/)'; then
+              git reset HEAD -- "\$staged_file"
+            fi
+          done < <(git diff --cached --name-only)
+
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+
+          if [ "\$BUILD_PASSED" = "true" ]; then
+            git commit -m "fix(ci): auto-fix failed build #\${FAILED_RUN_ID}"
+            DISPATCH_REF="\$BASE_BRANCH"
+
+            if git push origin "HEAD:refs/heads/\${BASE_BRANCH}"; then
+              echo "✅ Fix verificato (:app:assembleRelease OK) applicato direttamente su \\\`\${BASE_BRANCH}\\\`." >> "\$GITHUB_STEP_SUMMARY"
+            else
+              FIX_BRANCH="autofix/run-\${FAILED_RUN_ID}"
+              DISPATCH_REF="\$FIX_BRANCH"
+              git checkout -B "\$FIX_BRANCH"
+              git push --force-with-lease -u origin "\$FIX_BRANCH"
+              if gh pr view "\$FIX_BRANCH" --repo "\$REPO_FULL_NAME" >/dev/null 2>&1; then
+                gh pr edit "\$FIX_BRANCH" --repo "\$REPO_FULL_NAME" \\
+                  --title "fix(ci): auto-fix failed build #\${FAILED_RUN_ID}" \\
+                  --body "Build locale :app:assembleRelease superata. Push diretto su \${BASE_BRANCH} rifiutato (branch protetto): PR aggiornata e build-apk.yml avviata su \${FIX_BRANCH}."
+              else
+                gh pr create --repo "\$REPO_FULL_NAME" \\
+                  --base "\$BASE_BRANCH" \\
+                  --head "\$FIX_BRANCH" \\
+                  --title "fix(ci): auto-fix failed build #\${FAILED_RUN_ID}" \\
+                  --body "Build locale :app:assembleRelease superata. Push diretto su \${BASE_BRANCH} rifiutato (branch protetto): PR aperta e build-apk.yml avviata su \${FIX_BRANCH}."
+              fi
+            fi
+
+            gh workflow run build-apk.yml --repo "\$REPO_FULL_NAME" --ref "\$DISPATCH_REF"
+            echo "🚀 Avviato workflow ufficiale \\\`build-apk.yml\\\` su \\\`\${DISPATCH_REF}\\\`." >> "\$GITHUB_STEP_SUMMARY"
+          else
+            FIX_BRANCH="autofix/run-\${FAILED_RUN_ID}"
+            git checkout -B "\$FIX_BRANCH"
+            git commit -m "fix(ci): auto-fix failed build #\${FAILED_RUN_ID} (manual review)"
+            git push --force-with-lease -u origin "\$FIX_BRANCH"
+            if gh pr view "\$FIX_BRANCH" --repo "\$REPO_FULL_NAME" >/dev/null 2>&1; then
+              gh pr edit "\$FIX_BRANCH" --repo "\$REPO_FULL_NAME" \\
+                --title "fix(ci): auto-fix failed build #\${FAILED_RUN_ID} (manual review)" \\
+                --body "Verifica locale :app:assembleRelease non superata: \${BASE_BRANCH} intatto e build-apk.yml non avviata. Revisione manuale richiesta."
+            else
+              gh pr create --repo "\$REPO_FULL_NAME" \\
+                --base "\$BASE_BRANCH" \\
+                --head "\$FIX_BRANCH" \\
+                --title "fix(ci): auto-fix failed build #\${FAILED_RUN_ID} (manual review)" \\
+                --body "Verifica locale :app:assembleRelease non superata: \${BASE_BRANCH} intatto e build-apk.yml non avviata. Revisione manuale richiesta."
+            fi
+          fi
+
+      - name: Fail job if verification failed without recoverable patch
+        if: steps.loop_guard.outputs.skip != 'true' && steps.verify_fix.outputs.build_passed != 'true' && steps.changes.outputs.has_changes != 'true'
+        run: |
+          echo "::error::Auto-fix non riuscito: verifica locale :app:assembleRelease fallita."
+          exit 1
 `
     },
     {
@@ -1695,6 +1821,7 @@ class AdAwayVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var packetJob: Job? = null
+    private var startupJob: Job? = null
     private var stateObserverJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private lateinit var dnsEngine: DnsPacketEngine
@@ -1771,13 +1898,7 @@ class AdAwayVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 stopTunnel()
-                startForegroundCompat()
-                if (!establishTunnel()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                registerNetworkWatchdog()
-                startHomeWifiStateObserver()
+                startVpnLifecycle()
                 return START_STICKY
             }
             else -> {
@@ -1785,14 +1906,26 @@ class AdAwayVpnService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundCompat()
-                if (!establishTunnel()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                registerNetworkWatchdog()
-                startHomeWifiStateObserver()
+                startVpnLifecycle()
                 return START_STICKY
+            }
+        }
+    }
+
+    private fun startVpnLifecycle() {
+        startForegroundCompat()
+        ProtectionStateStore.setRunning(active = true, mode = "vpn")
+        registerNetworkWatchdog()
+        startupJob?.cancel()
+        startupJob = serviceScope.launch {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val initialCaps = cm?.let { findPhysicalInternetCapabilities(it) }
+            WifiAutomationManager.evaluateActiveNetwork(applicationContext, initialCaps, forceProbe = true)
+            startHomeWifiStateObserver()
+            if (ProtectionStateStore.isPausedByHomeWifiNow()) {
+                suspendTunnelForHomeWifi()
+            } else {
+                resumeTunnelIfNeeded()
             }
         }
     }
@@ -1907,10 +2040,12 @@ class AdAwayVpnService : VpnService() {
 
     private fun suspendTunnelForHomeWifi() {
         synchronized(tunnelLifecycleLock) {
-            if (tunInterface == null) return
-            stopPacketLoop()
-            runCatching { tunInterface?.close() }
-            tunInterface = null
+            dnsEngine.clearCache()
+            if (tunInterface != null) {
+                stopPacketLoop()
+                runCatching { tunInterface?.close() }
+                tunInterface = null
+            }
             updateForegroundNotification(pausedOnHomeWifi = true)
         }
     }
@@ -1919,6 +2054,7 @@ class AdAwayVpnService : VpnService() {
         synchronized(tunnelLifecycleLock) {
             if (tunInterface != null) return
             if (prepare(this) != null) return
+            dnsEngine.clearCache()
             if (establishTunnel()) {
                 updateForegroundNotification(pausedOnHomeWifi = false)
             }
@@ -1940,7 +2076,31 @@ class AdAwayVpnService : VpnService() {
         }
     }
 
+    private fun findPhysicalWifiNetwork(cm: ConnectivityManager): Network? {
+        @Suppress("DEPRECATION")
+        return runCatching {
+            val wifiCandidates = cm.allNetworks.mapNotNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) {
+                    net to caps
+                } else {
+                    null
+                }
+            }
+            wifiCandidates.firstOrNull { (_, caps) ->
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }?.first ?: wifiCandidates.firstOrNull()?.first
+        }.getOrNull()
+    }
+
     private fun findPhysicalInternetCapabilities(cm: ConnectivityManager): NetworkCapabilities? {
+        // Su OnePlus 15 / ColorOS 16 con Dual-Channel 5G attivo in background, preferisci SEMPRE il Wi-Fi fisico
+        findPhysicalWifiNetwork(cm)?.let { wifiNet ->
+            runCatching { cm.getNetworkCapabilities(wifiNet) }.getOrNull()?.let { return it }
+        }
         val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
         if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             return activeCaps
@@ -1966,24 +2126,28 @@ class AdAwayVpnService : VpnService() {
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val bestWifi = findPhysicalWifiNetwork(cm)
                 if (BuildConfig.WATCHDOG_API36 && tunInterface != null) {
-                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                    runCatching { setUnderlyingNetworks(arrayOf(bestWifi ?: network)) }
                 }
-                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                val bestCaps = findPhysicalInternetCapabilities(cm)
+                    ?: runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
                 serviceScope.launch {
-                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, caps, forceProbe = true)
+                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, bestCaps, forceProbe = true)
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val bestCaps = findPhysicalInternetCapabilities(cm) ?: networkCapabilities
                 serviceScope.launch {
-                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, networkCapabilities, forceProbe = false)
+                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, bestCaps, forceProbe = false)
                 }
             }
 
             override fun onLost(network: Network) {
+                val bestWifi = findPhysicalWifiNetwork(cm)
                 if (BuildConfig.WATCHDOG_API36 && tunInterface != null) {
-                    runCatching { setUnderlyingNetworks(null) }
+                    runCatching { setUnderlyingNetworks(bestWifi?.let { arrayOf(it) }) }
                 }
                 val activeCaps = findPhysicalInternetCapabilities(cm)
                 serviceScope.launch {
@@ -1992,10 +2156,6 @@ class AdAwayVpnService : VpnService() {
             }
         }
         runCatching { cm.registerNetworkCallback(request, networkCallback!!) }
-        serviceScope.launch {
-            val initialCaps = findPhysicalInternetCapabilities(cm)
-            WifiAutomationManager.evaluateActiveNetwork(applicationContext, initialCaps, forceProbe = true)
-        }
     }
 
     private fun stopPacketLoop() {
@@ -2004,6 +2164,8 @@ class AdAwayVpnService : VpnService() {
     }
 
     private fun stopTunnel() {
+        startupJob?.cancel()
+        startupJob = null
         stateObserverJob?.cancel()
         stateObserverJob = null
         stopPacketLoop()
@@ -2315,6 +2477,7 @@ class LocalProxyService : Service() {
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
@@ -2402,6 +2565,12 @@ class DnsPacketEngine(
         .readTimeout(3, TimeUnit.SECONDS)
         .build()
 
+    fun clearCache() {
+        synchronized(cacheLock) {
+            dnsCache.clear()
+        }
+    }
+
     fun processIpPacket(ipPacket: ByteArray): ByteArray? {
         if (ipPacket.size < 28) return null
         val version = (ipPacket[0].toInt() ushr 4) and 0x0F
@@ -2462,6 +2631,9 @@ class DnsPacketEngine(
         val engine = ruleEngineProvider()
         val pausedByHomeWifi = ProtectionStateStore.isPausedByHomeWifiNow()
         val isPaused = ProtectionStateStore.isPausedNow()
+        // Anti-7%: se l'auto-pausa Wi-Fi Casa è attiva ma Pi-hole LAN non risponde in transizione,
+        // NON saltare mai le blocklist locali verso Cloudflare 1.1.1.2 senza filtro ads.
+        val bypassLocalBlocking = isPaused && !pausedByHomeWifi
 
         if (pausedByHomeWifi != lastHomeWifiPauseState) {
             synchronized(cacheLock) {
@@ -2471,7 +2643,7 @@ class DnsPacketEngine(
         }
 
         // Quando in Auto-Pausa sul Wi-Fi di casa (Pi-hole), inoltra tutte le query direttamente
-        // al DNS LAN / Pi-hole (via UDP protetto) invece di scavalcarlo con DoH Cloudflare/Google.
+        // al DNS LAN / Pi-hole (socket legato alla rete Wi-Fi fisica) invece di scavalcarlo con DoH.
         if (pausedByHomeWifi) {
             val startNs = System.nanoTime()
             val lanReply = forwardViaHomeWifiDns(dnsQuery)
@@ -2482,7 +2654,7 @@ class DnsPacketEngine(
             }
         }
 
-        if (!isPaused) {
+        if (!bypassLocalBlocking) {
             val isMetered = appContext?.getSystemService(ConnectivityManager::class.java)
                 ?.isActiveNetworkMetered ?: false
             if (AppPrivacyXrayEngine.shouldBlockPackage(packageName, isMetered)) {
@@ -2495,12 +2667,12 @@ class DnsPacketEngine(
         val healedTemporarily = SelfHealingEngine.isTemporarilyHealed(question.domain)
 
         // Pro DNS Engine: blocca Canary DoH dei browser (RFC 9462) con NXDOMAIN per prevenire bypass DoH (anti-7%)
-        if (!isPaused && currentSnapshot.blockDohCanaries && DOH_CANARY_DOMAINS.contains(question.domain)) {
+        if (!bypassLocalBlocking && currentSnapshot.blockDohCanaries && DOH_CANARY_DOMAINS.contains(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
             return buildBlockedDnsResponse(dnsQuery, question, nxDomain = true)
         }
 
-        if (!isPaused && !healedTemporarily && engine.shouldBlock(question.domain)) {
+        if (!bypassLocalBlocking && !healedTemporarily && engine.shouldBlock(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
             if (currentSnapshot.stripHttpsSvcbQuic && (question.qType == QTYPE_HTTPS || question.qType == QTYPE_SVCB)) {
                 return buildBlockedDnsResponse(dnsQuery, question, nxDomain = false)
@@ -2519,7 +2691,7 @@ class DnsPacketEngine(
             }
         }
 
-        if (!isPaused && !healedTemporarily && !engine.isExplicitlyAllowed(question.domain)) {
+        if (!bypassLocalBlocking && !healedTemporarily && !engine.isExplicitlyAllowed(question.domain)) {
             val hostLower = question.domain.lowercase(Locale.ROOT)
 
             // Wave 4 Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker)
@@ -2611,7 +2783,7 @@ class DnsPacketEngine(
         ProtectionStateStore.recordCacheMiss()
         val startNs = System.nanoTime()
         val upstreamReply = forwardViaDoH(dnsQuery) ?: forwardViaProtectedUdp(dnsQuery) ?: return null
-        if ((currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) && !ProtectionStateStore.isPausedNow()) {
+        if ((currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) && !bypassLocalBlocking) {
             val cnameTargets = extractCnameTargets(upstreamReply)
             val cloakedTarget = cnameTargets.firstOrNull { target ->
                 engine.shouldBlock(target) ||
@@ -2842,11 +3014,13 @@ class DnsPacketEngine(
         }.getOrNull()
     }
 
-    private fun discoverHomeWifiDnsServers(): List<InetAddress> {
+    private fun discoverHomeWifiDnsServers(): List<Pair<Network?, InetAddress>> {
         val ctx = appContext ?: return emptyList()
-        val found = LinkedHashSet<InetAddress>()
+        val ipv4Servers = LinkedHashMap<String, Pair<Network?, InetAddress>>()
+        val ipv6Servers = LinkedHashMap<String, Pair<Network?, InetAddress>>()
+        var primaryWifiNet: Network? = null
 
-        // 1. Leggi i DNS reali della rete Wi-Fi sottostante (es. Pi-hole 10.10.3.4 via DHCP/Statico)
+        // 1. Leggi i DNS reali (IPv4 + IPv6) della rete Wi-Fi fisica sottostante (es. Pi-hole via DHCP/Statico)
         runCatching {
             val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching
             @Suppress("DEPRECATION")
@@ -2855,12 +3029,15 @@ class DnsPacketEngine(
                 val caps = cm.getNetworkCapabilities(net) ?: continue
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (primaryWifiNet == null) primaryWifiNet = net
                 val linkProps = cm.getLinkProperties(net) ?: continue
                 for (dns in linkProps.dnsServers) {
                     val host = dns.hostAddress ?: continue
                     if (host == "10.120.0.2" || host == "10.120.0.1" || host.startsWith("fd00:ad00:")) continue
                     if (dns is Inet4Address) {
-                        found.add(dns)
+                        ipv4Servers.putIfAbsent(host, net to dns)
+                    } else {
+                        ipv6Servers.putIfAbsent(host, net to dns)
                     }
                 }
             }
@@ -2872,18 +3049,18 @@ class DnsPacketEngine(
             if (baseUrl.isNotBlank()) {
                 val host = URI(if (baseUrl.contains("://")) baseUrl else "http://\$baseUrl").host
                 if (!host.isNullOrBlank() && parseIpv4Bytes(host) != null) {
-                    found.add(InetAddress.getByName(host))
+                    ipv4Servers.putIfAbsent(host, primaryWifiNet to InetAddress.getByName(host))
                 }
             }
         }
 
-        return found.toList()
+        return ipv4Servers.values.toList() + ipv6Servers.values.toList()
     }
 
     private fun forwardViaHomeWifiDns(dnsQuery: ByteArray): ByteArray? {
         val servers = discoverHomeWifiDnsServers()
-        for (addr in servers) {
-            val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500)
+        for ((wifiNet, addr) in servers) {
+            val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500, bindNetwork = wifiNet)
             if (reply != null) return reply
         }
         return null
@@ -2892,11 +3069,13 @@ class DnsPacketEngine(
     private fun forwardViaProtectedUdpTo(
         dnsQuery: ByteArray,
         addr: InetAddress,
-        timeoutMs: Int = 2500
+        timeoutMs: Int = 2500,
+        bindNetwork: Network? = null
     ): ByteArray? {
         return runCatching {
             DatagramSocket().use { socket ->
                 protectUdpSocket(socket)
+                bindNetwork?.let { runCatching { it.bindSocket(socket) } }
                 socket.soTimeout = timeoutMs
                 socket.send(DatagramPacket(dnsQuery, dnsQuery.size, addr, 53))
                 val recvBuf = ByteArray(4096)
@@ -2911,7 +3090,7 @@ class DnsPacketEngine(
         val addr = runCatching {
             InetAddress.getByName(ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4))
         }.getOrNull() ?: return null
-        return forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 2500)
+        return forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 2500, bindNetwork = null)
     }
 
     private fun wrapUdpIpv4Response(origIp: ByteArray, ipHeaderLen: Int, dnsReply: ByteArray): ByteArray {
@@ -3196,6 +3375,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -3295,10 +3475,38 @@ object WifiAutomationManager {
     }
 
     @Suppress("DEPRECATION")
-    fun readCurrentSsid(context: Context): String? {
+    private fun findPhysicalWifiNetwork(context: Context): Network? {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return null
+        return runCatching {
+            val wifiCandidates = cm.allNetworks.mapNotNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) {
+                    net to caps
+                } else {
+                    null
+                }
+            }
+            wifiCandidates.firstOrNull { (_, caps) ->
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }?.first ?: wifiCandidates.firstOrNull()?.first
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    fun readCurrentSsid(context: Context, capabilities: NetworkCapabilities? = null): String? {
+        val infoFromParam = capabilities?.transportInfo as? WifiInfo
+        sanitizeSsid(infoFromParam?.ssid)?.let { return it }
+
         val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
-        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-        val infoFromCaps = caps?.transportInfo as? WifiInfo
+        val wifiNetCaps = findPhysicalWifiNetwork(context)?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
+        val infoFromPhysicalWifi = wifiNetCaps?.transportInfo as? WifiInfo
+        sanitizeSsid(infoFromPhysicalWifi?.ssid)?.let { return it }
+
+        val activeCaps = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val infoFromCaps = activeCaps?.transportInfo as? WifiInfo
         sanitizeSsid(infoFromCaps?.ssid)?.let { return it }
 
         val wm = context.applicationContext.getSystemService(WifiManager::class.java)
@@ -3369,15 +3577,16 @@ object WifiAutomationManager {
             return@withContext false
         }
 
-        val currentSsid = readCurrentSsid(context)
+        val currentSsid = readCurrentSsid(context, capabilities)
         if (currentSsid != null) {
             rememberSsids(context, listOf(currentSsid))
         }
 
         val matchedSsid = currentSsid != null && cfg.trustedSsids.any { it.equals(currentSsid, ignoreCase = true) }
         val piHoleCfg = PiHoleSyncManager.loadConfig(context)
+        val physicalWifiNet = findPhysicalWifiNetwork(context)
         val piHoleReachable = if (cfg.detectHomeByPiHoleLan) {
-            isPiHoleLanReachable(piHoleCfg.baseUrl)
+            isPiHoleLanReachable(piHoleCfg.baseUrl, physicalWifiNet)
         } else {
             false
         }
@@ -3419,12 +3628,13 @@ object WifiAutomationManager {
         runCatching { PiHoleSyncManager.syncNow(context, piHoleCfg) }
     }
 
-    private fun isPiHoleLanReachable(baseUrl: String): Boolean {
+    private fun isPiHoleLanReachable(baseUrl: String, wifiNetwork: Network? = null): Boolean {
         val uri = runCatching { URI(baseUrl.trim()) }.getOrNull() ?: return false
         val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
         val port = if (uri.port > 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
         return runCatching {
             Socket().use { socket ->
+                wifiNetwork?.let { runCatching { it.bindSocket(socket) } }
                 socket.connect(InetSocketAddress(host, port), 700)
                 true
             }
@@ -7090,7 +7300,7 @@ object AntiPhishingEngine {
                 if (event.domainAgeDays != null) append(" · età \${event.domainAgeDays}g")
             }
             val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setSmallIcon(R.drawable.ic_shield_status)
                 .setContentTitle("Tentativo phishing bloccato (\${event.sourceChannel})")
                 .setContentText(detail)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
