@@ -997,7 +997,7 @@ export interface TrafficLogEntry {
 
 export interface GeneratedProjectFile {
   path: string;
-  language: 'kotlin' | 'xml' | 'gradle' | 'markdown' | 'properties' | 'yaml';
+  language: 'kotlin' | 'xml' | 'gradle' | 'markdown' | 'properties' | 'yaml' | 'javascript';
   category:
     | 'Build, Risorse e CI'
     | 'Motore VPN / Proxy'

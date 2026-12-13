@@ -19,20 +19,27 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+
+concurrency:
+  group: nextshield-build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
-    name: Test, Sign & Publish APK Release (Android 16 / OnePlus 15)
+    name: Self-Healing Build, Sign & Publish APK Release (Android 16 / OnePlus 15)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Run Engine Unit Tests & Generate Native Android 16 Project
         run: |
@@ -59,6 +66,7 @@ jobs:
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           RUN_NUMBER: ${{ github.run_number }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           VERSION_CODE=$((72000 + RUN_NUMBER))
           if [ -n "$INPUT_VERSION_NAME" ]; then
@@ -78,17 +86,24 @@ jobs:
           echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
           echo "APK_TITLE=${APK_TITLE}" >> "$GITHUB_ENV"
+          echo "EFFECTIVE_BRANCH=${REF_NAME}" >> "$GITHUB_ENV"
+          echo "FAILED_LOG_PATH=${RUNNER_TEMP}/gradle-build.log" >> "$GITHUB_ENV"
 
-      - name: Run All 5 Kotlin JUnit 4 Test Suites
-        run: gradle -p android-build testDebugUnitTest --stacktrace
+      - name: Restore Stable Fallback Signing Cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-signing
+          key: nextshield-ci-fallback-keystore-v1
 
-      - name: Prepare Persistent Release Keystore
+      - name: Prepare Official Release Keystore & Optional google-services.json
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          mkdir -p .ci-signing
           CLEAN_STORE_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
           CLEAN_KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | xargs)
           CLEAN_KEY_PASS=$(printf '%s' "${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" | tr -d '\r\n')
@@ -96,51 +111,169 @@ jobs:
           echo "Secret check -> KEYSTORE_BASE64:$([ -n "$KEYSTORE_BASE64" ] && echo OK || echo MANCANTE) | KEYSTORE_PASSWORD:$([ -n "$CLEAN_STORE_PASS" ] && echo OK || echo MANCANTE) | KEY_ALIAS:$([ -n "$CLEAN_KEY_ALIAS" ] && echo OK || echo MANCANTE) | KEY_PASSWORD:$([ -n "$KEY_PASSWORD" ] && echo OK || echo fallback-storepass)"
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$CLEAN_STORE_PASS" ] && [ -n "$CLEAN_KEY_ALIAS" ] && [ -n "$CLEAN_KEY_PASS" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android-build/release.keystore
-            keytool -list -keystore android-build/release.keystore -storepass "$CLEAN_STORE_PASS" -alias "$CLEAN_KEY_ALIAS" > /dev/null
-            {
-              echo "STORE_PASS<<EOF_STORE_PASS"
-              echo "$CLEAN_STORE_PASS"
-              echo "EOF_STORE_PASS"
-              echo "KEY_ALIAS_VALUE=$CLEAN_KEY_ALIAS"
-              echo "KEY_PASS<<EOF_KEY_PASS"
-              echo "$CLEAN_KEY_PASS"
-              echo "EOF_KEY_PASS"
-              echo "SIGNING_MODE=persistent"
-            } >> "$GITHUB_ENV"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > .ci-signing/release.keystore
+            keytool -list -keystore .ci-signing/release.keystore -storepass "$CLEAN_STORE_PASS" -alias "$CLEAN_KEY_ALIAS" > /dev/null
+            STORE_VAL="$CLEAN_STORE_PASS"
+            ALIAS_VAL="$CLEAN_KEY_ALIAS"
+            KEY_VAL="$CLEAN_KEY_PASS"
+            MODE_VAL="persistent"
+          elif [ -f .ci-signing/release.keystore ] && [ -f .ci-signing/fallback.pass ]; then
+            echo "::warning::Secret GitHub mancanti: riutilizzo keystore fallback stabile da cache (.ci-signing)."
+            STORE_VAL=$(cat .ci-signing/fallback.pass)
+            echo "::add-mask::${STORE_VAL}"
+            ALIAS_VAL="nextshield"
+            KEY_VAL="$STORE_VAL"
+            MODE_VAL="cached-fallback"
           else
-            MISSING=""
-            [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
-            [ -z "$CLEAN_STORE_PASS" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
-            [ -z "$CLEAN_KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
-            echo "::warning::Secret GitHub mancanti ($MISSING): uso firma temporanea! Verifica che siano in Repository secrets (non Environment secrets o Variables)."
+            echo "::warning::Secret GitHub mancanti: genero keystore fallback stabile in cache (.ci-signing)."
             EPHEMERAL_PASS=$(openssl rand -hex 24)
             echo "::add-mask::${EPHEMERAL_PASS}"
-            keytool -genkeypair -v -keystore android-build/release.keystore -alias nextshield \
+            printf '%s' "$EPHEMERAL_PASS" > .ci-signing/fallback.pass
+            keytool -genkeypair -v -keystore .ci-signing/release.keystore -alias nextshield \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" \
               -dname "CN=NextShield, OU=Mobile, O=NextShield, L=Milan, C=IT"
-            {
-              echo "STORE_PASS<<EOF_STORE_PASS"
-              echo "$EPHEMERAL_PASS"
-              echo "EOF_STORE_PASS"
-              echo "KEY_ALIAS_VALUE=nextshield"
-              echo "KEY_PASS<<EOF_KEY_PASS"
-              echo "$EPHEMERAL_PASS"
-              echo "EOF_KEY_PASS"
-              echo "SIGNING_MODE=ephemeral"
-            } >> "$GITHUB_ENV"
+            STORE_VAL="$EPHEMERAL_PASS"
+            ALIAS_VAL="nextshield"
+            KEY_VAL="$EPHEMERAL_PASS"
+            MODE_VAL="ephemeral"
           fi
 
-      - name: Build Official Signed Release APK (API 36 + R8)
+          KEYSTORE_FILE_PATH="$PWD/.ci-signing/release.keystore"
+          {
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE_PATH}"
+            echo "STORE_PASS<<EOF_STORE_PASS"
+            echo "$STORE_VAL"
+            echo "EOF_STORE_PASS"
+            echo "KEY_ALIAS_VALUE=${ALIAS_VAL}"
+            echo "KEY_PASS<<EOF_KEY_PASS"
+            echo "$KEY_VAL"
+            echo "EOF_KEY_PASS"
+            echo "SIGNING_MODE=${MODE_VAL}"
+          } >> "$GITHUB_ENV"
+
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > android-build/app/google-services.json
+          fi
+
+      - name: Run Unit Tests & Build Official Signed Release APK (API 36 + R8)
+        id: initial_build
         run: |
-          gradle -p android-build assembleRelease --stacktrace \
+          set +e
+          set -o pipefail
+          gradle -p android-build testDebugUnitTest assembleRelease --stacktrace \
             -PappVersionCode="$APP_VERSION_CODE" \
             -PappVersionName="$APP_VERSION_NAME" \
-            -PreleaseStoreFile="$PWD/android-build/release.keystore" \
+            -PreleaseStoreFile="$KEYSTORE_PATH" \
             -PreleaseStorePassword="$STORE_PASS" \
             -PreleaseKeyAlias="$KEY_ALIAS_VALUE" \
-            -PreleaseKeyPassword="$KEY_PASS"
+            -PreleaseKeyPassword="$KEY_PASS" 2>&1 | tee "$FAILED_LOG_PATH"
+          BUILD_STATUS=$?
+          set -e
+
+          if [ "$BUILD_STATUS" -eq 0 ]; then
+            echo "build_ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build_ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Self-Healing Inline Auto-Fix (Gemini REST + Iterative Gradle Verification)
+        id: autofix
+        if: steps.initial_build.outputs.build_ok != 'true' && secrets.GEMINI_API_KEY != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          GRADLE_PROJECT_DIR: android-build
+          GRADLE_TASKS: testDebugUnitTest assembleRelease
+          PRE_BUILD_CMD: npx --yes tsx scripts/export-android-project.ts android-build
+          AUTOFIX_REPORT_PATH: ${{ runner.temp }}/autofix-report.md
+        run: |
+          export GRADLE_EXTRA_ARGS="-PappVersionCode=${APP_VERSION_CODE} -PappVersionName=${APP_VERSION_NAME} -PreleaseStoreFile=${KEYSTORE_PATH} -PreleaseStorePassword=${STORE_PASS} -PreleaseKeyAlias=${KEY_ALIAS_VALUE} -PreleaseKeyPassword=${KEY_PASS}"
+
+          set +e
+          node .github/scripts/auto-fix-build.mjs
+          AUTOFIX_EXIT=$?
+          set -e
+
+          # Protezione rigorosa file sensibili prima di qualsiasi git add / commit
+          git checkout -- .github/workflows/ .github/scripts/ 2>/dev/null || true
+          git checkout -- '*.keystore' '*.jks' '.env' '.env.*' '.ci-signing*' 'google-services.json' 'local.properties' 2>/dev/null || true
+          git clean -fd -- '*.keystore' '*.jks' '.env' '.env.*' '.github/workflows/' '.github/scripts/' 'google-services.json' 'local.properties' 2>/dev/null || true
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add src/ scripts/ 2>/dev/null || true
+
+          while IFS= read -r staged_file; do
+            if printf '%s' "$staged_file" | grep -Eq '(^\.github/(workflows|scripts)/|\.keystore$|\.jks$|(^|/)\.env|(^|/)google-services\.json$|(^|/)local\.properties$|(^|/)\.ci-signing)'; then
+              echo "::warning::File sensibile escluso dallo staging: ${staged_file}"
+              git reset HEAD -- "$staged_file"
+            fi
+          done < <(git diff --cached --name-only)
+
+          if [ "$AUTOFIX_EXIT" -eq 0 ]; then
+            if ! git diff --cached --quiet; then
+              git commit -m "fix(ci): auto-fix build #${RUN_NUMBER}"
+              if git push origin "HEAD:refs/heads/${BASE_BRANCH}"; then
+                echo "EFFECTIVE_BRANCH=${BASE_BRANCH}" >> "$GITHUB_ENV"
+                echo "✅ Auto-Fix applicato e pushato direttamente su \`${BASE_BRANCH}\`. Proseguo nello stesso job verso verifica firma e GitHub Release." >> "$GITHUB_STEP_SUMMARY"
+              else
+                FIX_BRANCH="autofix/build-${RUN_NUMBER}"
+                git checkout -B "$FIX_BRANCH"
+                git push --force-with-lease -u origin "$FIX_BRANCH"
+                echo "EFFECTIVE_BRANCH=${FIX_BRANCH}" >> "$GITHUB_ENV"
+                if gh pr view "$FIX_BRANCH" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+                  gh pr edit "$FIX_BRANCH" --repo "$REPO_FULL_NAME" \
+                    --title "fix(ci): auto-fix build #${RUN_NUMBER}" \
+                    --body "Auto-Fix completato con BUILD SUCCESSFUL nello stesso job CI. Push diretto su \`${BASE_BRANCH}\` rifiutato (branch protetto): PR aggiornata e APK pubblicato come pre-release."
+                else
+                  gh pr create --repo "$REPO_FULL_NAME" \
+                    --base "$BASE_BRANCH" \
+                    --head "$FIX_BRANCH" \
+                    --title "fix(ci): auto-fix build #${RUN_NUMBER}" \
+                    --body "Auto-Fix completato con BUILD SUCCESSFUL nello stesso job CI. Push diretto su \`${BASE_BRANCH}\` rifiutato (branch protetto): PR aperta e APK pubblicato come pre-release."
+                fi
+                echo "ℹ️ Branch \`${BASE_BRANCH}\` protetto: fix salvato su PR \`${FIX_BRANCH}\`. Proseguo nello stesso job con la pubblicazione pre-release." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+            exit 0
+          fi
+
+          # Auto-Fix fallito dopo i tentativi: salva eventuali bozze SOLO su autofix/build-${RUN_NUMBER} senza toccare BASE_BRANCH
+          if ! git diff --cached --quiet; then
+            FIX_BRANCH="autofix/build-${RUN_NUMBER}"
+            git checkout -B "$FIX_BRANCH"
+            git commit -m "fix(ci): auto-fix draft build #${RUN_NUMBER} (manual review)"
+            git push --force-with-lease -u origin "$FIX_BRANCH"
+            if gh pr view "$FIX_BRANCH" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
+              gh pr edit "$FIX_BRANCH" --repo "$REPO_FULL_NAME" \
+                --title "fix(ci): auto-fix draft build #${RUN_NUMBER} (manual review)" \
+                --body "Auto-Fix non ha raggiunto BUILD SUCCESSFUL (exit code ${AUTOFIX_EXIT}). Bozze salvate solo su \`${FIX_BRANCH}\` per revisione manuale; \`${BASE_BRANCH}\` non è stato modificato."
+            else
+              gh pr create --repo "$REPO_FULL_NAME" \
+                --base "$BASE_BRANCH" \
+                --head "$FIX_BRANCH" \
+                --title "fix(ci): auto-fix draft build #${RUN_NUMBER} (manual review)" \
+                --body "Auto-Fix non ha raggiunto BUILD SUCCESSFUL (exit code ${AUTOFIX_EXIT}). Bozze salvate solo su \`${FIX_BRANCH}\` per revisione manuale; \`${BASE_BRANCH}\` non è stato modificato."
+            fi
+          fi
+          echo "::error::Self-Healing Auto-Fix fallito (exit code ${AUTOFIX_EXIT}). Consulta la Job Summary."
+          exit 1
+
+      - name: Fail Build When Self-Healing API Key Is Missing
+        if: steps.initial_build.outputs.build_ok != 'true' && secrets.GEMINI_API_KEY == ''
+        run: |
+          {
+            echo "## ❌ Build Fallita (Self-Healing non configurato)"
+            echo ""
+            echo "Imposta il secret \`GEMINI_API_KEY\` in *Settings → Secrets and variables → Actions* per abilitare la riparazione automatica inline."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
         run: |
@@ -190,7 +323,7 @@ jobs:
             if [ "$SIGNING_MODE" = "persistent" ]; then
               echo "✅ **Firma ufficiale persistente attiva**: questo APK aggiorna direttamente la versione precedente su OnePlus 15 senza mai toccare l'app AdAway originale."
             else
-              echo "⚠️ **Firma temporanea**: imposta i 4 GitHub Secrets (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) in *Settings → Secrets and variables → Actions* per poter aggiornare senza disinstallare."
+              echo "⚠️ **Firma fallback/temporanea**: imposta i 4 GitHub Secrets (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) in *Settings → Secrets and variables → Actions* per firma ufficiale."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -199,11 +332,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_NUMBER: ${{ github.run_number }}
-          COMMIT_SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
           REPO_FULL_NAME: ${{ github.repository }}
         run: |
           TAG="v1.0.${RUN_NUMBER}"
+          COMMIT_SHA="$(git rev-parse HEAD)"
           shopt -s nullglob
           ASSETS=(release-assets/*.apk)
           if [ ${#ASSETS[@]} -eq 0 ]; then
@@ -216,7 +348,7 @@ jobs:
             echo "✅ GitHub Release \`${TAG}\` aggiornata con \`${APK_TITLE}\` (--clobber)." >> "$GITHUB_STEP_SUMMARY"
           else
             RELEASE_FLAGS=(--latest)
-            if [[ "$REF_NAME" == autofix/* ]]; then
+            if [[ "$EFFECTIVE_BRANCH" == autofix/* ]]; then
               RELEASE_FLAGS=(--prerelease)
             fi
             gh release create "$TAG" "${ASSETS[@]}" \
