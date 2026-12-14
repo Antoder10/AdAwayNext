@@ -18,6 +18,7 @@ import {
   Wifi
 } from 'lucide-react';
 import { SAVED_WIFI_NETWORKS } from '../engine/defaults';
+import { getActiveRuleCount } from '../engine/filterEngine';
 import {
   CURATED_IMPORT_CATALOG,
   parseImportPayload,
@@ -316,23 +317,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onApplyImportBundle(bundle, 'merge');
   };
 
+  const activeRuleTotal = useMemo(() => getActiveRuleCount(config), [config]);
+  const bankingIsolatedCount = useMemo(
+    () => config.bankingVault.apps.filter((app) => app.isolated).length,
+    [config.bankingVault.apps]
+  );
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-          Impostazioni
-        </h1>
-        <p className="mt-1 text-sm text-[#4B6384] dark:text-[#A3BBE0]">
+        <h1 className="text-2xl font-semibold tracking-tight text-[#F1F5F9]">Impostazioni</h1>
+        <p className="mt-1 text-sm text-[#A3BBE0]">
           Gestisci Auto-Sync Pi-hole, DNS cifrato (DoQ/DoH), backup/importazione, Coesistenza VPN e
           ColorOS 16.
         </p>
+      </div>
+
+      {/* Stile 03 (Schermata 04) — Top 2 Tactile Squircle Tiles */}
+      <div
+        data-testid="style3-settings-tiles"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('coloros')}
+          className="rounded-[24px] p-5 bg-[#2563EB] hover:bg-[#1D4ED8] border border-[#3B82F6] text-left text-white flex items-center justify-between gap-4 transition-colors cursor-pointer"
+        >
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#DBEAFE]">
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cassaforte Zero-Terze-Parti</span>
+            </span>
+            <p className="text-base font-semibold tracking-tight">Bypass Banche e SPID</p>
+            <p className="text-xs text-[#DBEAFE]">
+              {bankingIsolatedCount} app bancarie isolate ·{' '}
+              {config.apps.filter((a) => a.bypassed).length} bypass VPN
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold shrink-0">
+            Attivo
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('import')}
+          className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left text-[#F1F5F9] flex items-center justify-between gap-4 transition-colors cursor-pointer"
+        >
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#34D399]">
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>ETag HTTP 304 · Sync Parallelo ×4</span>
+            </span>
+            <p className="text-base font-semibold tracking-tight">Liste Hosts &amp; Backup</p>
+            <p className="text-xs text-[#A3BBE0]">
+              {activeRuleTotal.toLocaleString('it-IT')} regole attive ·{' '}
+              {config.sources.filter((s) => s.enabled).length} sorgenti
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-[#10B981]/15 text-[#34D399] text-xs font-semibold shrink-0">
+            304 OK
+          </span>
+        </button>
       </div>
 
       {/* Material 3 Pill Sub-Navigation */}
       <div
         role="tablist"
         aria-label="Sezioni impostazioni"
-        className="inline-flex flex-wrap p-1.5 rounded-full bg-[#E3ECF9] dark:bg-[#142646] gap-1"
+        className="inline-flex flex-wrap p-1.5 rounded-full bg-[#142646] border border-[#1E3764] gap-1"
       >
         {(
           [

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Menu, Moon, Shield, Smartphone, Sun, X } from 'lucide-react';
-import { AiStudioView } from './components/AiStudioView';
+import { Download, Menu, Shield, Smartphone, X } from 'lucide-react';
+import { AiStudioView, type AiToolTabId } from './components/AiStudioView';
 import { AndroidProjectView } from './components/AndroidProjectView';
 import { AppsSplitTunnelView, type AppsSubTab } from './components/AppsSplitTunnelView';
 import { ListsView } from './components/ListsView';
@@ -131,7 +131,6 @@ import { buildZipArchive } from './engine/zipBuilder';
 type NavSection = 'overview' | 'ai' | 'lists' | 'apps' | 'settings' | 'android' | 'mockup';
 
 const STORAGE_KEY = 'adaway-next-config-v1';
-const THEME_STORAGE_KEY = 'adaway-next-theme-v2';
 
 const DEFAULT_MOCKUP_URL = SAPPHIRE_UI_PROPOSALS[0].url;
 
@@ -421,8 +420,8 @@ function triggerFileDownload(blob: Blob, filename: string): void {
 
 export default function App() {
   const [config, setConfig] = useState<AdAwayConfig>(() => loadInitialConfig());
-  const [activeNav, setActiveNav] = useState<NavSection>('mockup');
-  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('mockup');
+  const [activeNav, setActiveNav] = useState<NavSection>('overview');
+  const [phonePreviewMode, setPhonePreviewMode] = useState<PhonePreviewMode>('live');
   const [selectedConcept, setSelectedConcept] = useState<MockupConceptId>('idea01');
   const [activeMockupPhoneUrl, setActiveMockupPhoneUrl] = useState<string>(DEFAULT_MOCKUP_URL);
   const sentinelSimCursorRef = useRef<number>(0);
@@ -437,32 +436,21 @@ export default function App() {
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
   const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('xray');
   const [appsViewKey, setAppsViewKey] = useState<number>(0);
-  const [overviewSubTab, setOverviewSubTab] = useState<OverviewSubTab>('diagnostics');
+  const [overviewSubTab, setOverviewSubTab] = useState<OverviewSubTab>('live');
   const [overviewViewKey, setOverviewViewKey] = useState<number>(0);
+  const [aiToolTab, setAiToolTab] = useState<AiToolTabId>('repair');
+  const [aiViewKey, setAiViewKey] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false);
   const [logs, setLogs] = useState<TrafficLogEntry[]>(() => buildInitialLogs(loadInitialConfig()));
   const [toast, setToast] = useState<string | null>(null);
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      return saved ? saved === 'dark' : true;
-    } catch {
-      return true;
-    }
-  });
 
   const simCursorRef = useRef<number>(8);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [isDark]);
+    document.documentElement.classList.add('dark');
+  }, []);
 
   useEffect(() => {
     try {
@@ -2389,7 +2377,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0]'
                 }`}
               >
-                Proposte Mockup (5)
+                Proposte Mockup ({SAPPHIRE_UI_PROPOSALS.length})
               </button>
             </div>
           </aside>
@@ -2428,7 +2416,7 @@ export default function App() {
                     : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
                 }`}
               >
-                Proposte Mockup (5)
+                Proposte Mockup ({SAPPHIRE_UI_PROPOSALS.length})
               </button>
             </div>
 
@@ -2436,24 +2424,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setPhoneDrawerOpen(true)}
-                className="min-[880px]:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-[#E3ECF9] dark:bg-[#142646] text-[#0F1C2E] dark:text-[#F1F5F9] whitespace-nowrap cursor-pointer"
+                className="min-[880px]:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-[#142646] text-[#F1F5F9] whitespace-nowrap cursor-pointer"
               >
                 <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>OnePlus 15</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsDark((prev) => !prev)}
-                aria-label={isDark ? 'Passa al tema chiaro' : 'Passa al tema Nordic Sapphire'}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-[#E3ECF9] dark:bg-[#142646] text-[#334E73] dark:text-[#C7DDFE] hover:bg-[#D5E4FA] dark:hover:bg-[#1E3764] whitespace-nowrap transition-colors cursor-pointer"
-              >
-                {isDark ? (
-                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>{isDark ? 'Chiaro' : 'Nordic Sapphire'}</span>
               </button>
             </div>
           </div>
@@ -2546,15 +2520,25 @@ export default function App() {
                 else if (section === 'apps-xray') navigateTo('apps', undefined, { apps: 'xray' });
                 else if (section === 'apps-sentinel') navigateTo('apps', undefined, { apps: 'sentinel' });
                 else if (section === 'apps') navigateTo('apps', undefined, { apps: 'split_tunnel' });
-                else navigateTo(section);
+                else if (section === 'ai-repair') {
+                  setAiToolTab('repair');
+                  setAiViewKey((k) => k + 1);
+                  navigateTo('ai');
+                } else if (section === 'ai') {
+                  setAiToolTab('explain');
+                  setAiViewKey((k) => k + 1);
+                  navigateTo('ai');
+                } else navigateTo(section);
               }}
             />
           )}
 
           {activeNav === 'ai' && (
             <AiStudioView
+              key={`ai-${aiViewKey}`}
               config={config}
               logs={logs}
+              initialTool={aiToolTab}
               onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
               onAddTemporaryAllow={handleAddTemporaryAllow}
               onApplyAiRulePack={handleApplyAiRulePack}

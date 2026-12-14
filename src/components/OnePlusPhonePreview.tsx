@@ -2,21 +2,24 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BatteryCharging,
+  Building2,
   Check,
   CheckCircle2,
   Clock,
   Download,
-  FileText,
   Home,
   KeyRound,
-  ListFilter,
+  Pause,
   RefreshCw,
+  Router,
   Search,
   Server,
   Settings,
   Shield,
   Smartphone,
+  Sparkles,
   Upload,
+  Wand2,
   Wifi
 } from 'lucide-react';
 import { SAVED_WIFI_NETWORKS, UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
@@ -92,7 +95,7 @@ interface OnePlusPhonePreviewProps {
   onRemoveTemporaryAllow: (domain: string) => void;
   onClearLogs: () => void;
   onOpenSettingsTab: (tab: SettingsSubTab) => void;
-  onOpenSection: (section: 'overview' | 'lists' | 'apps') => void;
+  onOpenSection: (section: 'overview' | 'lists' | 'apps' | 'ai') => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onChangeUpstreamDns: (id: UpstreamDnsId) => void;
   onExportFullBackup: () => void;
@@ -589,47 +592,277 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
             </div>
           ) : (
             <>
-              {/* Material 3 Expressive Top App Bar */}
-              <div className="px-4 pt-1.5 pb-2.5 flex items-center justify-between shrink-0">
-                <span className="font-display text-[17px] font-semibold tracking-tight text-white">
-                  NextShield
-                </span>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={config.protectionEnabled}
-                  aria-label="Attiva o disattiva protezione su smartphone"
-                  onClick={onToggleProtection}
-                  className={`relative w-12 h-7 rounded-full p-1 transition-colors cursor-pointer ${
-                    config.protectionEnabled ? 'bg-[#3B82F6]' : 'bg-[#1E3764]'
-                  }`}
-                >
+              {/* Stile 03 One UI 7 / Google Home Top App Bar — Nordic Sapphire Dark */}
+              <div className="px-4 pt-1.5 pb-2 flex items-center justify-between shrink-0">
+                <div className="min-w-0">
+                  <span className="font-display text-[17px] font-bold tracking-tight text-white block leading-tight">
+                    {activeTab === 'shield'
+                      ? 'NextShield'
+                      : activeTab === 'log'
+                        ? 'Attività'
+                        : activeTab === 'lists'
+                          ? 'AI Studio'
+                          : 'Impostazioni'}
+                  </span>
                   <span
-                    className={`block w-5 h-5 rounded-full transition-transform ${
-                      config.protectionEnabled
-                        ? 'translate-x-5 bg-[#C7DDFE]'
-                        : 'translate-x-0 bg-[#93B4E2]'
+                    className={`text-[10px] font-medium block mt-0.5 truncate ${
+                      !config.protectionEnabled
+                        ? 'text-[#FDA4AF]'
+                        : pauseRemainingSec > 0
+                          ? 'text-[#FCD34D]'
+                          : 'text-[#34D399]'
                     }`}
-                  />
-                </button>
+                  >
+                    {activeTab === 'shield'
+                      ? !config.protectionEnabled
+                        ? 'Scudo spento'
+                        : wifiState.isPausedByHomeWifi
+                          ? 'Pi-hole Casa · Wi-Fi'
+                          : pauseRemainingSec > 0
+                            ? `In pausa · ${formatCountdown(pauseRemainingSec)}`
+                            : 'Scudo attivo'
+                      : activeTab === 'log'
+                        ? `${phoneStats.totalBlocked.toLocaleString('it-IT')} tracker bloccati`
+                        : activeTab === 'lists'
+                          ? 'Assistente Privacy AI'
+                          : 'OnePlus 15 · Android 16'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Apri AI Studio"
+                    onClick={() => {
+                      navigatePhoneTab('lists');
+                      onOpenSection('ai');
+                    }}
+                    className="w-8 h-8 rounded-full bg-[#142646] hover:bg-[#1E3764] text-[#93C5FD] inline-flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Apri Impostazioni smartphone"
+                    onClick={() => navigatePhoneTab('settings')}
+                    className="w-8 h-8 rounded-full bg-[#142646] hover:bg-[#1E3764] text-[#A3BBE0] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
 
-              {/* Scrollable Material 3 Screen Body */}
+              {/* Scrollable Stile 03 Nordic Sapphire Screen Body */}
               <div className="flex-1 overflow-y-auto px-3.5 pb-3 space-y-2.5">
-                {/* TAB 1: SCUDO (Layout 01 — Card Stato + 3 KPI + Pausa Multi-durata + Status) */}
+                {/* TAB 1: HOME (Stile 03 — 2x2 Tactile Squircle Tiles + Weekly Capsule Chart) */}
                 {activeTab === 'shield' && (
                   <>
-                    <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-3">
-                      <h2 className="font-display text-[14.5px] font-semibold text-white">
-                        {!config.protectionEnabled
-                          ? 'Protezione Spenta'
-                          : wifiState.isPausedByHomeWifi
-                            ? 'In pausa su Casa (Pi-hole)'
-                            : pauseRemainingSec > 0
-                              ? 'Protezione in Pausa'
-                              : 'Protezione DNS Attiva'}
-                      </h2>
+                    {/* 2x2 One UI 7 / Google Home Tactile Squircle Control Grid */}
+                    <div
+                      data-testid="phone-style3-tile-grid"
+                      className="grid grid-cols-2 gap-2"
+                    >
+                      {/* Tile 1: VPN Locale (Vibrant Cobalt Sapphire Active Tile) */}
+                      <div
+                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] transition-colors ${
+                          config.protectionEnabled && pauseRemainingSec === 0
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-[#142646] text-[#F1F5F9]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
+                              config.protectionEnabled && pauseRemainingSec === 0
+                                ? 'bg-white/20 text-white'
+                                : 'bg-[#1E3764] text-[#93C5FD]'
+                            }`}
+                          >
+                            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={config.protectionEnabled}
+                            aria-label="Attiva o disattiva protezione su smartphone"
+                            onClick={onToggleProtection}
+                            className={`relative w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer ${
+                              config.protectionEnabled ? 'bg-[#0B1528]/45' : 'bg-[#0E1B33]'
+                            }`}
+                          >
+                            <span
+                              className={`block w-4.5 h-4.5 rounded-full transition-transform ${
+                                config.protectionEnabled
+                                  ? 'translate-x-4.5 bg-white'
+                                  : 'translate-x-0 bg-[#93B4E2]'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        <div className="mt-2">
+                          <p className="font-display text-[12px] font-bold leading-tight">
+                            {config.engineMode === 'vpn' ? 'VPN Locale' : `Proxy :${config.colorOs.proxyPort}`}
+                          </p>
+                          <p
+                            className={`text-[9.5px] mt-0.5 truncate ${
+                              config.protectionEnabled && pauseRemainingSec === 0
+                                ? 'text-[#DCEAFE]'
+                                : 'text-[#A3BBE0]'
+                            }`}
+                          >
+                            {!config.protectionEnabled
+                              ? 'Disattivata'
+                              : pauseRemainingSec > 0
+                                ? `Pausa ${formatCountdown(pauseRemainingSec)}`
+                                : `Attiva · ${phoneStats.avgDohLatencyMs} ms`}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) */}
+                      <button
+                        type="button"
+                        data-testid="phone-tile-pihole"
+                        onClick={() =>
+                          onUpdateWifiAutomation({
+                            simulatedNetwork:
+                              config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                                ? 'cellular_5g'
+                                : 'home_wifi',
+                            overrideForceShieldOnHomeWifi: false
+                          })
+                        }
+                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] text-left transition-colors cursor-pointer ${
+                          wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'bg-[#142646] text-[#F1F5F9]'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
+                            wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                              ? 'bg-[#93C5FD]/50 text-[#0B1528]'
+                              : 'bg-[#1E3764] text-[#93C5FD]'
+                          }`}
+                        >
+                          <Router className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="mt-2">
+                          <p className="font-display text-[12px] font-bold leading-tight">
+                            Pi-hole Casa
+                          </p>
+                          <p
+                            className={`text-[9.5px] mt-0.5 truncate ${
+                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                                ? 'text-[#1E3A68]'
+                                : 'text-[#A3BBE0]'
+                            }`}
+                          >
+                            {wifiState.isOnHomeWifi ? 'Connesso Wi-Fi' : 'Sync 2-vie pronto'}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Tile 3: Pausa 5 min */}
+                      <button
+                        type="button"
+                        data-testid="phone-tile-pause5m"
+                        onClick={() => startPause(5)}
+                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer ${
+                          pauseRemainingSec > 0
+                            ? 'bg-[#1E3764] ring-1 ring-[#F59E0B]'
+                            : 'bg-[#142646] hover:bg-[#192F56]'
+                        }`}
+                      >
+                        <span className="w-7 h-7 rounded-full bg-[#F59E0B]/20 text-[#FBBF24] inline-flex items-center justify-center">
+                          <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="mt-2">
+                          <p className="font-display text-[12px] font-bold text-white leading-tight">
+                            {pauseRemainingSec > 0 ? 'Riprendi ora' : 'Pausa 5 min'}
+                          </p>
+                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 truncate">
+                            {pauseRemainingSec > 0
+                              ? `Restano ${formatCountdown(pauseRemainingSec)}`
+                              : 'Sblocca al volo'}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Tile 4: Ripara App AI */}
+                      <button
+                        type="button"
+                        data-testid="phone-tile-ai-repair"
+                        onClick={() => {
+                          navigatePhoneTab('lists');
+                          onOpenSection('ai');
+                        }}
+                        className="rounded-[22px] p-3 bg-[#142646] hover:bg-[#192F56] flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer"
+                      >
+                        <span className="w-7 h-7 rounded-full bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="mt-2">
+                          <p className="font-display text-[12px] font-bold text-white leading-tight">
+                            Ripara App AI
+                          </p>
+                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 truncate">
+                            Analisi rapida
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* Weekly Rounded Capsule Bar Chart Card (Blocchi questa settimana) */}
+                    <div
+                      data-testid="phone-weekly-capsule-chart"
+                      className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5"
+                    >
+                      <div>
+                        <p className="text-[10px] text-[#A3BBE0]">Blocchi questa settimana</p>
+                        <p className="font-display text-[20px] font-bold font-mono tabular-nums text-white leading-tight mt-0.5">
+                          {(28430 + blockedCount).toLocaleString('it-IT')}
+                        </p>
+                      </div>
+                      <div className="h-[74px] grid grid-cols-7 gap-2 items-end pt-1">
+                        {[
+                          { day: 'Lun', pct: 58, color: 'bg-[#2563EB]' },
+                          { day: 'Mar', pct: 76, color: 'bg-[#C7DDFE]' },
+                          { day: 'Mer', pct: 52, color: 'bg-[#34D399]' },
+                          { day: 'Gio', pct: 96, color: 'bg-[#3B82F6]', active: true },
+                          { day: 'Ven', pct: 68, color: 'bg-[#2563EB]' },
+                          { day: 'Sab', pct: 50, color: 'bg-[#C7DDFE]' },
+                          { day: 'Dom', pct: 44, color: 'bg-[#34D399]' }
+                        ].map((bar) => (
+                          <div key={bar.day} className="flex flex-col items-center gap-1 h-full justify-end">
+                            <div className="w-3.5 flex-1 rounded-full bg-[#0E1B33] overflow-hidden flex items-end">
+                              <div
+                                className={`w-full rounded-full ${bar.color}`}
+                                style={{ height: `${bar.pct}%` }}
+                              />
+                            </div>
+                            <span
+                              className={`text-[8.5px] ${
+                                bar.active ? 'text-white font-bold' : 'text-[#8EA9D4]'
+                              }`}
+                            >
+                              {bar.day}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Compact Engine Mode & Active Status Banners */}
+                    <div className="rounded-[20px] bg-[#142646] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-display text-[12px] font-semibold text-white">
+                          Motore · {formattedRules} regole
+                        </h2>
+                        <span className="text-[9.5px] font-mono text-[#93C5FD]">
+                          {blockedCount} bloccati
+                        </span>
+                      </div>
 
                       {wifiState.isPausedByHomeWifi && (
                         <div
@@ -1392,12 +1625,32 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 2: REGISTRO DNS & STATISTICHE (Idea 01) */}
+                {/* TAB 2: ATTIVITÀ & REGISTRO DNS LIVE (Stile 03 Schermata 02) */}
                 {activeTab === 'log' && (
                   <>
+                    {/* 2 Squircle KPI Tiles: Cache RAM + Risparmio Dati */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-[20px] bg-[#142646] p-3">
+                        <p className="text-[9.5px] text-[#A3BBE0]">Cache RAM</p>
+                        <p className="font-display text-[16px] font-bold font-mono tabular-nums text-white mt-0.5">
+                          0,4 ms
+                        </p>
+                        <p className="text-[9.5px] font-semibold text-[#34D399] mt-0.5">94% hit</p>
+                      </div>
+                      <div className="rounded-[20px] bg-[#142646] p-3">
+                        <p className="text-[9.5px] text-[#A3BBE0]">Risparmio Dati</p>
+                        <p className="font-display text-[16px] font-bold font-mono tabular-nums text-white mt-0.5">
+                          {phoneStats.savedMegabytes.toFixed(0)} MB
+                        </p>
+                        <p className="text-[9.5px] font-semibold text-[#93C5FD] mt-0.5">
+                          +18% batteria
+                        </p>
+                      </div>
+                    </div>
+
                     <div className="flex items-center justify-between gap-2 px-0.5">
-                      <h2 className="font-display text-[14px] font-semibold text-white">
-                        {logSubTab === 'live' ? 'Registro DNS' : 'Statistiche'}
+                      <h2 className="font-display text-[13px] font-semibold text-white">
+                        {logSubTab === 'live' ? 'Registro DNS Live' : 'Statistiche'}
                       </h2>
                       {logSubTab === 'live' && logs.length > 0 && (
                         <button
@@ -1861,9 +2114,88 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 3: LISTE & WILDCARD */}
+                {/* TAB 3: AI STUDIO & LISTE (Stile 03 Schermata 03) */}
                 {activeTab === 'lists' && (
                   <>
+                    {/* Featured Cobalt Hero Card: Ripara un'app che non carica */}
+                    <div
+                      data-testid="phone-ai-hero-card"
+                      className="rounded-[22px] bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] p-3.5 space-y-2.5 text-white"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-[#C7DDFE] shrink-0" aria-hidden="true" />
+                        <p className="font-display text-[12.5px] font-bold leading-snug">
+                          Ripara un’app che non carica
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenSection('ai')}
+                        className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-[10.5px] font-bold cursor-pointer transition-colors"
+                      >
+                        Analizza e ripara con AI
+                      </button>
+                    </div>
+
+                    {/* 2x2 AI Studio Squircle Tool Grid */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenSection('ai')}
+                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-[8px] bg-[#10B981]/20 text-[#34D399] inline-flex items-center justify-center">
+                          <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <p className="text-[10.5px] font-bold text-white leading-tight">
+                          Controlla SMS
+                        </p>
+                        <p className="text-[9px] text-[#A3BBE0]">Anti-phishing</p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenSection('ai')}
+                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                      >
+                        <p className="text-[10.5px] font-bold text-white leading-tight">
+                          Audit Privacy
+                        </p>
+                        <p className="font-mono text-[14px] font-bold text-[#60A5FA] leading-none">
+                          96/100
+                        </p>
+                        <p className="text-[9px] text-[#A3BBE0]">Report 7 giorni</p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenSection('ai')}
+                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-[8px] bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                          <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <p className="text-[10.5px] font-bold text-white leading-tight">
+                          Spiega Dominio
+                        </p>
+                        <p className="text-[9px] text-[#A3BBE0]">Analisi tracker</p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenSection('ai')}
+                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-[8px] bg-[#60A5FA]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                          <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <p className="text-[10.5px] font-bold text-white leading-tight">
+                          Regole Smart
+                        </p>
+                        <p className="text-[9px] text-[#A3BBE0]">In italiano</p>
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
                       <button
                         type="button"
@@ -2026,9 +2358,56 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 4: IMPOSTAZIONI (Sistema & Pi-hole | App Split Tunnel) */}
+                {/* TAB 4: IMPOSTAZIONI (Stile 03 Schermata 04) */}
                 {activeTab === 'settings' && (
                   <>
+                    {/* Top 2 Stile 03 Squircle Tiles: Bypass Banche + Liste Hosts */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSettingsSub('apps')}
+                        className="rounded-[22px] bg-[#2563EB] p-3 text-left flex flex-col justify-between min-h-[96px] cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="w-6 h-6 rounded-[8px] bg-white/20 text-white inline-flex items-center justify-center">
+                            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#0B1528]/40 text-[8.5px] font-bold text-white">
+                            ON
+                          </span>
+                        </div>
+                        <div className="mt-1.5">
+                          <p className="font-display text-[11px] font-bold text-white leading-tight">
+                            Bypass Banche
+                          </p>
+                          <p className="text-[9px] text-[#DCEAFE] mt-0.5">
+                            {bypassedCount} app escluse
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigatePhoneTab('lists');
+                          onOpenSection('lists');
+                        }}
+                        className="rounded-[22px] bg-[#142646] hover:bg-[#192F56] p-3 text-left flex flex-col justify-between min-h-[96px] cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-full bg-[#10B981]/20 text-[#34D399] inline-flex items-center justify-center">
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="mt-1.5">
+                          <p className="font-display text-[11px] font-bold text-white leading-tight">
+                            Liste Hosts
+                          </p>
+                          <p className="text-[9px] font-mono text-[#93C5FD] mt-0.5">
+                            {formattedRules} · ETag 304
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
                       <button
                         type="button"
@@ -2474,52 +2853,44 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                 </div>
               )}
 
-              {/* Material 3 Expressive 4-Tab Bottom Navigation Bar (Layout 01: Scudo · Registro · Liste · Impostazioni) */}
-              <div className="px-2 pt-2 pb-1.5 bg-[#0E1B33] grid grid-cols-4 gap-0.5 shrink-0">
-                {(
-                  [
-                    { id: 'shield', label: 'Scudo', icon: Shield },
-                    { id: 'log', label: 'Registro', icon: FileText },
-                    { id: 'lists', label: 'Liste', icon: ListFilter },
-                    { id: 'settings', label: 'Impostazioni', icon: Settings }
-                  ] as const
-                ).map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`phone-tab-${item.id}`}
-                      onClick={() => {
-                        navigatePhoneTab(item.id);
-                        if (item.id === 'shield' || item.id === 'log') onOpenSection('overview');
-                        else if (item.id === 'lists') onOpenSection('lists');
-                        else onOpenSettingsTab('pihole');
-                      }}
-                      className="flex flex-col items-center gap-0.5 py-0.5 cursor-pointer"
-                    >
-                      <span
-                        className={`w-11 h-6 rounded-full inline-flex items-center justify-center transition-colors ${
-                          active ? 'bg-[#C7DDFE] text-[#0B1528]' : 'text-[#8EA9D4]'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                      </span>
-                      <span
-                        className={`text-[9px] leading-tight whitespace-nowrap ${
-                          active ? 'text-white font-semibold' : 'text-[#8EA9D4]'
+              {/* Stile 03 Floating Pill 4-Tab Bottom Navigation Bar (Home · Attività · AI · Impostazioni) */}
+              <div className="px-3 pt-1.5 pb-1 bg-[#0B1528] shrink-0">
+                <div className="p-1 rounded-full bg-[#142646]/95 border border-[#243B67]/60 grid grid-cols-4 gap-0.5 shadow-lg">
+                  {(
+                    [
+                      { id: 'shield', label: 'Home' },
+                      { id: 'log', label: 'Attività' },
+                      { id: 'lists', label: 'AI' },
+                      { id: 'settings', label: 'Impost.' }
+                    ] as const
+                  ).map((item) => {
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`phone-tab-${item.id}`}
+                        onClick={() => {
+                          navigatePhoneTab(item.id);
+                          if (item.id === 'shield' || item.id === 'log') onOpenSection('overview');
+                          else if (item.id === 'lists') onOpenSection('ai');
+                          else onOpenSettingsTab('pihole');
+                        }}
+                        className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-[#C7DDFE] text-[#0B1528]'
+                            : 'text-[#8EA9D4] hover:text-white'
                         }`}
                       >
                         {item.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Android 16 Gesture Bar with Interactive Predictive Back Control */}
-              <div className="h-6 px-4 bg-[#0E1B33] flex items-center justify-between shrink-0">
+              <div className="h-5 px-4 bg-[#0B1528] flex items-center justify-between shrink-0">
                 <button
                   type="button"
                   data-testid="phone-back-gesture-btn"

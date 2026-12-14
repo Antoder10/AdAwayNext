@@ -8,11 +8,13 @@ import {
   CornerUpRight,
   Filter,
   Globe,
+  Pause,
   Play,
   Plus,
   Search,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Waypoints,
   Wifi,
@@ -149,6 +151,8 @@ interface OverviewViewProps {
       | 'apps'
       | 'apps-xray'
       | 'apps-sentinel'
+      | 'ai'
+      | 'ai-repair'
       | 'settings-pihole'
       | 'settings-dns-privacy'
       | 'settings-family-qr'
@@ -417,147 +421,348 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Material 3 Expressive Tonal Hero Card — Protezione DNS (Clean Home) */}
+      {/* Stile 03 (One UI 7 / Google Home) × Nordic Sapphire Dark — Control Grid + Weekly Capsule Chart */}
       <section
         aria-label="Stato protezione senza root"
-        className="rounded-[26px] bg-white dark:bg-[#142646] p-6 space-y-6"
+        data-testid="style3-overview-hero"
+        className="space-y-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-              <span>NextShield v7.1</span>
+        {/* Top Clean Header Row */}
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#93B4E2]">
+              <span>OnePlus 15 · Android 16 (API 36)</span>
               <span aria-hidden="true">·</span>
-              <span>Android 16 (API 36)</span>
-              <span aria-hidden="true">·</span>
-              <span>OnePlus 15 · ColorOS 16</span>
+              <span>ColorOS 16</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-              {!config.protectionEnabled
-                ? 'Protezione DNS Spenta'
-                : wifiState.isPausedByHomeWifi
-                  ? `In pausa su ${wifiState.networkLabel} (Pi-hole)`
-                  : 'Protezione DNS Attiva'}
-            </h1>
-            <p className="text-sm text-[#4A6285] dark:text-[#A3BBE0] leading-relaxed">
-              {wifiState.isPausedByHomeWifi
-                ? wifiState.statusDetail
-                : config.engineMode === 'vpn'
-                  ? `Intercettazione Dual-Stack IPv4/IPv6 tramite VpnService (API 36), cache LRU locale e upstream ${provider.name}.`
-                  : `Proxy locale HTTP/HTTPS CONNECT su 127.0.0.1:${config.colorOs.proxyPort} compatibile con VPN esterne su OnePlus 15.`}
-            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F5F9]">
+                NextShield
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1.5 text-sm font-semibold ${
+                  !config.protectionEnabled
+                    ? 'text-[#93B4E2]'
+                    : wifiState.isPausedByHomeWifi
+                      ? 'text-[#F59E0B]'
+                      : 'text-[#34D399]'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    !config.protectionEnabled
+                      ? 'bg-[#64748B]'
+                      : wifiState.isPausedByHomeWifi
+                        ? 'bg-[#F59E0B]'
+                        : 'bg-[#10B981]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {!config.protectionEnabled
+                  ? 'Scudo spento'
+                  : wifiState.isPausedByHomeWifi
+                    ? `In pausa su ${wifiState.networkLabel} (Pi-hole)`
+                    : 'Scudo attivo'}
+              </span>
+            </div>
           </div>
 
-          {/* Material 3 Expressive Master Switch */}
-          <div className="flex items-center gap-3 shrink-0 self-start">
-            <span className="text-xs font-semibold text-[#334B6E] dark:text-[#C7DDFE]">
-              {config.protectionEnabled ? 'Attiva' : 'In pausa'}
-            </span>
+          {/* Compact Engine Mode Switcher */}
+          <div
+            role="group"
+            aria-label="Modalità di filtraggio senza root"
+            className="inline-flex p-1 rounded-full bg-[#142646] border border-[#1E3764] self-start sm:self-auto"
+          >
             <button
               type="button"
-              role="switch"
-              aria-checked={config.protectionEnabled}
-              aria-label={config.protectionEnabled ? 'Sospendi protezione DNS' : 'Attiva protezione DNS'}
-              onClick={onToggleProtection}
-              className={`relative w-14 h-8 rounded-full p-1 transition-colors cursor-pointer ${
-                config.protectionEnabled
-                  ? 'bg-[#3B82F6]'
-                  : 'bg-[#CBD8EC] dark:bg-[#1E3764]'
+              onClick={() => onChangeEngineMode('vpn')}
+              aria-pressed={config.engineMode === 'vpn'}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap transition-colors cursor-pointer ${
+                config.engineMode === 'vpn'
+                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                  : 'text-[#A3BBE0] hover:text-white'
               }`}
             >
-              <span
-                className={`block w-6 h-6 rounded-full transition-transform ${
-                  config.protectionEnabled
-                    ? 'translate-x-6 bg-[#C7DDFE]'
-                    : 'translate-x-0 bg-white dark:bg-[#93B4E2]'
-                }`}
-              />
+              VPN Locale (API 36)
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeEngineMode('proxy')}
+              aria-pressed={config.engineMode === 'proxy'}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap transition-colors cursor-pointer ${
+                config.engineMode === 'proxy'
+                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                  : 'text-[#A3BBE0] hover:text-white'
+              }`}
+            >
+              Proxy :{config.colorOs.proxyPort}
             </button>
           </div>
         </div>
 
-        {/* Material 3 Pill Segmented Mode Switcher */}
-        <div
-          role="group"
-          aria-label="Modalità di filtraggio senza root"
-          className="grid grid-cols-2 p-1.5 rounded-full bg-[#E6EFFB] dark:bg-[#1E3764] max-w-md"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeEngineMode('vpn')}
-            aria-pressed={config.engineMode === 'vpn'}
-            className={`px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer ${
-              config.engineMode === 'vpn'
-                ? 'bg-[#C7DDFE] text-[#0B1528]'
-                : 'text-[#4A6285] dark:text-[#CFE0F7] hover:text-[#0F1C2E] dark:hover:text-white'
-            }`}
+        {/* Main 12-Col Layout: 7-Col 2x2 Tactile Squircle Tiles + 5-Col Weekly Capsule Chart */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* 2x2 Tactile Squircle Control Tiles */}
+          <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Tile 1: VPN Locale (Vibrant Cobalt Active Tile) */}
+            <div
+              data-testid="tile-vpn-locale"
+              className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] transition-colors border ${
+                config.protectionEnabled
+                  ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                  : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <span
+                  className={`w-10 h-10 rounded-2xl inline-flex items-center justify-center ${
+                    config.protectionEnabled
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#1E3764] text-[#93B4E2]'
+                  }`}
+                >
+                  <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.protectionEnabled}
+                  aria-label={
+                    config.protectionEnabled ? 'Sospendi protezione DNS' : 'Attiva protezione DNS'
+                  }
+                  onClick={onToggleProtection}
+                  className={`relative w-12 h-7 rounded-full p-1 transition-colors cursor-pointer ${
+                    config.protectionEnabled ? 'bg-white/25' : 'bg-[#0E1B33] border border-[#243E6B]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full transition-transform ${
+                      config.protectionEnabled
+                        ? 'translate-x-5 bg-white'
+                        : 'translate-x-0 bg-[#93B4E2]'
+                    }`}
+                  />
+                </button>
+              </div>
+              <div className="mt-4">
+                <p className="text-base font-semibold tracking-tight">
+                  {config.engineMode === 'vpn' ? 'VPN Locale' : `Proxy :${config.colorOs.proxyPort}`}
+                </p>
+                <p
+                  className={`mt-0.5 text-xs ${
+                    config.protectionEnabled ? 'text-[#DBEAFE]' : 'text-[#93B4E2]'
+                  }`}
+                >
+                  {config.protectionEnabled
+                    ? `Attiva · ${provider.name} (${stats.avgDohLatencyMs} ms)`
+                    : 'Tocca lo switch per riattivare'}
+                </p>
+              </div>
+            </div>
+
+            {/* Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) */}
+            <button
+              type="button"
+              data-testid="tile-pihole-casa"
+              onClick={() =>
+                onUpdateWifiAutomation({
+                  simulatedNetwork:
+                    config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                      ? 'cellular_5g'
+                      : 'home_wifi',
+                  overrideForceShieldOnHomeWifi: false
+                })
+              }
+              className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] text-left transition-colors cursor-pointer border ${
+                config.wifiAutomation.simulatedNetwork === 'home_wifi' || config.piHoleSync.enabled
+                  ? 'bg-[#C7DDFE] border-[#DBEAFE] text-[#0B1528] hover:bg-[#D5E6FE]'
+                  : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9] hover:bg-[#192F57]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <span
+                  className={`w-10 h-10 rounded-2xl inline-flex items-center justify-center ${
+                    config.wifiAutomation.simulatedNetwork === 'home_wifi' ||
+                    config.piHoleSync.enabled
+                      ? 'bg-[#0B1528]/12 text-[#1D4ED8]'
+                      : 'bg-[#1E3764] text-[#93C5FD]'
+                  }`}
+                >
+                  <Wifi className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                    config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                      ? 'bg-[#0B1528] text-[#C7DDFE]'
+                      : 'bg-[#0B1528]/12 text-[#0B1528]'
+                  }`}
+                >
+                  {config.wifiAutomation.simulatedNetwork === 'home_wifi' ? 'In casa' : '5G / Remoto'}
+                </span>
+              </div>
+              <div className="mt-4">
+                <p className="text-base font-semibold tracking-tight">Pi-hole Casa</p>
+                <p
+                  className={`mt-0.5 text-xs ${
+                    config.wifiAutomation.simulatedNetwork === 'home_wifi' ||
+                    config.piHoleSync.enabled
+                      ? 'text-[#1E3A5F]'
+                      : 'text-[#93B4E2]'
+                  }`}
+                >
+                  {wifiState.isPausedByHomeWifi
+                    ? `${wifiState.networkLabel} · Scudo in pausa LAN`
+                    : `${wifiState.networkLabel} · Sync ${config.piHoleSync.enabled ? 'attivo' : 'pronto'}`}
+                </p>
+              </div>
+            </button>
+
+            {/* Tile 3: Pausa 5 min (Warm Amber Icon Tile) */}
+            <button
+              type="button"
+              data-testid="tile-pausa-5m"
+              onClick={() => {
+                const latestBlocked = logs.find((entry) => entry.verdict === 'blocked');
+                if (latestBlocked) {
+                  onAddTemporaryAllow(latestBlocked.domain, 5);
+                } else {
+                  onToggleProtection();
+                }
+              }}
+              className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <span className="w-10 h-10 rounded-2xl bg-[#F59E0B]/15 text-[#F59E0B] inline-flex items-center justify-center">
+                  <Pause className="w-5 h-5" aria-hidden="true" />
+                </span>
+                {activeTempAllows.length > 0 && (
+                  <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#F59E0B]/20 text-[#FCD34D]">
+                    {formatRemainingDuration(activeTempAllows[0].expiresAtMs - nowMs)}
+                  </span>
+                )}
+              </div>
+              <div className="mt-4">
+                <p className="text-base font-semibold tracking-tight text-[#F1F5F9]">Pausa 5 min</p>
+                <p className="mt-0.5 text-xs text-[#93B4E2]">
+                  {activeTempAllows.length > 0
+                    ? `${activeTempAllows.length} sblocco temporaneo attivo`
+                    : 'Sblocco lampo senza toccare le liste'}
+                </p>
+              </div>
+            </button>
+
+            {/* Tile 4: Ripara App AI (Sparkle Ice-Blue Tile) */}
+            <button
+              type="button"
+              data-testid="tile-ripara-ai"
+              onClick={() => onNavigateSection('ai-repair')}
+              className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <span className="w-10 h-10 rounded-2xl bg-[#3B82F6]/20 text-[#C7DDFE] inline-flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#1E3764] text-[#93C5FD]">
+                  AI Diff 15s
+                </span>
+              </div>
+              <div className="mt-4">
+                <p className="text-base font-semibold tracking-tight text-[#F1F5F9]">
+                  Ripara App AI
+                </p>
+                <p className="mt-0.5 text-xs text-[#93B4E2]">
+                  Trova il dominio bloccato che ferma un’app
+                </p>
+              </div>
+            </button>
+          </div>
+
+          {/* 5-Col Weekly Rounded Capsule Bar Chart Card (Blocchi questa settimana) */}
+          <div
+            data-testid="weekly-capsule-chart-card"
+            className="xl:col-span-5 rounded-[24px] bg-[#142646] border border-[#1E3764] p-5 flex flex-col justify-between gap-4"
           >
-            VPN Locale (API 36)
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeEngineMode('proxy')}
-            aria-pressed={config.engineMode === 'proxy'}
-            className={`px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer ${
-              config.engineMode === 'proxy'
-                ? 'bg-[#C7DDFE] text-[#0B1528]'
-                : 'text-[#4A6285] dark:text-[#CFE0F7] hover:text-[#0F1C2E] dark:hover:text-white'
-            }`}
-          >
-            Proxy Locale :{config.colorOs.proxyPort}
-          </button>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-[#93B4E2]">Blocchi questa settimana</p>
+                <p className="mt-1 text-3xl font-bold font-mono tabular-nums text-white tracking-tight">
+                  {weeklyReport.totalBlockedWeek.toLocaleString('it-IT')}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-[#10B981]/15 text-[#34D399] text-xs font-semibold whitespace-nowrap">
+                {stats.blockRatePercent}% bloccati
+              </span>
+            </div>
+
+            {/* 7 Vertical Rounded Capsule Bars */}
+            <div className="grid grid-cols-7 gap-2 items-end h-32 pt-2">
+              {[
+                { day: 'Lun', pct: 46, active: false },
+                { day: 'Mar', pct: 64, active: false },
+                { day: 'Mer', pct: 52, active: false },
+                { day: 'Gio', pct: 84, active: false },
+                { day: 'Ven', pct: 70, active: false },
+                { day: 'Sab', pct: 98, active: true },
+                { day: 'Dom', pct: 58, active: false }
+              ].map((bar) => (
+                <div key={bar.day} className="flex flex-col items-center gap-2 h-full justify-end">
+                  <div className="w-full max-w-[26px] h-full rounded-full bg-[#0E1B33] flex items-end p-0.5">
+                    <div
+                      className={`w-full rounded-full transition-all ${
+                        bar.active
+                          ? 'bg-gradient-to-t from-[#2563EB] to-[#60A5FA]'
+                          : 'bg-[#234176]'
+                      }`}
+                      style={{ height: `${bar.pct}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      bar.active ? 'text-[#C7DDFE] font-semibold' : 'text-[#93B4E2]'
+                    }`}
+                  >
+                    {bar.day}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Compact Engine Metrics Row */}
+            <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[#1E3764]">
+              <div>
+                <p className="text-[11px] text-[#93B4E2]">Regole</p>
+                <p className="text-sm font-bold font-mono tabular-nums text-white">
+                  {activeRules.toLocaleString('it-IT')}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#93B4E2]">Cache RAM</p>
+                <p className="text-sm font-bold font-mono tabular-nums text-[#34D399]">0,4 ms</p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#93B4E2]">Nel registro</p>
+                <p className="text-sm font-bold font-mono tabular-nums text-[#93C5FD]">
+                  {blockedInLog}/{logs.length}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* 3 Material 3 Tonal Inner KPI Chips (Stile 02) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#1E3764] p-4">
-            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">Regole attive</p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-[#0F1C2E] dark:text-white">
-              {activeRules.toLocaleString('it-IT')}
-            </p>
-            <p className="mt-0.5 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-              {config.sources.filter((s) => s.enabled).length} sorgenti abilitate
-            </p>
-          </div>
-
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#1E3764] p-4">
-            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">Bloccati nel registro</p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-[#2563EB] dark:text-[#93C5FD]">
-              {blockedInLog}
-            </p>
-            <p className="mt-0.5 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-              Su {logs.length} query analizzate
-            </p>
-          </div>
-
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#1E3764] p-4">
-            <p className="text-xs text-[#52698A] dark:text-[#A3BBE0]">
-              {config.upstreamBenchmark.protocol.toUpperCase()} &amp; Risposta
-            </p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-[#0F1C2E] dark:text-white">
-              {stats.avgDohLatencyMs} ms
-            </p>
-            <p className="mt-0.5 text-xs font-mono text-[#52698A] dark:text-[#A3BBE0] truncate">
-              {provider.ipv4} · {config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0 / ::'}
-            </p>
-          </div>
-        </div>
-
-        {/* Idea 03: Automazione Wi-Fi Casa (Pi-hole) Live Network Switcher */}
+        {/* Automazione Wi-Fi Casa (Pi-hole) Live Network Switcher */}
         <div
           data-testid="home-wifi-automation-bar"
-          className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+          className="rounded-[22px] bg-[#142646] border border-[#1E3764] p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
         >
           <div className="flex items-start gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[#3B82F6]/15 dark:bg-[#1E3764] text-[#2563EB] dark:text-[#93C5FD] inline-flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-full bg-[#1E3764] text-[#93C5FD] inline-flex items-center justify-center shrink-0">
               <Wifi className="w-4 h-4" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white">
+              <p className="text-xs font-semibold text-white">
                 Automazione Wi-Fi di Casa (Pi-hole) · {wifiState.networkLabel}
               </p>
-              <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] mt-0.5">
-                {wifiState.statusDetail}
-              </p>
+              <p className="text-[11px] text-[#A3BBE0] mt-0.5">{wifiState.statusDetail}</p>
             </div>
           </div>
 
@@ -565,7 +770,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div
               role="group"
               aria-label="Simula rete attiva su OnePlus 15"
-              className="inline-flex p-1 rounded-full bg-white dark:bg-[#142646] gap-1"
+              className="inline-flex p-1 rounded-full bg-[#0E1B33] gap-1"
             >
               {(
                 [
@@ -586,7 +791,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   className={`px-3 py-1 text-[11px] font-semibold rounded-full whitespace-nowrap cursor-pointer ${
                     config.wifiAutomation.simulatedNetwork === net.id
                       ? 'bg-[#C7DDFE] text-[#0B1528]'
-                      : 'text-[#52698A] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
+                      : 'text-[#A3BBE0] hover:text-white'
                   }`}
                 >
                   {net.label}

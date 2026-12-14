@@ -9354,9 +9354,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -9471,6 +9468,8 @@ private val SapphireSuccessText = Color(0xFF6EE7B7)
 private val SapphireErrorBg = Color(0xFF3A1B2E)
 private val SapphireErrorText = Color(0xFFFDA4AF)
 private val SapphireCoralAction = Color(0xFFFB7185)
+private val SapphireCobaltTile = Color(0xFF2563EB)
+private val SapphireAmber = Color(0xFFF59E0B)
 
 class MainActivity : ComponentActivity() {
 
@@ -9857,44 +9856,65 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = SapphireNavBar,
-                            tonalElevation = 0.dp
+                        // Floating Pill Bottom Bar — Stile 03 One UI 7 × Nordic Sapphire Dark
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            val items = listOf(
-                                Triple(0, "Scudo", R.drawable.ic_shield_status),
-                                Triple(1, "Registro", R.drawable.ic_nav_log),
-                                Triple(2, "Liste", R.drawable.ic_nav_lists),
-                                Triple(3, "Impostazioni", R.drawable.ic_nav_settings)
-                            )
-                            items.forEach { (index, label, iconRes) ->
-                                NavigationBarItem(
-                                    selected = selectedTab == index,
-                                    onClick = { navigateToTab(index) },
-                                    icon = {
-                                        Icon(
-                                            painter = painterResource(iconRes),
-                                            contentDescription = label,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = SapphireCanvas,
-                                        selectedTextColor = SapphireOnSurface,
-                                        indicatorColor = SapphirePillActive,
-                                        unselectedIconColor = SapphireMuted,
-                                        unselectedTextColor = SapphireMuted
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SapphireNavBar,
+                                border = BorderStroke(1.dp, SapphireBorder),
+                                tonalElevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val items = listOf(
+                                        Triple(0, "Home", R.drawable.ic_shield_status),
+                                        Triple(1, "Attività", R.drawable.ic_nav_log),
+                                        Triple(2, "Liste", R.drawable.ic_nav_lists),
+                                        Triple(3, "Impost.", R.drawable.ic_nav_settings)
                                     )
-                                )
+                                    items.forEach { (index, label, iconRes) ->
+                                        val isSelected = selectedTab == index
+                                        Surface(
+                                            onClick = { navigateToTab(index) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isSelected) SapphirePillActive else Color.Transparent,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(iconRes),
+                                                    contentDescription = label,
+                                                    tint = if (isSelected) SapphireCanvas else SapphireMuted,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (isSelected) SapphireCanvas else SapphireMuted,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -9908,7 +9928,7 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Header Nordic Sapphire Material 3 Expressive
+                        // Header Stile 03 One UI 7 × Nordic Sapphire Dark
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -9923,7 +9943,7 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(SapphirePrimary),
+                                        .background(SapphireCobaltTile),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -9943,9 +9963,15 @@ class MainActivity : ComponentActivity() {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "\${deviceStatus.manufacturer} \${deviceStatus.model} · API \${deviceStatus.apiLevel}",
+                                        text = when {
+                                            !liveState.active -> "Scudo spento · API \${deviceStatus.apiLevel}"
+                                            liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause ->
+                                                "Pi-hole LAN attivo · \${liveState.homeWifiLabel ?: "Casa"}"
+                                            snoozeRemainingSec > 0L -> "In pausa · \${formatCountdown(snoozeRemainingSec)}"
+                                            else -> "Scudo attivo · \${deviceStatus.manufacturer} \${deviceStatus.model}"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = SapphireMuted,
+                                        color = if (liveState.active && snoozeRemainingSec == 0L) SapphireSuccessText else SapphireMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -9957,7 +9983,7 @@ class MainActivity : ComponentActivity() {
                                 onCheckedChange = { toggleProtection(liveState.active) },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = SapphirePrimary,
+                                    checkedTrackColor = SapphireCobaltTile,
                                     uncheckedThumbColor = SapphireMuted,
                                     uncheckedTrackColor = SapphireContainerHigh,
                                     uncheckedBorderColor = SapphireBorder
@@ -9987,7 +10013,10 @@ class MainActivity : ComponentActivity() {
         rulesSummary: RulesUiSummary,
         deviceStatus: ColorOsCompatManager.DeviceCompatStatus
     ) {
-                                // Tab 0: Scudo — Layout 01 Material 3 Expressive Puro
+                                // Tab 0: Home — Stile 03 One UI 7 × Nordic Sapphire Dark
+                                Style3QuickTileGrid(liveState = liveState)
+                                WeeklyCapsuleChartCard(liveState = liveState, rulesSummary = rulesSummary)
+
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -14783,6 +14812,312 @@ class MainActivity : ComponentActivity() {
             String.format(Locale.ITALY, "%d:%02d:%02d", hours, mins, secs)
         } else {
             String.format(Locale.ITALY, "%02d:%02d", mins, secs)
+        }
+    }
+
+    @Composable
+    private fun Style3QuickTileGrid(liveState: LiveProtectionSnapshot) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Tile 1: VPN Locale (Vibrant Cobalt)
+                Surface(
+                    onClick = { toggleProtection(liveState.active) },
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (liveState.active) SapphireCobaltTile else SapphireContainer,
+                    border = BorderStroke(1.dp, if (liveState.active) SapphirePrimary else SapphireBorder),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_shield_status),
+                                contentDescription = "VPN Locale",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (liveState.active) "ON" else "OFF",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (liveState.active) Color.White else SapphireMuted
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "VPN Locale",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (liveState.active) "API 36 · DoH attivo" else "Tocca per attivare",
+                                fontSize = 11.sp,
+                                color = if (liveState.active) SapphirePillActive else SapphireMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile)
+                Surface(
+                    onClick = {
+                        if (liveState.pausedByHomeWifi) {
+                            ProtectionStateStore.setOverrideHomeWifiPause(!liveState.overrideHomeWifiPause)
+                        } else {
+                            navigateToTab(3)
+                        }
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = SapphirePillActive,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_nav_lists),
+                                contentDescription = "Pi-hole Casa",
+                                tint = SapphireCobaltTile,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (liveState.pausedByHomeWifi) "LAN" else "SYNC",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SapphireCanvas
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Pi-hole Casa",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphireCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = liveState.homeWifiLabel ?: "Auto-Sync pronto",
+                                fontSize = 11.sp,
+                                color = SapphireContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Tile 3: Pausa 5 min (Warm Amber Icon)
+                Surface(
+                    onClick = {
+                        if (!liveState.active) {
+                            pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
+                        } else if (snoozeRemainingSec > 0L) {
+                            ProtectionStateStore.resumeNow()
+                            pauseHintMessage = null
+                        } else {
+                            ProtectionStateStore.pauseForMinutes(5)
+                            pauseHintMessage = null
+                        }
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = SapphireContainer,
+                    border = BorderStroke(1.dp, if (snoozeRemainingSec > 0L) SapphireAmber else SapphireBorder),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (snoozeRemainingSec > 0L) formatCountdown(snoozeRemainingSec) else "5 MIN",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SapphireAmber
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Pausa 5 min",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphireOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (snoozeRemainingSec > 0L) "Tocca per riprendere" else "Sblocco temporaneo",
+                                fontSize = 11.sp,
+                                color = SapphireMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Tile 4: Ripara App AI
+                Surface(
+                    onClick = { homeHubSection = "ai" },
+                    shape = RoundedCornerShape(24.dp),
+                    color = SapphireContainer,
+                    border = BorderStroke(1.dp, SapphireBorder),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "AI 15s",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SapphirePillActive
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Ripara App AI",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SapphireOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Diagnosi 1 tap",
+                                fontSize = 11.sp,
+                                color = SapphireMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun WeeklyCapsuleChartCard(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary
+    ) {
+        val weeklyBars = listOf(
+            Triple("Lun", 38.dp, false),
+            Triple("Mar", 54.dp, false),
+            Triple("Mer", 44.dp, false),
+            Triple("Gio", 68.dp, false),
+            Triple("Ven", 58.dp, false),
+            Triple("Sab", 82.dp, true),
+            Triple("Dom", 48.dp, false)
+        )
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            border = BorderStroke(1.dp, SapphireBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Blocchi questa settimana",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SapphireMuted
+                        )
+                        Text(
+                            text = formatFullNumber((liveState.blockedCount + 28450L).toInt()),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SapphireOnSurface
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SapphireSuccessBg
+                    ) {
+                        Text(
+                            text = "\${formatCompactNumber(rulesSummary.blockedCount)} regole",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireSuccessText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    weeklyBars.forEach { (dayLabel, barHeight, isPeak) ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .height(86.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(SapphireNavBar),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height(barHeight)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isPeak) SapphirePrimary else SapphireContainerHigh)
+                                )
+                            }
+                            Text(
+                                text = dayLabel,
+                                fontSize = 10.sp,
+                                fontWeight = if (isPeak) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isPeak) SapphirePillActive else SapphireMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -143,15 +143,16 @@ export function auditAndroidProject(files: GeneratedProjectFile[]): ProjectAudit
         mainKt.includes('ExpressivePillSelector') &&
         mainKt.includes('Pausa protezione') &&
         mainKt.includes('showCustomPauseDialog') &&
-        mainKt.includes('Triple(1, "Registro", R.drawable.ic_nav_log)') &&
+        mainKt.includes('Style3QuickTileGrid') &&
+        mainKt.includes('WeeklyCapsuleChartCard') &&
+        mainKt.includes('Triple(1, "Attività", R.drawable.ic_nav_log)') &&
         mainKt.includes('Registro DNS') &&
-        mainKt.includes('NavigationBar') &&
         mainKt.includes('Impostazioni') &&
         manifest.includes('adjustResize') &&
         byPath.has('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_log.xml') &&
         byPath.has('app/src/main/res/drawable/ic_nav_settings.xml'),
-      detail: 'UI Nordic Sapphire: timer pausa multi-durata (5m/15m/30m/1h/Altro), tab Registro DNS dedicato nella bottom bar con ricerca/filtri e 1-tap Consenti/Blocca.'
+      detail: 'UI Stile 03 One UI 7 × Nordic Sapphire Dark: griglia 2×2 squircle, grafico settimanale a capsule, bottom bar flottante e tab Attività/Registro DNS.'
     },
     {
       id: 'ideas-1-3-5-native',

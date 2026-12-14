@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, Sparkles, X } from 'lucide-react';
-import idea01AiSpiegaImg from '../assets/images/mockup_ai_spiega_1797235297946.jpg';
-import idea02AiRiparaImg from '../assets/images/mockup_ai_ripara_1797235302059.jpg';
-import idea03AiPhishingImg from '../assets/images/mockup_ai_phishing_1797235303315.jpg';
-import idea04AiRegoleImg from '../assets/images/mockup_ai_regole_v2_1797235323798.jpg';
-import idea05AiDigestImg from '../assets/images/mockup_ai_digest_1797235305042.jpg';
+import s3Sapphire01HomeDarkImg from '../assets/images/s3_sapphire_01_home_dark_1797245823957.jpg';
+import s3Sapphire02ActivityImg from '../assets/images/s3_sapphire_02_activity_1797245827223.jpg';
+import s3Sapphire03AiStudioImg from '../assets/images/s3_sapphire_03_ai_studio_1797245830215.jpg';
+import s3Sapphire04SettingsImg from '../assets/images/s3_sapphire_04_settings_1797245834464.jpg';
 
-export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
+export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04';
 
 export interface MockupProposalSpec {
   id: MockupConceptId;
@@ -15,86 +14,76 @@ export interface MockupProposalSpec {
   styleTag: string;
   summary: string;
   highlights: string[];
+  swatches: string[];
   url: string;
   implemented?: boolean;
 }
 
-export const NORDIC_SAPPHIRE_SWATCHES = ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#FB7185'];
+export const NORDIC_SAPPHIRE_SWATCHES = ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#10B981'];
 
 export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
     id: 'idea01',
     code: '01',
-    name: 'AI Spiega-Dominio & Verdetto 1 Tap («Cos’è questo host?»)',
-    styleTag: 'Analisi AI on-demand · Rischio rottura 0–100% · Blocca Ora o Consenti 5m',
+    name: 'Schermata Home — Nordic Sapphire Scuro',
+    styleTag: 'Implementata · Stile One UI 7 / Google Home · Tile 2×2 + Grafico settimanale',
     summary:
-      'Quando nel log DNS o in Pi-hole vedi un dominio criptico, l’AI ti spiega in 2 righe chiare a chi appartiene, se è un tracker puro o un host tecnico necessario all’app e ti propone direttamente Blocca Ora o Consenti 5m.',
+      'La schermata principale nel tuo blu notte Nordic Sapphire: griglia 2×2 di tile squircle tattili (VPN Locale in blu cobalto attivo, Pi-hole Casa in azzurro ghiaccio, Pausa 5 min e Ripara App AI su card blu notte), grafico settimanale a capsule arrotondate e barra inferiore fluttuante a pillola.',
     highlights: [
-      'Spiegazione immediata in italiano su singolo dominio (nessun invio automatico dei log completi)',
-      'Indice «Rischio Rottura» per capire subito se il blocco influisce su login, feed o notifiche',
-      'Azioni dirette in 1 tap (Blocca Ora / Consenti 5m) sincronizzabili anche con Pi-hole'
+      'Controllo immediato in zona pollice: VPN, Pi-hole, Pausa 5 min e Ripara AI sempre a un solo tocco',
+      'Coerenza cromatica 100% con la palette Nordic Sapphire (#0B1528, #142646, #3B82F6, #C7DDFE)',
+      'Grafico settimanale pulitissimo che mette in risalto il giorno corrente senza tabelle affollate'
     ],
-    url: idea01AiSpiegaImg,
+    swatches: ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#10B981'],
+    url: s3Sapphire01HomeDarkImg,
     implemented: true
   },
   {
     id: 'idea02',
     code: '02',
-    name: 'AI Ripara-App & Sito Rotto (Diagnosi Automatica Diff 15s)',
-    styleTag: 'Analisi ultimi 15s di blocchi · Isola 1 dominio tecnico · Scarta i veri tracker',
+    name: 'Schermata Attività — Registro DNS Live & Cache',
+    styleTag: 'Implementata · 2 tile KPI Cache RAM & Dati · Filtri a pillola · Log app in tempo reale',
     summary:
-      'Se un checkout, un video o un’app non carica, premi un tasto: l’AI legge gli ultimi 15 secondi di query bloccate, individua l’unico dominio tecnico colpevole scartando i veri tracker e crea una whitelist chirurgica in 1 tap.',
+      'Stesso identico linguaggio squircle per monitorare cosa succede sul telefono: in alto due tile compatte per Cache RAM (0,4 ms · 94% hit) e Risparmio Dati (MB + batteria), filtri rapidi a capsula ghiaccio e la lista pulita dei domini bloccati o in bypass.',
     highlights: [
-      'Analizza in blocco gli ultimi domini fermati sull’app aperta e identifica la causa esatta',
-      'Mantiene bloccati tutti i tracker pubblicitari (Adjust, Criteo, Pixel) mentre sblocca il solo CDN/gateway',
-      'Whitelist chirurgica applicabile in 1 tap senza mai spegnere lo scudo DNS'
+      'Ricerca e filtri rapidi (Tutti, Bloccati, Consentiti, Statistiche) raggiungibili con un tap in cima',
+      'Distinzione immediata a colpo d’occhio tra tracker bloccati (verde) e app bancarie in Bypass (azzurro)',
+      'Nessun muro di log tecnici: ogni riga mostra app, dominio sintetico, orario e stato'
     ],
-    url: idea02AiRiparaImg,
+    swatches: ['#0B1528', '#142646', '#C7DDFE', '#10B981', '#60A5FA'],
+    url: s3Sapphire02ActivityImg,
     implemented: true
   },
   {
     id: 'idea03',
     code: '03',
-    name: 'AI Anti-Truffa SMS, Link & Screenshot (Phishing Contestuale)',
-    styleTag: 'Analisi multimodale SMS/WhatsApp · Smaschera urgenze false · Blocco Telefono + Pi-hole',
+    name: 'Schermata AI Studio — Ripara App & SMS Guard',
+    styleTag: 'Implementata · Hero card Ripara App in blu zaffiro · Griglia 2×2 strumenti AI · Fix 1-tap',
     summary:
-      'Incolla un link o condividi lo screenshot di un SMS/WhatsApp sospetto (es. falso pacco Poste o falso blocco carta): l’AI legge testo, URL e segnali di ingegneria sociale, dà un verdetto chiaro e blocca subito il dominio truffa su smartphone e Pi-hole.',
+      'Tutta la suite AI integrata nello stesso stile pulito: card hero in blu cobalto per scrivere subito l’app che non carica (es. DAZN o Spotify), sotto la griglia 2×2 con i 4 strumenti rapidi (Controlla SMS/Link, Audit Privacy, Spiega Dominio, Regole in Italiano) e il box «Suggerimento AI» con fix in 1 tap.',
     highlights: [
-      'Legge screenshot di SMS, WhatsApp ed email sospette per smascherare truffe e falsi corrieri/banche',
-      'Spiega punto per punto perché il messaggio è pericoloso (NRD recente, urgenza falsa, modulo clone)',
-      'Pulsante diretto «Blocca su Telefono & Pi-hole» per mettere al sicuro tutta la rete di casa'
+      'Azione più utile messa subito in primo piano («Ripara un’app che non carica»)',
+      'Griglia 2×2 speculare alla Home: massima continuità visiva passando da una tab all’altra',
+      'Scheda «Suggerimento AI» in basso con bottone diretto «Applica fix» senza copiare domini a mano'
     ],
-    url: idea03AiPhishingImg,
+    swatches: ['#0B1528', '#142646', '#2563EB', '#C7DDFE', '#10B981'],
+    url: s3Sapphire03AiStudioImg,
     implemented: true
   },
   {
     id: 'idea04',
     code: '04',
-    name: 'AI Regole Smart in Italiano Naturale → Filtri DNS & Pi-hole',
-    styleTag: 'Prompt in italiano · Genera regole Adblock/Pi-hole · Fasce orarie & sync 1 tap',
+    name: 'Schermata Impostazioni — Motore DNS, Liste & App',
+    styleTag: 'Implementata · Tile Banche & Liste Hosts · Sezioni Motore DNS & App Filtrate',
     summary:
-      'Scrivi semplicemente cosa vuoi bloccare in italiano naturale (es. «Blocca Reels e Shorts dopo le 22 ma lascia attivi i video normali e WhatsApp»): l’AI genera il pacchetto preciso di regole DNS pronte da attivare e inviare anche a Pi-hole v6.',
+      'Tutti i controlli avanzati ordinati in blocchi chiari e spaziosi: in cima 2 tile rapide per Bypass Banche & SPID e Liste Hosts (Cache ETag 304), poi la card «Motore DNS e Rete» (DoH Race, CNAME Cloaking, ColorOS 16 Anti-Kill) e i toggle rapidi per singola app.',
     highlights: [
-      'Traduce richieste in linguaggio naturale in regole DNS/Adblock pulite e già verificate',
-      'Mostra l’anteprima esatta di ogni blocco/eccezione prima di applicare qualsiasi modifica',
-      'Switch diretto per sincronizzare le nuove regole anche sul Pi-hole di casa'
+      'Raccoglie tutta la potenza tecnica (DoH Race, CNAME, ColorOS Anti-Kill) senza appesantire la Home',
+      'Toggle stile One UI 7 ampi e ad alto contrasto, facili da premere senza errori',
+      'Bypass Banche & SPID messo in evidenza in blu cobalto in testa alla schermata'
     ],
-    url: idea04AiRegoleImg,
-    implemented: true
-  },
-  {
-    id: 'idea05',
-    code: '05',
-    name: 'AI Digest Privacy Settimanale & Ottimizzatore Liste',
-    styleTag: 'Report settimanale A+ · Anomalie app · Rimozione duplicati & risparmio RAM in 1 tap',
-    summary:
-      'Ogni settimana l’AI trasforma le tue statistiche in un briefing di 3 righe chiare: ti avvisa se un’app ha raddoppiato i ping notturni, individua liste ridondanti che consumano RAM e prepara un piano di ottimizzazione da applicare in 1 tap.',
-    highlights: [
-      'Riepilogo esecutivo chiaro con voto settimanale e avvisi sui picchi anomali delle singole app',
-      'Individua duplicati e liste ridondanti riducendo RAM usata senza scendere sotto il 97% di blocco',
-      'Piano di ottimizzazione applicabile con un solo tap direttamente dalla schermata'
-    ],
-    url: idea05AiDigestImg,
+    swatches: ['#0B1528', '#142646', '#3B82F6', '#C7DDFE', '#10B981'],
+    url: s3Sapphire04SettingsImg,
     implemented: true
   }
 ];
@@ -128,31 +117,31 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#A3BBE0]">
-            <span className="inline-flex items-center gap-1 font-semibold text-[#2563EB] dark:text-[#93C5FD]">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#A3BBE0]">
+            <span className="inline-flex items-center gap-1 font-semibold text-[#93C5FD]">
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>5 Nuove Proposte Inedite</span>
+              <span>Design System Implementato · Stile 03 Nordic Sapphire</span>
             </span>
             <span aria-hidden="true">·</span>
-            <span>Nordic Sapphire · Android 16 / OnePlus 15</span>
+            <span>Home · Attività · AI Studio · Impostazioni</span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
-              {NORDIC_SAPPHIRE_SWATCHES.map((hex) => (
+              {activeProposal.swatches.map((hex) => (
                 <span
                   key={hex}
                   title={hex}
                   style={{ backgroundColor: hex }}
-                  className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25 inline-block"
+                  className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block"
                 />
               ))}
             </span>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-            Proposte Mockup NextShield (01 – 05)
+          <h1 className="text-2xl font-semibold tracking-tight text-[#F1F5F9]">
+            Stile 03 (One UI 7 / Google Home) — Nordic Sapphire Scuro
           </h1>
-          <p className="text-sm text-[#4B6384] dark:text-[#A3BBE0]">
-            Clicca su una card per vederla in anteprima sullo smartphone OnePlus 15 qui a destra o
-            ingrandirla a schermo intero. Dimmi poi quali numeri vuoi implementare.
+          <p className="text-sm text-[#A3BBE0]">
+            Le 4 schermate di riferimento già applicate alla Console Live, allo smartphone OnePlus
+            15 e al progetto Android 16 Jetpack Compose.
           </p>
         </div>
 
@@ -175,13 +164,13 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           <button
             type="button"
             onClick={() => setZoomedProposal(activeProposal)}
-            aria-label={`Ingrandisci Proposta ${activeProposal.code} ${activeProposal.name}`}
+            aria-label={`Ingrandisci Stile ${activeProposal.code} ${activeProposal.name}`}
             className="w-full flex items-center justify-center rounded-[22px] bg-[#0B1528] p-2.5 cursor-zoom-in ring-1 ring-[#22375C]/70 hover:ring-[#3B82F6] transition-all"
           >
             {!failedUrls[activeProposal.url] ? (
               <img
                 src={activeProposal.url}
-                alt={`Proposta ${activeProposal.code} — ${activeProposal.name}`}
+                alt={`Stile ${activeProposal.code} — ${activeProposal.name}`}
                 referrerPolicy="no-referrer"
                 onError={() =>
                   setFailedUrls((prev) => ({ ...prev, [activeProposal.url]: true }))
@@ -198,10 +187,21 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
           <div className="space-y-4 min-w-0">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <p className="text-xs font-mono text-[#2563EB] dark:text-[#93C5FD]">
-                  Proposta {activeProposal.code} / 05 ·{' '}
-                  {activeProposal.implemented ? 'Attiva in Console Live' : 'Da approvare'}
-                </p>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-mono text-[#2563EB] dark:text-[#93C5FD]">
+                    Schermata {activeProposal.code} / 0{SAPPHIRE_UI_PROPOSALS.length} · Stile 03 Nordic Sapphire
+                  </p>
+                  <span className="inline-flex items-center gap-1">
+                    {activeProposal.swatches.map((hex) => (
+                      <span
+                        key={hex}
+                        title={hex}
+                        style={{ backgroundColor: hex }}
+                        className="w-2.5 h-2.5 rounded-full border border-black/20 dark:border-white/25 inline-block"
+                      />
+                    ))}
+                  </span>
+                </div>
                 <h2 className="text-lg sm:text-xl font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] leading-snug">
                   {activeProposal.name}
                 </h2>
@@ -242,11 +242,11 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
         </div>
       </section>
 
-      {/* All 5 New Proposals Grid */}
+      {/* 4 Dark Style 3 Screens Grid */}
       <div
         role="radiogroup"
-        aria-label="Confronta tutte e 5 le nuove proposte mockup per NextShield"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
+        aria-label="Confronta le 4 schermate Stile 03 Nordic Sapphire per NextShield"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-4"
       >
         {SAPPHIRE_UI_PROPOSALS.map((proposal) => {
           const isSelected = proposal.id === activeProposal.id;
@@ -268,17 +268,18 @@ export const MockupProposalView: React.FC<MockupProposalViewProps> = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD]">
-                        Proposta {proposal.code}
+                        Schermata {proposal.code}
                       </span>
-                      {proposal.implemented ? (
-                        <span className="text-[10.5px] font-semibold text-[#047857] dark:text-[#6EE7B7]">
-                          · Attiva
-                        </span>
-                      ) : (
-                        <span className="text-[10.5px] font-semibold text-[#0284C7] dark:text-[#7DD3FC]">
-                          · Nuova
-                        </span>
-                      )}
+                      <span className="inline-flex items-center gap-1">
+                        {proposal.swatches.map((hex) => (
+                          <span
+                            key={hex}
+                            title={hex}
+                            style={{ backgroundColor: hex }}
+                            className="w-2 h-2 rounded-full border border-black/20 dark:border-white/25 inline-block"
+                          />
+                        ))}
+                      </span>
                     </div>
                     <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] leading-snug mt-0.5">
                       {proposal.name}

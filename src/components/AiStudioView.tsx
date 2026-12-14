@@ -39,6 +39,7 @@ export type AiToolTabId = 'explain' | 'repair' | 'phishing' | 'rules' | 'digest'
 interface AiStudioViewProps {
   config: AdAwayConfig;
   logs: TrafficLogEntry[];
+  initialTool?: AiToolTabId;
   onQuickAddRule: (list: 'blacklist' | 'whitelist', domain: string) => void;
   onAddTemporaryAllow: (domain: string, durationMinutes: TemporaryAllowDurationMinutes) => void;
   onApplyAiRulePack: (rules: Array<{ action: 'block' | 'allow'; domain: string }>, syncPiHole: boolean) => void;
@@ -74,13 +75,14 @@ async function postAiEndpoint<T>(url: string, body: unknown): Promise<T> {
 export const AiStudioView: React.FC<AiStudioViewProps> = ({
   config,
   logs,
+  initialTool = 'repair',
   onQuickAddRule,
   onAddTemporaryAllow,
   onApplyAiRulePack,
   onApplyDigestOptimization,
   onNotify
 }) => {
-  const [activeTool, setActiveTool] = useState<AiToolTabId>('explain');
+  const [activeTool, setActiveTool] = useState<AiToolTabId>(initialTool);
   const [cacheTelemetry, setCacheTelemetry] = useState<AiServerCacheTelemetry | null>(null);
 
   // 01 — AI Spiega-Dominio
@@ -290,90 +292,178 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({
 
   return (
     <div className="space-y-6" data-testid="ai-studio-view">
-      {/* Header + Live Parallelism & Caching Engine Strip */}
-      <section className="rounded-[26px] bg-white dark:bg-[#142646] border border-[#DCE7F7] dark:border-[#1E3764] p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#52698A] dark:text-[#93C5FD]">
-              <span className="inline-flex items-center gap-1 font-semibold text-[#4F46E5] dark:text-[#818CF8]">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>NextShield AI Studio (01 – 05)</span>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>On-Demand · Zero invio continuo log</span>
+      {/* Stile 03 (Schermata 03) — Cobalt Gradient Hero: Ripara un'app che non carica */}
+      <section
+        data-testid="style3-ai-hero"
+        className="rounded-[26px] bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] border border-[#3B82F6]/60 p-6 text-white space-y-4"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 max-w-xl">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#DBEAFE]">
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>NextShield AI Studio · On-Demand</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#0F1C2E] dark:text-[#F1F5F9]">
-              Motore AI DNS, Anti-Truffa &amp; Ottimizzazione
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              Ripara un’app che non carica
             </h1>
-            <p className="text-xs sm:text-sm text-[#52698A] dark:text-[#A3BBE0] max-w-2xl">
-              Tutte e 5 le funzioni AI operano solo sul singolo dominio, burst 15s o screenshot che
-              scegli tu, accelerate da cache TTL-LRU lato server e worker paralleli.
+            <p className="text-xs sm:text-sm text-[#DBEAFE] leading-relaxed">
+              Analisi istantanea degli ultimi 15 secondi di query DNS bloccate: individua il singolo
+              dominio da sbloccare senza disattivare lo scudo.
             </p>
           </div>
-        </div>
 
-        {/* Parallelism & Caching Telemetry Cards */}
-        <div
-          data-testid="parallelism-caching-strip"
-          className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-        >
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex items-start gap-3">
-            <Database className="w-4 h-4 text-[#3B82F6] shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
-                Cache AI TTL-LRU (15m)
-              </p>
-              <p
-                data-testid="ai-cache-hit-rate"
-                className="text-sm font-bold font-mono tabular-nums text-[#0F1C2E] dark:text-white mt-0.5"
-              >
-                {cacheTelemetry
-                  ? `${cacheTelemetry.size}/${cacheTelemetry.maxEntries} voci · ${cacheTelemetry.hitRatePercent}% hit`
-                  : 'Attiva (128 voci max)'}
-              </p>
-              <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
-                Risposte ripetute servite in &lt;1ms da RAM
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex items-start gap-3">
-            <Zap className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
-                Parallelismo Android 16
-              </p>
-              <p className="text-sm font-bold font-mono text-[#0F1C2E] dark:text-white mt-0.5">
-                DoH Racing ×2 · Sync Liste ×4
-              </p>
-              <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
-                Happy Eyeballs DNS + Coroutine Pool I/O
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-[20px] bg-[#EEF4FC] dark:bg-[#0E1B33] p-4 flex items-start gap-3">
-            <Cpu className="w-4 h-4 text-[#818CF8] shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-[#52698A] dark:text-[#93C5FD]">
-                Cache DNS Serve-Stale (OnePlus 15)
-              </p>
-              <p className="text-sm font-bold font-mono text-[#0F1C2E] dark:text-white mt-0.5">
-                4.096 host · ETag HTTP 304
-              </p>
-              <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
-                Refresh in background + zero re-download
-              </p>
-            </div>
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setActiveTool('repair');
+              void handleRepairApp();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto"
+          >
+            <input
+              type="text"
+              value={repairAppInput}
+              onChange={(e) => setRepairAppInput(e.target.value)}
+              aria-label="Nome app da riparare"
+              placeholder="Es. Zalando, RaiPlay, Poste..."
+              className="px-4 py-2.5 rounded-full bg-[#0B1528]/45 border border-white/20 text-sm text-white placeholder:text-[#BFDBFE] focus:outline-none focus:border-[#C7DDFE] sm:w-56"
+            />
+            <button
+              type="submit"
+              disabled={repairLoading}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {repairLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Wrench className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>Analizza e ripara</span>
+            </button>
+          </form>
         </div>
       </section>
+
+      {/* Stile 03 — 2x2 Tactile Squircle AI Tool Grid + Ripara-App Quick Pill */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {(
+          [
+            {
+              id: 'phishing' as AiToolTabId,
+              title: 'Controlla SMS e Link',
+              subtitle: 'Scansione anti-truffa testo e screenshot',
+              icon: FileWarning,
+              accent: 'bg-[#F59E0B]/15 text-[#FCD34D]'
+            },
+            {
+              id: 'digest' as AiToolTabId,
+              title: 'Audit Privacy',
+              subtitle: 'Digest settimanale & ottimizzazioni 1 tap',
+              icon: Layers,
+              accent: 'bg-[#10B981]/15 text-[#34D399]'
+            },
+            {
+              id: 'explain' as AiToolTabId,
+              title: 'Spiega Dominio',
+              subtitle: 'Verdetto immediato + batch parallelo ×3',
+              icon: Sparkles,
+              accent: 'bg-[#3B82F6]/20 text-[#93C5FD]'
+            },
+            {
+              id: 'rules' as AiToolTabId,
+              title: 'Regole in Italiano',
+              subtitle: 'Genera blocchi smart sincronizzati Pi-hole',
+              icon: Wand2,
+              accent: 'bg-[#818CF8]/20 text-[#C7DDFE]'
+            }
+          ] as const
+        ).map((card) => {
+          const Icon = card.icon;
+          const active = activeTool === card.id;
+          return (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => setActiveTool(card.id)}
+              className={`rounded-[22px] p-4 text-left transition-all cursor-pointer border flex flex-col justify-between min-h-[124px] ${
+                active
+                  ? 'bg-[#C7DDFE] border-[#DBEAFE] text-[#0B1528]'
+                  : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9] hover:bg-[#192F57]'
+              }`}
+            >
+              <span
+                className={`w-9 h-9 rounded-2xl inline-flex items-center justify-center ${
+                  active ? 'bg-[#0B1528]/12 text-[#1D4ED8]' : card.accent
+                }`}
+              >
+                <Icon className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="mt-3">
+                <p className="text-sm font-semibold tracking-tight">{card.title}</p>
+                <p
+                  className={`mt-0.5 text-[11px] leading-snug ${
+                    active ? 'text-[#1E3A5F]' : 'text-[#93B4E2]'
+                  }`}
+                >
+                  {card.subtitle}
+                </p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Parallelism & Caching Telemetry Cards */}
+      <div
+        data-testid="parallelism-caching-strip"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+      >
+        <div className="rounded-[20px] bg-[#142646] border border-[#1E3764] p-4 flex items-start gap-3">
+          <Database className="w-4 h-4 text-[#3B82F6] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#93C5FD]">Cache AI TTL-LRU (15m)</p>
+            <p
+              data-testid="ai-cache-hit-rate"
+              className="text-sm font-bold font-mono tabular-nums text-white mt-0.5"
+            >
+              {cacheTelemetry
+                ? `${cacheTelemetry.size}/${cacheTelemetry.maxEntries} voci · ${cacheTelemetry.hitRatePercent}% hit`
+                : 'Attiva (128 voci max)'}
+            </p>
+            <p className="text-[11px] text-[#A3BBE0]">Risposte ripetute servite in &lt;1ms da RAM</p>
+          </div>
+        </div>
+
+        <div className="rounded-[20px] bg-[#142646] border border-[#1E3764] p-4 flex items-start gap-3">
+          <Zap className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#93C5FD]">Parallelismo Android 16</p>
+            <p className="text-sm font-bold font-mono text-white mt-0.5">
+              DoH Racing ×2 · Sync Liste ×4
+            </p>
+            <p className="text-[11px] text-[#A3BBE0]">Happy Eyeballs DNS + Coroutine Pool I/O</p>
+          </div>
+        </div>
+
+        <div className="rounded-[20px] bg-[#142646] border border-[#1E3764] p-4 flex items-start gap-3">
+          <Cpu className="w-4 h-4 text-[#818CF8] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#93C5FD]">
+              Cache DNS Serve-Stale (OnePlus 15)
+            </p>
+            <p className="text-sm font-bold font-mono text-white mt-0.5">
+              4.096 host · ETag HTTP 304
+            </p>
+            <p className="text-[11px] text-[#A3BBE0]">Refresh in background + zero re-download</p>
+          </div>
+        </div>
+      </div>
 
       {/* 5-Tool Segmented Selector */}
       <div
         role="tablist"
         aria-label="Strumenti AI NextShield"
-        className="inline-flex flex-wrap p-1.5 rounded-2xl md:rounded-full bg-[#E3ECF9] dark:bg-[#142646] gap-1"
+        className="inline-flex flex-wrap p-1.5 rounded-2xl md:rounded-full bg-[#142646] border border-[#1E3764] gap-1"
       >
         {tools.map((tool) => {
           const active = activeTool === tool.id;
@@ -388,7 +478,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full whitespace-nowrap transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#C7DDFE] text-[#0B1528]'
-                  : 'text-[#4B6384] dark:text-[#A3BBE0] hover:text-[#0F1C2E] dark:hover:text-white'
+                  : 'text-[#A3BBE0] hover:text-white'
               }`}
             >
               {tool.icon}
@@ -511,7 +601,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({
                   </span>
                   {explainResult.cached !== undefined && (
                     <span className="px-2.5 py-1 rounded-full text-[11px] font-mono bg-white dark:bg-[#142646] text-[#52698A] dark:text-[#93C5FD]">
-                      {explainResult.cached ? 'Cache RAM' : 'Gemini AI'} · {explainResult.latencyMs ?? 1}ms
+                      {explainResult.cached ? 'Cache RAM' : 'Motore AI'} · {explainResult.latencyMs ?? 1}ms
                     </span>
                   )}
                 </div>
