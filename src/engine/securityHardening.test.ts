@@ -133,6 +133,14 @@ test('unified Self-Healing build-apk.yml and manual-only autofix.yml (root and A
     assert.ok(buildYaml.includes('--latest'), `${label} must mark main branch releases as --latest`);
     assert.ok(buildYaml.includes('apksigner'), `${label} must preserve apksigner verification`);
     assert.ok(buildYaml.includes('-wear.apk'), `${label} must support Wear OS -wear.apk naming`);
+    assert.ok(
+      !/^\s*if:.*\bsecrets\./m.test(buildYaml),
+      `${label} must NEVER reference secrets.* directly inside an if: expression`
+    );
+    assert.ok(
+      buildYaml.includes('if [ -z "${GEMINI_API_KEY:-}" ]; then'),
+      `${label} must guard missing GEMINI_API_KEY inside the step shell block`
+    );
   }
 
   for (const [label, yaml] of [

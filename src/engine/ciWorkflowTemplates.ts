@@ -174,7 +174,7 @@ jobs:
 
       - name: Self-Healing Inline Auto-Fix (Gemini REST + Iterative Gradle Verification)
         id: autofix
-        if: steps.initial_build.outputs.build_ok != 'true' && secrets.GEMINI_API_KEY != ''
+        if: steps.initial_build.outputs.build_ok != 'true'
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
@@ -186,6 +186,12 @@ jobs:
           GRADLE_TASKS: testDebugUnitTest assembleRelease
           AUTOFIX_REPORT_PATH: \${{ runner.temp }}/autofix-report.md
         run: |
+          if [ -z "\${GEMINI_API_KEY:-}" ]; then
+            echo "## ❌ Build Fallita (imposta GEMINI_API_KEY per abilitare Self-Healing inline)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Build fallita e secret GEMINI_API_KEY non configurato."
+            exit 1
+          fi
+
           export GRADLE_EXTRA_ARGS="-PappVersionCode=\${APP_VERSION_CODE} -PappVersionName=\${APP_VERSION_NAME} -PreleaseStoreFile=\${KEYSTORE_PATH} -PreleaseStorePassword=\${STORE_PASS} -PreleaseKeyAlias=\${KEY_ALIAS_VALUE} -PreleaseKeyPassword=\${KEY_PASS}"
 
           set +e
@@ -254,12 +260,6 @@ jobs:
             fi
           fi
           echo "::error::Self-Healing Auto-Fix fallito (exit code \${AUTOFIX_EXIT}). Consulta la Job Summary."
-          exit 1
-
-      - name: Fail Build When Self-Healing API Key Is Missing
-        if: steps.initial_build.outputs.build_ok != 'true' && secrets.GEMINI_API_KEY == ''
-        run: |
-          echo "## ❌ Build Fallita (imposta GEMINI_API_KEY per abilitare Self-Healing inline)" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
       - name: Verify Official Release APK (Package ID, Non-Debuggable & V2/V3 Signature)
