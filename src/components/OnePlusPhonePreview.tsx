@@ -167,8 +167,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const [phoneTempSheetDomain, setPhoneTempSheetDomain] = useState<string | null>(null);
   const [phoneDnsTestOpen, setPhoneDnsTestOpen] = useState<boolean>(false);
   const [phonePhishingOpen, setPhonePhishingOpen] = useState<boolean>(true);
-  const [shieldHubTab, setShieldHubTab] = useState<'health' | 'battery' | 'apps'>('health');
+  const [shieldHubTab, setShieldHubTab] = useState<'health' | 'diagnostics' | 'battery' | 'apps'>(
+    'health'
+  );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [aiOrListsMode, setAiOrListsMode] = useState<'ai' | 'lists'>('ai');
   const [listsSubTab, setListsSubTab] = useState<'sources' | 'wildcard'>('sources');
   const [phoneWifiPickerOpen, setPhoneWifiPickerOpen] = useState(false);
   const [updatingLists, setUpdatingLists] = useState(false);
@@ -206,6 +209,16 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   };
 
   const handlePhoneSystemBack = () => {
+    if (
+      activeTab === 'lists' &&
+      aiOrListsMode === 'lists' &&
+      listsSubTab === 'sources' &&
+      phoneTempSheetDomain === null &&
+      !phoneWifiPickerOpen
+    ) {
+      setAiOrListsMode('ai');
+      return;
+    }
     const now = Date.now();
     const action = resolveSystemBackAction(
       {
@@ -601,7 +614,9 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       : activeTab === 'log'
                         ? 'Attività'
                         : activeTab === 'lists'
-                          ? 'AI Studio'
+                          ? aiOrListsMode === 'ai'
+                            ? 'AI Studio'
+                            : 'Liste & Regole'
                           : 'Impostazioni'}
                   </span>
                   <span
@@ -624,7 +639,9 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       : activeTab === 'log'
                         ? `${phoneStats.totalBlocked.toLocaleString('it-IT')} tracker bloccati`
                         : activeTab === 'lists'
-                          ? 'Assistente Privacy AI'
+                          ? aiOrListsMode === 'ai'
+                            ? 'Assistente Privacy AI · 5 strumenti'
+                            : 'ETag 304 · Sync ×4'
                           : 'OnePlus 15 · Android 16'}
                   </span>
                 </div>
@@ -634,6 +651,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                     type="button"
                     aria-label="Apri AI Studio"
                     onClick={() => {
+                      setAiOrListsMode('ai');
                       navigatePhoneTab('lists');
                       onOpenSection('ai');
                     }}
@@ -794,6 +812,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         type="button"
                         data-testid="phone-tile-ai-repair"
                         onClick={() => {
+                          setAiOrListsMode('ai');
                           navigatePhoneTab('lists');
                           onOpenSection('ai');
                         }}
@@ -1069,7 +1088,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       )}
                     </div>
 
-                    {/* Organized 3-pill Hub: Salute | Batteria | App */}
+                    {/* Organized 4-pill Hub: Scudi | Diagn. | Batteria | App */}
                     {(() => {
                       const phoneBattery = computeBatteryEfficiencyMetrics(config, logs);
                       const phoneWeekly = computeWeeklyPrivacyReport(config, logs);
@@ -1092,7 +1111,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             role="tablist"
                             aria-label="Sezioni Scudo telefono"
                             data-testid="phone-shield-hub-tabs"
-                            className="grid grid-cols-3 p-0.5 rounded-full bg-[#0E1B33] border border-[#243E70]"
+                            className="grid grid-cols-4 p-0.5 rounded-full bg-[#0E1B33] border border-[#243E70]"
                           >
                             <button
                               type="button"
@@ -1100,13 +1119,27 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               aria-selected={shieldHubTab === 'health'}
                               data-testid="phone-hub-health"
                               onClick={() => setShieldHubTab('health')}
-                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                              className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                                 shieldHubTab === 'health'
                                   ? 'bg-[#C7DDFE] text-[#0B1528]'
                                   : 'text-[#B8CEF0] hover:text-white'
                               }`}
                             >
-                              <span>Salute</span>
+                              <span>Scudi</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={shieldHubTab === 'diagnostics'}
+                              data-testid="phone-hub-diagnostics"
+                              onClick={() => setShieldHubTab('diagnostics')}
+                              className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                                shieldHubTab === 'diagnostics'
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'text-[#B8CEF0] hover:text-white'
+                              }`}
+                            >
+                              <span>Diagn.</span>
                               {leakTotal > 0 && (
                                 <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" aria-hidden="true" />
                               )}
@@ -1117,7 +1150,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               aria-selected={shieldHubTab === 'battery'}
                               data-testid="phone-hub-battery"
                               onClick={() => setShieldHubTab('battery')}
-                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                              className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                                 shieldHubTab === 'battery'
                                   ? 'bg-[#C7DDFE] text-[#0B1528]'
                                   : 'text-[#B8CEF0] hover:text-white'
@@ -1125,7 +1158,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             >
                               <span>Batteria</span>
                               {burstSummary.activeBurstCount > 0 && (
-                                <span className="px-1 rounded-full bg-[#F59E0B] text-[#0B1528] text-[8.5px] font-bold">
+                                <span className="px-1 rounded-full bg-[#F59E0B] text-[#0B1528] text-[8px] font-bold">
                                   {burstSummary.activeBurstCount}
                                 </span>
                               )}
@@ -1136,7 +1169,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               aria-selected={shieldHubTab === 'apps'}
                               data-testid="phone-hub-apps"
                               onClick={() => setShieldHubTab('apps')}
-                              className={`py-1.5 px-1.5 rounded-full text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                              className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                                 shieldHubTab === 'apps'
                                   ? 'bg-[#C7DDFE] text-[#0B1528]'
                                   : 'text-[#B8CEF0] hover:text-white'
@@ -1144,7 +1177,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             >
                               <span>App</span>
                               {observingCount > 0 && (
-                                <span className="px-1 rounded-full bg-[#FB7185] text-[#0B1528] text-[8.5px] font-bold">
+                                <span className="px-1 rounded-full bg-[#FB7185] text-[#0B1528] text-[8px] font-bold">
                                   {observingCount}
                                 </span>
                               )}
@@ -1254,6 +1287,38 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 )}
                               </div>
 
+                              {/* Auto-Guarisci App + Pixel Email quick tiles (Ideas 01 & 03) */}
+                              <div
+                                data-testid="phone-self-healing-tile"
+                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-white truncate">
+                                    Auto-Guarisci App
+                                  </p>
+                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                    {config.selfHealing.activeSession
+                                      ? `Attivo: ${config.selfHealing.activeSession.appName} (10m)`
+                                      : `Pixel Email: ${config.emailClipboardGuardian.blockedPixelsCount} fermati`}
+                                  </p>
+                                </div>
+                                {onStartSelfHealing && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onStartSelfHealing(SELF_HEALING_APP_CATALOG[0].id)
+                                    }
+                                    className="px-2.5 py-1 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    {config.selfHealing.activeSession ? 'Attivo' : 'Ripara 1-Tap'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {shieldHubTab === 'diagnostics' && (
+                            <div className="space-y-2">
                               {/* DNS Protection Test expandable card */}
                               <div className="rounded-[20px] bg-[#142646] p-3 space-y-2">
                                 <button
@@ -1344,34 +1409,6 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   <span className="text-[9.5px] font-semibold text-[#6EE7B7] shrink-0">
                                     0 Leak
                                   </span>
-                                )}
-                              </div>
-
-                              {/* Auto-Guarisci App + Pixel Email quick tiles (Ideas 01 & 03) */}
-                              <div
-                                data-testid="phone-self-healing-tile"
-                                className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-[11px] font-semibold text-white truncate">
-                                    Auto-Guarisci App
-                                  </p>
-                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
-                                    {config.selfHealing.activeSession
-                                      ? `Attivo: ${config.selfHealing.activeSession.appName} (10m)`
-                                      : `Pixel Email: ${config.emailClipboardGuardian.blockedPixelsCount} fermati`}
-                                  </p>
-                                </div>
-                                {onStartSelfHealing && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onStartSelfHealing(SELF_HEALING_APP_CATALOG[0].id)
-                                    }
-                                    className="px-2.5 py-1 rounded-full bg-[#3B82F6] text-white text-[9.5px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    {config.selfHealing.activeSession ? 'Attivo' : 'Ripara 1-Tap'}
-                                  </button>
                                 )}
                               </div>
 
@@ -2114,114 +2151,178 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                   </>
                 )}
 
-                {/* TAB 3: AI STUDIO & LISTE (Stile 03 Schermata 03) */}
+                {/* TAB 3: AI STUDIO / LISTE & REGOLE (Separati da switcher pulito) */}
                 {activeTab === 'lists' && (
                   <>
-                    {/* Featured Cobalt Hero Card: Ripara un'app che non carica */}
                     <div
-                      data-testid="phone-ai-hero-card"
-                      className="rounded-[22px] bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] p-3.5 space-y-2.5 text-white"
+                      role="tablist"
+                      aria-label="Modalità AI Studio o Liste"
+                      data-testid="phone-ai-lists-switcher"
+                      className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33] border border-[#243E70]"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-[#C7DDFE] shrink-0" aria-hidden="true" />
-                        <p className="font-display text-[12.5px] font-bold leading-snug">
-                          Ripara un’app che non carica
-                        </p>
-                      </div>
                       <button
                         type="button"
-                        onClick={() => onOpenSection('ai')}
-                        className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-[10.5px] font-bold cursor-pointer transition-colors"
-                      >
-                        Analizza e ripara con AI
-                      </button>
-                    </div>
-
-                    {/* 2x2 AI Studio Squircle Tool Grid */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenSection('ai')}
-                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
-                      >
-                        <span className="w-6 h-6 rounded-[8px] bg-[#10B981]/20 text-[#34D399] inline-flex items-center justify-center">
-                          <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                        <p className="text-[10.5px] font-bold text-white leading-tight">
-                          Controlla SMS
-                        </p>
-                        <p className="text-[9px] text-[#A3BBE0]">Anti-phishing</p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onOpenSection('ai')}
-                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
-                      >
-                        <p className="text-[10.5px] font-bold text-white leading-tight">
-                          Audit Privacy
-                        </p>
-                        <p className="font-mono text-[14px] font-bold text-[#60A5FA] leading-none">
-                          96/100
-                        </p>
-                        <p className="text-[9px] text-[#A3BBE0]">Report 7 giorni</p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onOpenSection('ai')}
-                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
-                      >
-                        <span className="w-6 h-6 rounded-[8px] bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
-                          <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                        <p className="text-[10.5px] font-bold text-white leading-tight">
-                          Spiega Dominio
-                        </p>
-                        <p className="text-[9px] text-[#A3BBE0]">Analisi tracker</p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onOpenSection('ai')}
-                        className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
-                      >
-                        <span className="w-6 h-6 rounded-[8px] bg-[#60A5FA]/20 text-[#93C5FD] inline-flex items-center justify-center">
-                          <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                        <p className="text-[10.5px] font-bold text-white leading-tight">
-                          Regole Smart
-                        </p>
-                        <p className="text-[9px] text-[#A3BBE0]">In italiano</p>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
-                      <button
-                        type="button"
-                        onClick={() => setListsSubTab('sources')}
-                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
-                          listsSubTab === 'sources'
+                        role="tab"
+                        aria-selected={aiOrListsMode === 'ai'}
+                        data-testid="phone-mode-ai"
+                        onClick={() => {
+                          setAiOrListsMode('ai');
+                          onOpenSection('ai');
+                        }}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer transition-colors ${
+                          aiOrListsMode === 'ai'
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'text-[#A3BBE0] hover:text-white'
                         }`}
                       >
-                        Sorgenti ({enabledSourcesCount})
+                        AI Studio
                       </button>
                       <button
                         type="button"
-                        onClick={() => setListsSubTab('wildcard')}
-                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
-                          listsSubTab === 'wildcard'
+                        role="tab"
+                        aria-selected={aiOrListsMode === 'lists'}
+                        data-testid="phone-mode-lists"
+                        onClick={() => {
+                          setAiOrListsMode('lists');
+                          onOpenSection('lists');
+                        }}
+                        className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer transition-colors ${
+                          aiOrListsMode === 'lists'
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'text-[#A3BBE0] hover:text-white'
                         }`}
                       >
-                        Wildcard ({config.blacklist.filter((r) => r.host.startsWith('*.')).length})
+                        Liste ({enabledSourcesCount})
                       </button>
                     </div>
 
-                    {listsSubTab === 'wildcard' ? (
+                    {aiOrListsMode === 'ai' ? (
+                      <>
+                        {/* Featured Cobalt Hero Card: Ripara un'app che non carica */}
+                        <div
+                          data-testid="phone-ai-hero-card"
+                          className="rounded-[22px] bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] p-3.5 space-y-2.5 text-white"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <Sparkles className="w-4 h-4 text-[#C7DDFE] shrink-0" aria-hidden="true" />
+                            <p className="font-display text-[12.5px] font-bold leading-snug">
+                              Ripara un’app che non carica
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection('ai')}
+                            className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-[10.5px] font-bold cursor-pointer transition-colors"
+                          >
+                            Analizza e ripara con AI
+                          </button>
+                        </div>
+
+                        {/* 2x2 AI Studio Squircle Tool Grid */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection('ai')}
+                            className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                          >
+                            <span className="w-6 h-6 rounded-[8px] bg-[#10B981]/20 text-[#34D399] inline-flex items-center justify-center">
+                              <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                            </span>
+                            <p className="text-[10.5px] font-bold text-white leading-tight">
+                              Controlla SMS
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">Anti-phishing</p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection('ai')}
+                            className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                          >
+                            <p className="text-[10.5px] font-bold text-white leading-tight">
+                              Audit Privacy
+                            </p>
+                            <p className="font-mono text-[14px] font-bold text-[#60A5FA] leading-none">
+                              96/100
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">Report 7 giorni</p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection('ai')}
+                            className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                          >
+                            <span className="w-6 h-6 rounded-[8px] bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                            </span>
+                            <p className="text-[10.5px] font-bold text-white leading-tight">
+                              Spiega Dominio
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">Analisi tracker</p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection('ai')}
+                            className="rounded-[20px] bg-[#142646] hover:bg-[#192F56] p-2.5 text-left space-y-1 cursor-pointer"
+                          >
+                            <span className="w-6 h-6 rounded-[8px] bg-[#60A5FA]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                              <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </span>
+                            <p className="text-[10.5px] font-bold text-white leading-tight">
+                              Regole Smart
+                            </p>
+                            <p className="text-[9px] text-[#A3BBE0]">In italiano</p>
+                          </button>
+                        </div>
+
+                        {/* Parallelismo & Cache DNS / AI Compact Card */}
+                        <div
+                          data-testid="phone-ai-cache-card"
+                          className="rounded-[20px] bg-[#142646] p-3 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10.5px] font-semibold text-white">
+                              Parallelismo &amp; Cache
+                            </p>
+                            <span className="px-2 py-0.5 rounded-full bg-[#0E3335] text-[#6EE7B7] font-mono text-[8.5px] font-bold">
+                              0,4 ms
+                            </span>
+                          </div>
+                          <p className="text-[9px] text-[#A3BBE0] leading-relaxed">
+                            Cache DNS 4.096 host (Serve-Stale) · DoH Racing ×2 · ETag 304 · Cache AI 7g
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-2 p-1 rounded-full bg-[#0E1B33]">
+                          <button
+                            type="button"
+                            onClick={() => setListsSubTab('sources')}
+                            className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                              listsSubTab === 'sources'
+                                ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                : 'text-[#A3BBE0] hover:text-white'
+                            }`}
+                          >
+                            Sorgenti ({enabledSourcesCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setListsSubTab('wildcard')}
+                            className={`py-1 rounded-full text-[9.5px] font-semibold cursor-pointer ${
+                              listsSubTab === 'wildcard'
+                                ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                : 'text-[#A3BBE0] hover:text-white'
+                            }`}
+                          >
+                            Wildcard ({config.blacklist.filter((r) => r.host.startsWith('*.')).length})
+                          </button>
+                        </div>
+
+                        {listsSubTab === 'wildcard' ? (
                       <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <h2 className="font-display text-[12px] font-semibold text-white">
@@ -2355,6 +2456,8 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         </div>
                       </>
                     )}
+                      </>
+                    )}
                   </>
                 )}
 
@@ -2388,7 +2491,9 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
 
                       <button
                         type="button"
+                        data-testid="phone-settings-lists-tile"
                         onClick={() => {
+                          setAiOrListsMode('lists');
                           navigatePhoneTab('lists');
                           onOpenSection('lists');
                         }}
@@ -2429,7 +2534,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             : 'text-[#A3BBE0] hover:text-white'
                         }`}
                       >
-                        App ({bypassedCount})
+                        App &amp; Banche ({bypassedCount})
                       </button>
                     </div>
 
@@ -2873,8 +2978,9 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         onClick={() => {
                           navigatePhoneTab(item.id);
                           if (item.id === 'shield' || item.id === 'log') onOpenSection('overview');
-                          else if (item.id === 'lists') onOpenSection('ai');
-                          else onOpenSettingsTab('pihole');
+                          else if (item.id === 'lists') {
+                            onOpenSection(aiOrListsMode === 'lists' ? 'lists' : 'ai');
+                          } else onOpenSettingsTab('pihole');
                         }}
                         className={`py-1.5 px-1 rounded-full text-[9.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           active

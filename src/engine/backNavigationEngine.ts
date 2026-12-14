@@ -9,7 +9,7 @@ export interface PhoneBackSnapshot {
   // Temporary / expanded states per tab
   showCustomPause: boolean;
   dnsTestExpanded: boolean;
-  shieldHubTab: 'health' | 'battery' | 'apps';
+  shieldHubTab: 'health' | 'diagnostics' | 'battery' | 'apps';
   logSubTab: 'live' | 'stats';
   statsMode: 'domains' | 'apps';
   selectedAppPkg: string | null;

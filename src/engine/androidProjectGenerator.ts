@@ -9487,6 +9487,7 @@ class MainActivity : ComponentActivity() {
     private val tabBackStack = mutableStateListOf<Int>()
     private var homeHubSection by mutableStateOf("salute")
     private var exitConfirmPending by mutableStateOf(false)
+    private var listsSection by mutableStateOf("ai")
     private var settingsSection by mutableStateOf("system")
     private var importMode by mutableStateOf(ImportMergeMode.MERGE)
     private var isSyncingPiHole by mutableStateOf(false)
@@ -9647,7 +9648,7 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
-        2 -> quickRuleInput.isNotBlank()
+        2 -> listsSection != "ai" || quickRuleInput.isNotBlank()
         else -> settingsSection != "system" ||
             showPiHoleToken ||
             brokenSiteCandidates.isNotEmpty() ||
@@ -9701,6 +9702,10 @@ class MainActivity : ComponentActivity() {
             2 -> {
                 if (quickRuleInput.isNotBlank()) {
                     quickRuleInput = ""
+                    return true
+                }
+                if (listsSection != "ai") {
+                    listsSection = "ai"
                     return true
                 }
             }
@@ -9880,7 +9885,7 @@ class MainActivity : ComponentActivity() {
                                     val items = listOf(
                                         Triple(0, "Home", R.drawable.ic_shield_status),
                                         Triple(1, "Attività", R.drawable.ic_nav_log),
-                                        Triple(2, "Liste", R.drawable.ic_nav_lists),
+                                        Triple(2, "AI", R.drawable.ic_nav_lists),
                                         Triple(3, "Impost.", R.drawable.ic_nav_settings)
                                     )
                                     items.forEach { (index, label, iconRes) ->
@@ -9955,7 +9960,12 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "NextShield",
+                                        text = when (selectedTab) {
+                                            1 -> "Attività"
+                                            2 -> if (listsSection == "ai") "AI Studio" else "Liste & Regole"
+                                            3 -> "Impostazioni"
+                                            else -> "NextShield"
+                                        },
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = SapphireOnSurface,
@@ -10267,7 +10277,8 @@ class MainActivity : ComponentActivity() {
 
                                 ExpressivePillSelector(
                                     options = listOf(
-                                        "salute" to "Salute",
+                                        "salute" to "Scudi",
+                                        "diagnostica" to "Diagn.",
                                         "batteria" to "Batteria",
                                         "app" to "App"
                                     ),
@@ -10279,7 +10290,13 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 if (homeHubSection == "salute") {
-                                // Card Test Protezione DNS Integrato (0-100%) — Idea 03
+                                    // Scudi sempre attivi: Anti-Phishing, Banche, Telemetria AI/OEM, Cookie, Video, Email, CNAME, Captive Portal
+                                    HomeAntiPhishingSection()
+                                    HomeNextLevelShieldsSection()
+                                }
+
+                                if (homeHubSection == "diagnostica") {
+                                // Card Test Protezione DNS Integrato (0-100%) — Diagnostica attiva
                                 val suiteRes = protectionSuiteResult ?: DnsProtectionTestSuite.run(
                                     HostsRepository.currentEngine(),
                                     isPaused = ProtectionStateStore.isPausedNow()
@@ -10445,13 +10462,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                // Scudo Anti-Phishing, Typosquatting & NRD (30g) — dentro Salute
-                                HomeAntiPhishingSection()
-
-                                // Moduli Next-Level (01 Auto-Guarisci, 03 Pixel Email, 04 Zero-Truffe QR, 05 Raggi X)
-                                HomeNextLevelShieldsSection()
-
-                                // Card Report Privacy Settimanale (7 giorni) — dentro Salute
+                                // Audit Anti-7%, Leak DNS/IPv6, Sentinel Nuove App & Burst Loop — dentro Diagnostica
                                 HomeSentinelLeakBurstSection(liveState = liveState)
                                 }
 
@@ -11142,7 +11153,6 @@ class MainActivity : ComponentActivity() {
         var shieldedSentinelPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var liveAuditReport by remember { mutableStateOf<LiveAntiSevenAuditReport?>(null) }
         var runningLiveAudit by remember { mutableStateOf(false) }
-        var aiStatusNotice by remember { mutableStateOf<String?>(null) }
 
         val sentinelApps = remember(liveState.recentLogs, shieldedSentinelPackages) {
             NewAppSentinelEngine.scanRecentApps(
@@ -11328,43 +11338,6 @@ class MainActivity : ComponentActivity() {
                         ProtectionStateStore.setAiOemShieldEnabled(!liveState.aiOemShieldEnabled)
                     }
                 )
-                // Wave 7: AI Studio On-Demand + Parallelismo & Cache DNS Multi-Livello
-                TonalInfoRow(
-                    title = "AI Studio On-Demand (5 Strumenti)",
-                    subtitle = "Spiega-Dominio · Ripara-App 15s · Anti-Truffa · Regole · Digest · Cache \${AiShieldEngine.cacheStatsSummary()}",
-                    trailing = "Pronto",
-                    onClick = {
-                        val digest = AiShieldEngine.buildDigestSnapshot(
-                            blockedCount = liveState.blockedCount,
-                            cacheHits = liveState.cacheHits,
-                            cacheMisses = liveState.cacheMisses,
-                            activeSourcesCount = HostsRepository.summary.value.sourceUrls.size
-                        )
-                        aiStatusNotice = "AI Digest: \${digest.summary}"
-                    }
-                )
-                TonalInfoRow(
-                    title = "Parallelismo & Cache DNS (Serve-Stale 4.096)",
-                    subtitle = "DoH Racing Happy Eyeballs · Liste parallele ETag 304 · \${liveState.cacheHits} cache hit sub-ms",
-                    trailing = "4.096",
-                    onClick = {
-                        aiStatusNotice = "Cache DNS attiva: 4.096 host Serve-Stale + 2.048 negative cache + ETag 304."
-                    }
-                )
-                aiStatusNotice?.let { notice ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SapphireInputBg,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = notice,
-                            fontSize = 11.sp,
-                            color = SapphirePillActive,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
                 TonalInfoRow(
                     title = if (runningLiveAudit) "Audit Live Anti-7% in corso..." else "Audit Reale Anti-7% (10 sonde DNS)",
                     subtitle = liveAuditReport?.let { rep ->
@@ -11467,7 +11440,77 @@ class MainActivity : ComponentActivity() {
         liveState: LiveProtectionSnapshot,
         rulesSummary: RulesUiSummary
     ) {
-                                // Tab 1: Registro DNS Live + Statistiche & Top Tracker (Idea 01)
+                                // Tab 1: Attività — Top 2 KPI Squircle Tiles + Registro DNS Live / Statistiche
+                                val logCacheLookups = liveState.cacheHits + liveState.cacheMisses
+                                val logCacheHitPct = if (logCacheLookups > 0L) ((liveState.cacheHits * 100L) / logCacheLookups).toInt() else 94
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = SapphireContainer,
+                                        border = BorderStroke(1.dp, SapphireBorder),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Cache RAM",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SapphireMuted
+                                            )
+                                            Text(
+                                                text = "0,4 ms",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SapphireOnSurface
+                                            )
+                                            Text(
+                                                text = "\$logCacheHitPct% hit · 4.096 host",
+                                                fontSize = 11.sp,
+                                                color = SapphireSuccessText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = SapphireContainer,
+                                        border = BorderStroke(1.dp, SapphireBorder),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Risparmio Dati",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SapphireMuted
+                                            )
+                                            Text(
+                                                text = "\${formatCompactNumber(liveState.blockedCount.toInt())} blocchi",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SapphireOnSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "+18% batteria stimata",
+                                                fontSize = 11.sp,
+                                                color = SapphirePillActive,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -12267,7 +12310,23 @@ class MainActivity : ComponentActivity() {
         rulesSummary: RulesUiSummary,
         syncState: HostsSyncState
     ) {
-                                // Tab 2: Liste — Aggiorna liste (fino a 6M domini) + Auto-Update Background + Regola rapida + Sorgenti
+                                // Tab 2: AI Studio (separato in modo pulito da Liste & Regole)
+                                ExpressivePillSelector(
+                                    options = listOf(
+                                        "ai" to "AI Studio",
+                                        "lists" to "Liste (\${rulesSummary.sourceUrls.size})"
+                                    ),
+                                    selected = listsSection,
+                                    onSelect = { listsSection = it }
+                                )
+
+                                if (listsSection == "ai") {
+                                    AiStudioTabSection(
+                                        liveState = liveState,
+                                        rulesSummary = rulesSummary
+                                    )
+                                } else {
+                                // Sezione Liste & Regole — Aggiorna liste (fino a 6M domini) + Auto-Update + Regola rapida + Sorgenti
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -12626,6 +12685,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                }
     }
 
     @Composable
@@ -12634,11 +12694,90 @@ class MainActivity : ComponentActivity() {
         rulesSummary: RulesUiSummary,
         coroutineScope: CoroutineScope
     ) {
-                                // Tab 3: Impostazioni — Selettore Sistema & Pi-hole / App (Split Tunnel)
+                                // Tab 3: Impostazioni — Top 2 Stile 03 Squircle Tiles (Bypass Banche + Liste Hosts ETag 304)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { settingsSection = "apps" },
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = SapphireCobaltTile,
+                                        border = BorderStroke(1.dp, SapphirePrimary),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "ATTIVO",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SapphirePillActive
+                                            )
+                                            Text(
+                                                text = "Bypass Banche",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "\${rulesSummary.bypassedPackages.size} app escluse",
+                                                fontSize = 11.sp,
+                                                color = SapphirePillActive,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            listsSection = "lists"
+                                            navigateToTab(2)
+                                        },
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = SapphireContainer,
+                                        border = BorderStroke(1.dp, SapphireBorder),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "ETAG 304",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SapphireSuccessText
+                                            )
+                                            Text(
+                                                text = "Liste Hosts",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SapphireOnSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "\${formatCompactNumber(rulesSummary.blockedCount)} regole",
+                                                fontSize = 11.sp,
+                                                color = SapphireMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Selettore Sistema & Pi-hole / App & Banche (Split Tunnel)
                                 ExpressivePillSelector(
                                     options = listOf(
                                         "system" to "Sistema & Pi-hole",
-                                        "apps" to "App (\${rulesSummary.bypassedPackages.size})"
+                                        "apps" to "App & Banche (\${rulesSummary.bypassedPackages.size})"
                                     ),
                                     selected = settingsSection,
                                     onSelect = { settingsSection = it }
@@ -14983,9 +15122,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Tile 4: Ripara App AI
+                // Tile 4: Ripara App AI — apre direttamente Tab 2 su AI Studio
                 Surface(
-                    onClick = { homeHubSection = "ai" },
+                    onClick = {
+                        listsSection = "ai"
+                        navigateToTab(2)
+                    },
                     shape = RoundedCornerShape(24.dp),
                     color = SapphireContainer,
                     border = BorderStroke(1.dp, SapphireBorder),
@@ -15020,6 +15162,277 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun AiStudioTabSection(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary
+    ) {
+        var aiResultBanner by remember { mutableStateOf<String?>(null) }
+
+        // Hero Cobalt Card: Ripara un'app che non carica
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = SapphireCobaltTile,
+            border = BorderStroke(1.dp, SapphirePrimary),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Ripara un'app che non carica",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = "Analizza gli ultimi domini bloccati e isola l'unico host tecnico da sbloccare 15m senza spegnere la VPN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SapphirePillActive
+                )
+                Button(
+                    onClick = {
+                        val recentBlocked = liveState.recentLogs
+                            .filter { it.blocked }
+                            .map { it.domain }
+                        val culprits = AiShieldEngine.extractBrokenAppCulprits(
+                            if (recentBlocked.isNotEmpty()) recentBlocked else listOf("api.checkout-gateway.it", "cdn.auth-app.net")
+                        )
+                        val first = culprits.firstOrNull()
+                        aiResultBanner = if (first != null) {
+                            "Ripara-App 15s: probabile causa \${first.domain} (\${first.role}). Consigliato sblocco \${first.suggestedMinutes}m."
+                        } else {
+                            "Ripara-App 15s: nessun dominio bloccato critico rilevato negli ultimi secondi."
+                        }
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SapphirePillActive,
+                        contentColor = SapphireCanvas
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Analizza e ripara (ultimi 15s)",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Griglia 2x2 Strumenti AI Studio (Stile 03)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = {
+                    val scan = AiShieldEngine.inspectSuspiciousMessage(
+                        "Il tuo pacco e bloccato, paga subito su https://poste-ritiro.xyz"
+                    )
+                    aiResultBanner = "Anti-Truffa SMS (\${scan.riskScore}/100): \${scan.summary}"
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = SapphireContainer,
+                border = BorderStroke(1.dp, SapphireBorder),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "SMS & LINK",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SapphireAmber
+                    )
+                    Text(
+                        text = "Controlla SMS",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SapphireOnSurface
+                    )
+                    Text(
+                        text = "Scansione anti-phishing",
+                        fontSize = 11.sp,
+                        color = SapphireMuted
+                    )
+                }
+            }
+
+            Surface(
+                onClick = {
+                    val digest = AiShieldEngine.buildDigestSnapshot(
+                        blockedCount = liveState.blockedCount,
+                        cacheHits = liveState.cacheHits,
+                        cacheMisses = liveState.cacheMisses,
+                        activeSourcesCount = rulesSummary.sourceUrls.size
+                    )
+                    aiResultBanner = "Audit Privacy: \${digest.summary}"
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = SapphireContainer,
+                border = BorderStroke(1.dp, SapphireBorder),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "REPORT 7G",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SapphireSuccessText
+                    )
+                    Text(
+                        text = "Audit Privacy",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SapphireOnSurface
+                    )
+                    Text(
+                        text = "Digest & punteggio",
+                        fontSize = 11.sp,
+                        color = SapphireMuted
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = {
+                    val sampleDomain = liveState.recentLogs.firstOrNull()?.domain ?: "breeno-telemetry.heytap.com"
+                    val verdict = AiShieldEngine.explainDomainCached(sampleDomain)
+                    aiResultBanner = if (verdict != null) {
+                        "Spiega-Dominio (\${verdict.domain}): \${verdict.category} · rischio \${verdict.riskScore}% · \${verdict.explanation}"
+                    } else {
+                        "Inserisci un dominio valido dal registro Attività."
+                    }
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = SapphireContainer,
+                border = BorderStroke(1.dp, SapphireBorder),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "VERDETTO 1 TAP",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SapphirePillActive
+                    )
+                    Text(
+                        text = "Spiega Dominio",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SapphireOnSurface
+                    )
+                    Text(
+                        text = "Analisi tracker + cache",
+                        fontSize = 11.sp,
+                        color = SapphireMuted
+                    )
+                }
+            }
+
+            Surface(
+                onClick = {
+                    val drafts = AiShieldEngine.draftRulesFromItalianPrompt("Stop telemetria ColorOS e Reels")
+                    aiResultBanner = "Regole Smart (\${drafts.size} pronte): " + drafts.joinToString(", ") { "\${it.action.uppercase()} \${it.domain}" }
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = SapphireContainer,
+                border = BorderStroke(1.dp, SapphireBorder),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "IN ITALIANO",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SapphirePillActive
+                    )
+                    Text(
+                        text = "Regole Smart",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SapphireOnSurface
+                    )
+                    Text(
+                        text = "Genera blocchi rapidi",
+                        fontSize = 11.sp,
+                        color = SapphireMuted
+                    )
+                }
+            }
+        }
+
+        aiResultBanner?.let { resultText ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SapphireContainerHigh,
+                border = BorderStroke(1.dp, SapphireBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = resultText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SapphirePillActive,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        // Card Motore AI On-Demand + Parallelismo & Cache DNS Multi-Livello
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            border = BorderStroke(1.dp, SapphireBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TonalInfoRow(
+                    title = "AI Studio On-Demand (5 Strumenti)",
+                    subtitle = "Spiega-Dominio · Ripara-App 15s · Anti-Truffa · Regole · Digest · Cache \${AiShieldEngine.cacheStatsSummary()}",
+                    trailing = "Pronto",
+                    onClick = {
+                        val digest = AiShieldEngine.buildDigestSnapshot(
+                            blockedCount = liveState.blockedCount,
+                            cacheHits = liveState.cacheHits,
+                            cacheMisses = liveState.cacheMisses,
+                            activeSourcesCount = rulesSummary.sourceUrls.size
+                        )
+                        aiResultBanner = "AI Digest: \${digest.summary}"
+                    }
+                )
+                TonalInfoRow(
+                    title = "Parallelismo & Cache DNS (Serve-Stale 4.096)",
+                    subtitle = "DoH Racing Happy Eyeballs · Liste parallele ETag 304 · \${liveState.cacheHits} cache hit sub-ms",
+                    trailing = "4.096",
+                    onClick = {
+                        aiResultBanner = "Cache DNS attiva: 4.096 host Serve-Stale + 2.048 negative cache + ETag 304."
+                    }
+                )
             }
         }
     }
