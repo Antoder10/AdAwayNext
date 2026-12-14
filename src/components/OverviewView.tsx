@@ -36,7 +36,9 @@ import {
   runDnsLeakDiagnostic
 } from '../engine/sentinelLeakBurstEngine';
 import { computeProtectionStats, evaluateWifiAutomationState } from '../engine/statsEngine';
+import { AiOemShieldCard } from './AiOemShieldCard';
 import { AntiPhishingShieldCard } from './AntiPhishingShieldCard';
+import { BankingVaultCard } from './BankingVaultCard';
 import { BrokenSiteDebuggerCard } from './BrokenSiteDebuggerCard';
 import { CaptivePortalPassCard } from './CaptivePortalPassCard';
 import { CnameCloakingRadarCard } from './CnameCloakingRadarCard';
@@ -50,8 +52,10 @@ import { TrackerBurstAlertCard } from './TrackerBurstAlertCard';
 import { VideoPrerollShieldCard } from './VideoPrerollShieldCard';
 import type {
   AdAwayConfig,
+  AiOemCategoryId,
   AntiPhishingInspectionResult,
   AntiPhishingSettings,
+  BankingVaultAppId,
   BatteryOptimizationSettings,
   CookieShieldModuleId,
   DnsLeakCheckRow,
@@ -129,6 +133,15 @@ interface OverviewViewProps {
   onToggleVideoZeroBlackScreen: (enabled: boolean) => void;
   onToggleVideoShieldModule: (moduleId: VideoShieldModuleId) => void;
   onSimulateVideoAdBlock: () => void;
+  onToggleBankingVaultMaster: (enabled: boolean) => void;
+  onToggleBankingVaultApp: (appId: BankingVaultAppId) => void;
+  onIsolateAllBankingApps: () => void;
+  onToggleBankingVaultNrd: () => void;
+  onSimulateBankingTrackerBlock: () => void;
+  onToggleAiOemMaster: (enabled: boolean) => void;
+  onToggleAiOemCategory: (categoryId: AiOemCategoryId) => void;
+  onToggleAiOemExplicitChats: () => void;
+  onSimulateAiOemBlock: () => void;
   onNotify: (msg: string) => void;
   onNavigateSection: (
     section:
@@ -207,6 +220,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onToggleVideoZeroBlackScreen,
   onToggleVideoShieldModule,
   onSimulateVideoAdBlock,
+  onToggleBankingVaultMaster,
+  onToggleBankingVaultApp,
+  onIsolateAllBankingApps,
+  onToggleBankingVaultNrd,
+  onSimulateBankingTrackerBlock,
+  onToggleAiOemMaster,
+  onToggleAiOemCategory,
+  onToggleAiOemExplicitChats,
+  onSimulateAiOemBlock,
   onNotify,
   onNavigateSection
 }) => {
@@ -1137,9 +1159,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </>
       )}
 
-      {/* TAB: DIAGNOSTICA & SICUREZZA (Auto-Guarisci App + Pixel Email & Appunti + Anti-Phishing & NRD + Test Protezione DNS + Leak DNS/IPv6 + Sito Rotto?) */}
+      {/* TAB: DIAGNOSTICA & SICUREZZA (Cassaforte Bancaria + Scudo AI & OEM + Auto-Guarisci App + Pixel Email + Anti-Phishing + Test DNS + Leak IPv6) */}
       {activeSubTab === 'diagnostics' && (
         <>
+      {/* Wave 6 Proposta 02: Cassaforte App Bancarie (Isolamento Zero-Terze-Parti) */}
+      <BankingVaultCard
+        config={config}
+        onToggleMaster={onToggleBankingVaultMaster}
+        onToggleApp={onToggleBankingVaultApp}
+        onIsolateAll={onIsolateAllBankingApps}
+        onToggleNrdGuard={onToggleBankingVaultNrd}
+        onSimulateBlock={onSimulateBankingTrackerBlock}
+      />
+
+      {/* Wave 6 Proposta 03: Scudo Telemetria AI & OEM (ColorOS · Scraper · Tastiera) */}
+      <AiOemShieldCard
+        config={config}
+        onToggleMaster={onToggleAiOemMaster}
+        onToggleCategory={onToggleAiOemCategory}
+        onToggleExplicitAiChats={onToggleAiOemExplicitChats}
+        onSimulateBlock={onSimulateAiOemBlock}
+      />
+
       <SelfHealingCard
         config={config}
         onStartSelfHealing={onStartSelfHealing}

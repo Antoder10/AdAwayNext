@@ -944,6 +944,123 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
         enabled: true
       }
     ]
+  },
+  bankingVault: {
+    enabled: true,
+    blockNrdUnder30Days: true,
+    strictSslOfficialOnly: true,
+    otpAnd3dsSafeDomains: [
+      '3ds.nexi.it',
+      'acs.nexi.it',
+      'otp.intesasanpaolo.com',
+      'auth.revolut.com',
+      'finecobank.com',
+      'paypal.com',
+      'poste.it'
+    ],
+    thirdPartyTrackerBlocklist: [
+      'analytics-sdk.thirdparty.io',
+      'cdn.sessioncam.com',
+      'sdk.iad-01.braze.com',
+      'api.mixpanel.com',
+      'collector.newrelic.com',
+      'in.appcenter.ms'
+    ],
+    lastBlockedEvent: {
+      domain: 'analytics-sdk.thirdparty.io',
+      appName: 'PayPal',
+      reason: 'SDK analytics terze parti bloccato durante sessione finanziaria'
+    },
+    apps: [
+      {
+        id: 'intesa',
+        appName: 'Intesa Sanpaolo',
+        packageName: 'com.latuabancaperandroid',
+        badgeLabel: 'OTP e 3DS consentiti',
+        officialDomains: ['intesasanpaolo.com', 'api.intesasanpaolo.com', 'nexi.it'],
+        blockedTrackersToday: 0,
+        isolated: true
+      },
+      {
+        id: 'revolut',
+        appName: 'Revolut',
+        packageName: 'com.revolut.revolut',
+        badgeLabel: 'SDK analytics isolati',
+        officialDomains: ['revolut.com', 'api.revolut.com', 'auth.revolut.com'],
+        blockedTrackersToday: 3,
+        isolated: true
+      },
+      {
+        id: 'fineco',
+        appName: 'Fineco',
+        packageName: 'com.fineco.it',
+        badgeLabel: 'Solo domini ufficiali SSL',
+        officialDomains: ['finecobank.com', 'fineco.it', 'api.finecobank.com'],
+        blockedTrackersToday: 1,
+        isolated: true
+      },
+      {
+        id: 'paypal',
+        appName: 'PayPal',
+        packageName: 'com.paypal.android.p2pmobile',
+        badgeLabel: 'Anti-skimmer attivo',
+        officialDomains: ['paypal.com', 'paypalobjects.com', 'api-m.paypal.com'],
+        blockedTrackersToday: 4,
+        isolated: true
+      }
+    ]
+  },
+  aiOemShield: {
+    enabled: true,
+    allowExplicitAiChats: true,
+    explicitAiChatDomains: [
+      'gemini.google.com',
+      'generativelanguage.googleapis.com',
+      'chatgpt.com',
+      'api.openai.com',
+      'claude.ai'
+    ],
+    categories: [
+      {
+        id: 'oem_coloros',
+        label: 'Telemetria OEM & ColorOS',
+        vendors: 'heytap · nearme · breeno',
+        domains: [
+          'log.heytapmobile.com',
+          'breeno-telemetry.heytap.com',
+          'stat.nearme.com.cn',
+          'data-dc.heytapdl.com'
+        ],
+        blocked7d: 642,
+        enabled: true
+      },
+      {
+        id: 'ai_scrapers_training',
+        label: 'Scraper & Training AI',
+        vendors: 'Meta AI · ByteDance · SDK telemetry',
+        domains: [
+          'ai-telemetry.meta.com',
+          'mon-va.byteoversea.com',
+          'ab.chatgpt.com',
+          'telemetry.llm-sdk.io'
+        ],
+        blocked7d: 518,
+        enabled: true
+      },
+      {
+        id: 'keyboard_voice_cloud',
+        label: 'Tastiera & Metadati Vocali',
+        vendors: 'Blocca invio log cloud predittivi',
+        domains: [
+          'input-telemetry.heytap.com',
+          'voice-log.coloros.com',
+          'typing-metrics.gboard-ext.net',
+          'dictation-stats.thirdparty.io'
+        ],
+        blocked7d: 322,
+        enabled: true
+      }
+    ]
   }
 };
 

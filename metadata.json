@@ -2,5 +2,7 @@
   "name": "AdAway Next — Android 16 & ColorOS 16",
   "description": "Studio e generatore nativo rootless di AdAway per Android 16 (API 36) e ColorOS 16 su OnePlus 15, con motore VPN locale, Proxy HTTP/DNS, protezione anti-deadlock e progetto Kotlin pronto per Android Studio.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

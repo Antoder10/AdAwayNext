@@ -687,6 +687,60 @@ test('Home Wi-Fi Auto-Pause prevents 97%->7% ad leak (no tun0 on Home Wi-Fi, Wi-
   assert.ok(wifiKt.includes('wifiNetwork?.let { runCatching { it.bindSocket(socket) } }'));
 });
 
+test('Wave 6 Banking Vault (02) and AI/OEM Telemetry Shield (03) are generated cleanly in Kotlin state, DNS engine, and Compose UI', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const stateKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  assert.ok(stateKt?.content.includes('val bankingVaultEnabled: Boolean'));
+  assert.ok(stateKt?.content.includes('fun recordBankingVaultBlocked(domain: String, appLabel: String?)'));
+  assert.ok(stateKt?.content.includes('val aiOemShieldEnabled: Boolean'));
+  assert.ok(stateKt?.content.includes('val aiOemAllowExplicitChats: Boolean'));
+  assert.ok(stateKt?.content.includes('fun recordAiOemBlocked()'));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('isOfficialBankingOrOtp'));
+  assert.ok(dnsKt?.content.includes('analytics-sdk.thirdparty.io'));
+  assert.ok(dnsKt?.content.includes('isExplicitAiChatHost'));
+  assert.ok(dnsKt?.content.includes('breeno-telemetry.heytap.com'));
+  assert.ok(dnsKt?.content.includes('ProtectionStateStore.recordBankingVaultBlocked'));
+  assert.ok(dnsKt?.content.includes('ProtectionStateStore.recordAiOemBlocked()'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('Cassaforte App Bancarie (Zero-Terze-Parti)'));
+  assert.ok(mainKt?.content.includes('Scudo Telemetria AI & OEM (ColorOS)'));
+});
+
+test('Wave 7 AI Shield Engine, Serve-Stale 4096-host LRU cache, Parallel DoH Racing, and HTTP ETag 304 caching are generated cleanly', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+
+  const aiKt = files.find((f) => f.path.endsWith('AiShieldEngine.kt'));
+  assert.ok(aiKt, 'AiShieldEngine.kt must be generated');
+  assert.ok(aiKt.content.includes('class AiVerdictCache<T>'));
+  assert.ok(aiKt.content.includes('object AiShieldEngine'));
+  assert.ok(aiKt.content.includes('fun explainDomainCached('));
+  assert.ok(aiKt.content.includes('fun extractBrokenAppCulprits('));
+  assert.ok(aiKt.content.includes('fun inspectSuspiciousMessage('));
+  assert.ok(aiKt.content.includes('fun draftRulesFromItalianPrompt('));
+  assert.ok(aiKt.content.includes('fun buildDigestSnapshot('));
+
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  assert.ok(dnsKt?.content.includes('MAX_CACHE_ENTRIES = 4096'));
+  assert.ok(dnsKt?.content.includes('SERVE_STALE_WINDOW_MS = 300_000L'));
+  assert.ok(dnsKt?.content.includes('private fun scheduleServeStaleRefresh('));
+  assert.ok(dnsKt?.content.includes('private fun raceDoHUpstreams('));
+  assert.ok(dnsKt?.content.includes('negativeBlockCache'));
+
+  const repoKt = files.find((f) => f.path.endsWith('HostsRepository.kt'));
+  assert.ok(repoKt?.content.includes('sourceEtagCache'));
+  assert.ok(repoKt?.content.includes('If-None-Match'));
+  assert.ok(repoKt?.content.includes('304 Cache Hit (ETag)'));
+
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt?.content.includes('import com.nextshield.adblock.ai.AiShieldEngine'));
+  assert.ok(mainKt?.content.includes('AI Studio On-Demand (5 Strumenti)'));
+  assert.ok(mainKt?.content.includes('Parallelismo & Cache DNS (Serve-Stale 4.096)'));
+});
+
 
 
 

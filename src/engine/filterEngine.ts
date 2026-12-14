@@ -6,6 +6,7 @@ import {
   matchEmailSpyPixel
 } from './nextLevelShieldEngine';
 import type { AdAwayConfig, FilterEvaluation, TemporaryAllowRule } from './types';
+import { inspectAiOemDnsQuery, inspectBankingDnsQuery } from './wave6ShieldsEngine';
 
 const DOMAIN_REGEX = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const IPV4_REGEX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -292,6 +293,36 @@ export function evaluateDomain(
         verdict: 'blocked',
         reason: `Anti-Phishing & NRD: ${phishCheck.reason}`,
         matchedSource: 'Scudo Anti-Phishing & NRD',
+        resolvedIp: blockTarget,
+        latencyMs: 1
+      };
+    }
+  }
+
+  if (config.bankingVault?.enabled) {
+    const bankDecision = inspectBankingDnsQuery(normalizedDomain, config, packageName);
+    if (bankDecision?.verdict === 'blocked') {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: bankDecision.reason,
+        matchedSource: 'Cassaforte Bancaria',
+        resolvedIp: blockTarget,
+        latencyMs: 1
+      };
+    }
+  }
+
+  if (config.aiOemShield?.enabled) {
+    const aiOemDecision = inspectAiOemDnsQuery(normalizedDomain, config);
+    if (aiOemDecision?.verdict === 'blocked') {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: aiOemDecision.reason,
+        matchedSource: 'Scudo AI & OEM',
         resolvedIp: blockTarget,
         latencyMs: 1
       };

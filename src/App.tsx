@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Menu, Moon, Shield, Smartphone, Sun, X } from 'lucide-react';
+import { AiStudioView } from './components/AiStudioView';
 import { AndroidProjectView } from './components/AndroidProjectView';
 import { AppsSplitTunnelView, type AppsSubTab } from './components/AppsSplitTunnelView';
 import { ListsView } from './components/ListsView';
@@ -74,12 +75,25 @@ import {
   toggleCrossAppBroker,
   toggleVideoShieldModule
 } from './engine/wave4ShieldsEngine';
+import {
+  isolateAllBankingApps,
+  simulateAiOemTelemetryBlock,
+  simulateBankingTrackerBlock,
+  toggleAiOemCategory,
+  toggleAiOemShieldMaster,
+  toggleBankingVaultApp,
+  toggleBankingVaultMaster,
+  toggleBankingVaultNrdGuard,
+  toggleExplicitAiChatsException
+} from './engine/wave6ShieldsEngine';
 import type {
   AdAwayConfig,
+  AiOemCategoryId,
   AntiPhishingInspectionResult,
   AntiPhishingSettings,
   AppCategory,
   AppFirewallMode,
+  BankingVaultAppId,
   BatteryOptimizationSettings,
   ColorOsSettings,
   ColorOsTelemetrySettings,
@@ -114,7 +128,7 @@ import type {
 } from './engine/types';
 import { buildZipArchive } from './engine/zipBuilder';
 
-type NavSection = 'overview' | 'lists' | 'apps' | 'settings' | 'android' | 'mockup';
+type NavSection = 'overview' | 'ai' | 'lists' | 'apps' | 'settings' | 'android' | 'mockup';
 
 const STORAGE_KEY = 'adaway-next-config-v1';
 const THEME_STORAGE_KEY = 'adaway-next-theme-v2';
@@ -123,6 +137,7 @@ const DEFAULT_MOCKUP_URL = SAPPHIRE_UI_PROPOSALS[0].url;
 
 const PRIMARY_NAV_ITEMS: { id: Exclude<NavSection, 'mockup'>; label: string }[] = [
   { id: 'overview', label: 'Panoramica' },
+  { id: 'ai', label: 'AI Studio' },
   { id: 'lists', label: 'Liste' },
   { id: 'apps', label: 'App & Sentinel' },
   { id: 'settings', label: 'Impostazioni' },
@@ -340,6 +355,29 @@ function loadInitialConfig(): AdAwayConfig {
         modules: Array.isArray(parsed.videoPrerollShield?.modules)
           ? parsed.videoPrerollShield.modules
           : DEFAULT_CONFIG.videoPrerollShield.modules
+      },
+      bankingVault: {
+        ...DEFAULT_CONFIG.bankingVault,
+        ...(parsed.bankingVault ?? {}),
+        otpAnd3dsSafeDomains: Array.isArray(parsed.bankingVault?.otpAnd3dsSafeDomains)
+          ? parsed.bankingVault.otpAnd3dsSafeDomains
+          : DEFAULT_CONFIG.bankingVault.otpAnd3dsSafeDomains,
+        thirdPartyTrackerBlocklist: Array.isArray(parsed.bankingVault?.thirdPartyTrackerBlocklist)
+          ? parsed.bankingVault.thirdPartyTrackerBlocklist
+          : DEFAULT_CONFIG.bankingVault.thirdPartyTrackerBlocklist,
+        apps: Array.isArray(parsed.bankingVault?.apps)
+          ? parsed.bankingVault.apps
+          : DEFAULT_CONFIG.bankingVault.apps
+      },
+      aiOemShield: {
+        ...DEFAULT_CONFIG.aiOemShield,
+        ...(parsed.aiOemShield ?? {}),
+        explicitAiChatDomains: Array.isArray(parsed.aiOemShield?.explicitAiChatDomains)
+          ? parsed.aiOemShield.explicitAiChatDomains
+          : DEFAULT_CONFIG.aiOemShield.explicitAiChatDomains,
+        categories: Array.isArray(parsed.aiOemShield?.categories)
+          ? parsed.aiOemShield.categories
+          : DEFAULT_CONFIG.aiOemShield.categories
       }
     };
   } catch {
@@ -393,6 +431,8 @@ export default function App() {
   const cnameRadarSimCursorRef = useRef<number>(0);
   const cookieSimCursorRef = useRef<number>(0);
   const videoSimCursorRef = useRef<number>(0);
+  const bankingVaultSimCursorRef = useRef<number>(0);
+  const aiOemSimCursorRef = useRef<number>(0);
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('pihole');
   const [settingsViewKey, setSettingsViewKey] = useState<number>(0);
   const [appsSubTab, setAppsSubTab] = useState<AppsSubTab>('xray');
@@ -601,6 +641,84 @@ export default function App() {
       list === 'whitelist'
         ? `${host} aggiunto alla Lista Consentiti${config.piHoleSync.twoWayPushEnabled ? ' (in coda per Pi-hole)' : ''}.`
         : `${host} aggiunto alla Lista Bloccati${config.piHoleSync.twoWayPushEnabled ? ' (in coda per Pi-hole)' : ''}.`
+    );
+  };
+
+  const handleApplyAiRulePack = (
+    rules: Array<{ action: 'block' | 'allow'; domain: string }>,
+    syncPiHole: boolean
+  ) => {
+    const cleanRules = rules
+      .map((r) => ({ action: r.action, domain: normalizeDomain(r.domain) }))
+      .filter((r) => r.domain.length > 0);
+    if (cleanRules.length === 0) return;
+
+    const today = new Date().toISOString().slice(0, 10);
+    let addedCount = 0;
+
+    updateConfigAndLogs((prev) => {
+      const nextBlacklist = [...prev.blacklist];
+      const nextWhitelist = [...prev.whitelist];
+      let pendingOutbound = prev.piHoleSync.pendingOutboundChanges;
+      const existingBlock = new Set(nextBlacklist.map((r) => normalizeDomain(r.host)));
+      const existingAllow = new Set(nextWhitelist.map((r) => normalizeDomain(r.host)));
+
+      for (const item of cleanRules) {
+        if (item.action === 'block') {
+          if (!existingBlock.has(item.domain)) {
+            existingBlock.add(item.domain);
+            addedCount += 1;
+            nextBlacklist.unshift({
+              id: `ai-blk-${Date.now()}-${addedCount}`,
+              host: item.domain,
+              note: 'Regola AI Smart',
+              addedAt: today
+            });
+          }
+          if (syncPiHole) {
+            pendingOutbound = queuePiHoleOutboundChange(
+              pendingOutbound,
+              item.domain,
+              'deny',
+              'custom_rule'
+            );
+          }
+        } else {
+          if (!existingAllow.has(item.domain)) {
+            existingAllow.add(item.domain);
+            addedCount += 1;
+            nextWhitelist.unshift({
+              id: `ai-alw-${Date.now()}-${addedCount}`,
+              host: item.domain,
+              note: 'Eccezione AI Smart',
+              addedAt: today
+            });
+          }
+          if (syncPiHole) {
+            pendingOutbound = queuePiHoleOutboundChange(
+              pendingOutbound,
+              item.domain,
+              'allow',
+              'custom_rule'
+            );
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        blacklist: nextBlacklist,
+        whitelist: nextWhitelist,
+        piHoleSync: syncPiHole
+          ? { ...prev.piHoleSync, pendingOutboundChanges: pendingOutbound }
+          : prev.piHoleSync
+      };
+    });
+
+    showToast(
+      addedCount > 0
+        ? `${addedCount} regole AI applicate${syncPiHole ? ' e accodate per Pi-hole' : ''}.`
+        : 'Tutte le regole del pacchetto AI erano già presenti.'
     );
   };
 
@@ -2032,6 +2150,87 @@ export default function App() {
     showToast(`Spot video bloccato: ${preview.domain} (${preview.moduleLabel}) · CDN stream intatto.`);
   };
 
+  // Wave 6 Proposta 02: Cassaforte App Bancarie (Isolamento Zero-Terze-Parti)
+  const handleToggleBankingVaultMaster = (enabled: boolean) => {
+    updateConfigAndLogs((prev) => toggleBankingVaultMaster(prev, enabled));
+    showToast(
+      enabled
+        ? 'Cassaforte App Bancarie attivata: isolamento Zero-Terze-Parti con OTP/3DS garantiti.'
+        : 'Cassaforte App Bancarie messa in pausa.'
+    );
+  };
+
+  const handleToggleBankingVaultApp = (appId: BankingVaultAppId) => {
+    const preview = toggleBankingVaultApp(config, appId);
+    updateConfigAndLogs((prev) => toggleBankingVaultApp(prev, appId).config);
+    showToast(
+      preview.nowIsolated
+        ? `${preview.appName}: isolamento Cassaforte attivato (solo domini ufficiali SSL).`
+        : `${preview.appName}: tornata al profilo DNS standard.`
+    );
+  };
+
+  const handleIsolateAllBankingApps = () => {
+    updateConfigAndLogs((prev) => isolateAllBankingApps(prev));
+    showToast('Tutte le app bancarie sono ora isolate in modalità Cassaforte Zero-Terze-Parti.');
+  };
+
+  const handleToggleBankingVaultNrd = () => {
+    const nextEnabled = !config.bankingVault.blockNrdUnder30Days;
+    setConfig((prev) => toggleBankingVaultNrdGuard(prev));
+    showToast(
+      nextEnabled
+        ? 'Blocco domini appena registrati (<30g) attivato nella Cassaforte Bancaria.'
+        : 'Blocco domini <30g disattivato nella Cassaforte Bancaria.'
+    );
+  };
+
+  const handleSimulateBankingTrackerBlock = () => {
+    const cursor = bankingVaultSimCursorRef.current;
+    bankingVaultSimCursorRef.current += 1;
+    const preview = simulateBankingTrackerBlock(config, cursor);
+    setConfig((prev) => simulateBankingTrackerBlock(prev, cursor).config);
+    showToast(`Cassaforte Bancaria: bloccato ${preview.event.domain} su ${preview.event.appName}.`);
+  };
+
+  // Wave 6 Proposta 03: Scudo Telemetria AI & OEM (ColorOS · Scraper · Tastiera)
+  const handleToggleAiOemMaster = (enabled: boolean) => {
+    updateConfigAndLogs((prev) => toggleAiOemShieldMaster(prev, enabled));
+    showToast(
+      enabled
+        ? 'Scudo Telemetria AI & OEM attivato (ColorOS, scraper AI e log tastiera bloccati).'
+        : 'Scudo Telemetria AI & OEM messo in pausa.'
+    );
+  };
+
+  const handleToggleAiOemCategory = (categoryId: AiOemCategoryId) => {
+    const preview = toggleAiOemCategory(config, categoryId);
+    updateConfigAndLogs((prev) => toggleAiOemCategory(prev, categoryId).config);
+    showToast(
+      preview.nowEnabled
+        ? `${preview.categoryLabel}: blocco attivo.`
+        : `${preview.categoryLabel}: categoria messa in pausa.`
+    );
+  };
+
+  const handleToggleAiOemExplicitChats = () => {
+    const nextAllow = !config.aiOemShield.allowExplicitAiChats;
+    updateConfigAndLogs((prev) => toggleExplicitAiChatsException(prev));
+    showToast(
+      nextAllow
+        ? 'Chat AI esplicite (Gemini / ChatGPT / Claude) consentite in eccezione sicura.'
+        : 'Eccezione chat AI esplicite disattivata.'
+    );
+  };
+
+  const handleSimulateAiOemBlock = () => {
+    const cursor = aiOemSimCursorRef.current;
+    aiOemSimCursorRef.current += 1;
+    const preview = simulateAiOemTelemetryBlock(config, cursor);
+    setConfig((prev) => simulateAiOemTelemetryBlock(prev, cursor).config);
+    showToast(`Scudo AI & OEM: bloccato ${preview.domain} (${preview.categoryLabel}).`);
+  };
+
   const handleDownloadAndroidZip = () => {
     const projectFiles = generateAndroidProject(config);
     const archiveBytes = buildZipArchive(
@@ -2328,6 +2527,15 @@ export default function App() {
               onToggleVideoZeroBlackScreen={handleToggleVideoZeroBlackScreen}
               onToggleVideoShieldModule={handleToggleVideoShieldModule}
               onSimulateVideoAdBlock={handleSimulateVideoAdBlock}
+              onToggleBankingVaultMaster={handleToggleBankingVaultMaster}
+              onToggleBankingVaultApp={handleToggleBankingVaultApp}
+              onIsolateAllBankingApps={handleIsolateAllBankingApps}
+              onToggleBankingVaultNrd={handleToggleBankingVaultNrd}
+              onSimulateBankingTrackerBlock={handleSimulateBankingTrackerBlock}
+              onToggleAiOemMaster={handleToggleAiOemMaster}
+              onToggleAiOemCategory={handleToggleAiOemCategory}
+              onToggleAiOemExplicitChats={handleToggleAiOemExplicitChats}
+              onSimulateAiOemBlock={handleSimulateAiOemBlock}
               onNotify={showToast}
               onNavigateSection={(section) => {
                 if (section === 'settings-pihole') navigateTo('settings', 'pihole');
@@ -2340,6 +2548,18 @@ export default function App() {
                 else if (section === 'apps') navigateTo('apps', undefined, { apps: 'split_tunnel' });
                 else navigateTo(section);
               }}
+            />
+          )}
+
+          {activeNav === 'ai' && (
+            <AiStudioView
+              config={config}
+              logs={logs}
+              onQuickAddRule={(list, domain) => handleAddRule(list, domain)}
+              onAddTemporaryAllow={handleAddTemporaryAllow}
+              onApplyAiRulePack={handleApplyAiRulePack}
+              onApplyDigestOptimization={handleCompactListIndex}
+              onNotify={showToast}
             />
           )}
 

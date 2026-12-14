@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Expand, Sparkles, X } from 'lucide-react';
-import idea01GeoShieldImg from '../assets/images/mockup_geoshield_dns_radar_1797068500365.jpg';
-import idea02InAppBrowserImg from '../assets/images/mockup_inapp_browser_shield_1797068502379.jpg';
-import idea03CheckoutShieldImg from '../assets/images/mockup_checkout_antiskimmer_v2_1797068528224.jpg';
-import idea04HotspotGigaImg from '../assets/images/mockup_hotspot_giga_v2_1797068529013.jpg';
-import idea05SmartTvPiHoleImg from '../assets/images/mockup_smarttv_iot_pihole_shield_1797068508040.jpg';
+import idea01AiSpiegaImg from '../assets/images/mockup_ai_spiega_1797235297946.jpg';
+import idea02AiRiparaImg from '../assets/images/mockup_ai_ripara_1797235302059.jpg';
+import idea03AiPhishingImg from '../assets/images/mockup_ai_phishing_1797235303315.jpg';
+import idea04AiRegoleImg from '../assets/images/mockup_ai_regole_v2_1797235323798.jpg';
+import idea05AiDigestImg from '../assets/images/mockup_ai_digest_1797235305042.jpg';
 
 export type MockupConceptId = 'idea01' | 'idea02' | 'idea03' | 'idea04' | 'idea05';
 
@@ -25,77 +25,77 @@ export const SAPPHIRE_UI_PROPOSALS: MockupProposalSpec[] = [
   {
     id: 'idea01',
     code: '01',
-    name: 'Geo-Shield DNS & Paesi Server (Blocco Telemetria Extra-UE)',
-    styleTag: 'Mappa Paesi UE / USA / Extra-UE · Blocco telemetria CN/RU/SG · CDN protetti',
+    name: 'AI Spiega-Dominio & Verdetto 1 Tap («Cos’è questo host?»)',
+    styleTag: 'Analisi AI on-demand · Rischio rottura 0–100% · Blocca Ora o Consenti 5m',
     summary:
-      'Ti mostra in tempo reale verso quali aree geografiche inviano dati le tue app (Europa/Italia, USA, Extra-UE) e ti permette di bloccare in 1 tap la telemetria OEM e i server di raccolta dati fuori dall’Unione Europea senza rompere i CDN legittimi.',
+      'Quando nel log DNS o in Pi-hole vedi un dominio criptico, l’AI ti spiega in 2 righe chiare a chi appartiene, se è un tracker puro o un host tecnico necessario all’app e ti propone direttamente Blocca Ora o Consenti 5m.',
     highlights: [
-      'Ripartizione live del traffico DNS per area geografica (UE, USA, Extra-UE) con mappa visiva',
-      'Switch dedicato per bloccare telemetria OEM e analytics verso server extra-UE (CN / RU / SG)',
-      'Salvaguardia automatica dei CDN globali per non rallentare app e navigazione'
+      'Spiegazione immediata in italiano su singolo dominio (nessun invio automatico dei log completi)',
+      'Indice «Rischio Rottura» per capire subito se il blocco influisce su login, feed o notifiche',
+      'Azioni dirette in 1 tap (Blocca Ora / Consenti 5m) sincronizzabili anche con Pi-hole'
     ],
-    url: idea01GeoShieldImg,
-    implemented: false
+    url: idea01AiSpiegaImg,
+    implemented: true
   },
   {
     id: 'idea02',
     code: '02',
-    name: 'Scudo In-App Browser (Instagram · TikTok · X · LinkedIn)',
-    styleTag: 'WebView Social · Blocco JS injection · Meta IAB · TikTok · X · LinkedIn',
+    name: 'AI Ripara-App & Sito Rotto (Diagnosi Automatica Diff 15s)',
+    styleTag: 'Analisi ultimi 15s di blocchi · Isola 1 dominio tecnico · Scarta i veri tracker',
     summary:
-      'Quando apri un link dentro Instagram, TikTok, X o LinkedIn, il loro browser interno inietta script che tracciano tap e pagine lette: NextShield blocca gli endpoint di iniezione WebView per singola app e ti guida ad aprire sempre in Chrome/Brave.',
+      'Se un checkout, un video o un’app non carica, premi un tasto: l’AI legge gli ultimi 15 secondi di query bloccate, individua l’unico dominio tecnico colpevole scartando i veri tracker e crea una whitelist chirurgica in 1 tap.',
     highlights: [
-      'Contatore giornaliero degli script in-app neutralizzati nei WebView di Instagram, TikTok, X e LinkedIn',
-      'Switch separati per ogni browser interno social senza compromettere feed o messaggi diretti',
-      'Checklist rapida ColorOS 16 per forzare l’apertura dei link nel browser esterno predefinito'
+      'Analizza in blocco gli ultimi domini fermati sull’app aperta e identifica la causa esatta',
+      'Mantiene bloccati tutti i tracker pubblicitari (Adjust, Criteo, Pixel) mentre sblocca il solo CDN/gateway',
+      'Whitelist chirurgica applicabile in 1 tap senza mai spegnere lo scudo DNS'
     ],
-    url: idea02InAppBrowserImg,
-    implemented: false
+    url: idea02AiRiparaImg,
+    implemented: true
   },
   {
     id: 'idea03',
     code: '03',
-    name: 'Checkout Pulito & Anti-Skimmer (Anti Session-Replay)',
-    styleTag: 'Hotjar · Clarity · FullStory · LogRocket · Magecart · Whitelist 3DS/PayPal',
+    name: 'AI Anti-Truffa SMS, Link & Screenshot (Phishing Contestuale)',
+    styleTag: 'Analisi multimodale SMS/WhatsApp · Smaschera urgenze false · Blocco Telefono + Pi-hole',
     summary:
-      'Molti e-commerce caricano registratori di schermo (Hotjar, Microsoft Clarity, FullStory, Mouseflow) o script terze parti vulnerabili a skimming mentre inserisci carta e indirizzo: questo scudo li blocca proteggendo i gateway Nexi, Stripe e PayPal.',
+      'Incolla un link o condividi lo screenshot di un SMS/WhatsApp sospetto (es. falso pacco Poste o falso blocco carta): l’AI legge testo, URL e segnali di ingegneria sociale, dà un verdetto chiaro e blocca subito il dominio truffa su smartphone e Pi-hole.',
     highlights: [
-      'Blocca i 6 principali motori di session-replay (Hotjar, Clarity, FullStory, LogRocket, Mouseflow, Smartlook)',
-      'Feed dedicato Anti-Skimmer Magecart contro script malevoli nei moduli checkout',
-      'Whitelist automatica pagamenti 3DS (Nexi, Stripe, PayPal) per completare sempre gli acquisti'
+      'Legge screenshot di SMS, WhatsApp ed email sospette per smascherare truffe e falsi corrieri/banche',
+      'Spiega punto per punto perché il messaggio è pericoloso (NRD recente, urgenza falsa, modulo clone)',
+      'Pulsante diretto «Blocca su Telefono & Pi-hole» per mettere al sicuro tutta la rete di casa'
     ],
-    url: idea03CheckoutShieldImg,
-    implemented: false
+    url: idea03AiPhishingImg,
+    implemented: true
   },
   {
     id: 'idea04',
     code: '04',
-    name: 'Hotspot 5G Pulito (Risparmio Giga & Telemetria PC/Tablet)',
-    styleTag: 'Protezione tethering · Blocco telemetria Windows/macOS · Contatore MB 5G risparmiati',
+    name: 'AI Regole Smart in Italiano Naturale → Filtri DNS & Pi-hole',
+    styleTag: 'Prompt in italiano · Genera regole Adblock/Pi-hole · Fasce orarie & sync 1 tap',
     summary:
-      'Quando usi l’Hotspot del OnePlus 15 per collegare laptop o tablet, Windows e macOS bruciano Giga in telemetria e aggiornamenti silenziosi: attiva il profilo Hotspot Pulito per filtrare annunci, tracker e ping OS risparmiando dati 5G.',
+      'Scrivi semplicemente cosa vuoi bloccare in italiano naturale (es. «Blocca Reels e Shorts dopo le 22 ma lascia attivi i video normali e WhatsApp»): l’AI genera il pacchetto preciso di regole DNS pronte da attivare e inviare anche a Pi-hole v6.',
     highlights: [
-      'Stima in tempo reale dei MB 5G risparmiati e dei dispositivi collegati (Laptop, Tablet, Ospiti)',
-      'Switch dedicati per telemetria Windows/macOS, annunci hotspot e download background',
-      'Profilo rapido «Modalità Risparmio Giga» pensato per viaggi e connessioni mobili a consumo'
+      'Traduce richieste in linguaggio naturale in regole DNS/Adblock pulite e già verificate',
+      'Mostra l’anteprima esatta di ogni blocco/eccezione prima di applicare qualsiasi modifica',
+      'Switch diretto per sincronizzare le nuove regole anche sul Pi-hole di casa'
     ],
-    url: idea04HotspotGigaImg,
-    implemented: false
+    url: idea04AiRegoleImg,
+    implemented: true
   },
   {
     id: 'idea05',
     code: '05',
-    name: 'Scudo Smart TV & IoT via Pi-hole LAN (Salotto)',
-    styleTag: 'Samsung Tizen ACR · LG WebOS · Android/Google TV · Prese Smart IoT · Pi-hole v6',
+    name: 'AI Digest Privacy Settimanale & Ottimizzatore Liste',
+    styleTag: 'Report settimanale A+ · Anomalie app · Rimozione duplicati & risparmio RAM in 1 tap',
     summary:
-      'Usa la connessione al tuo Pi-hole v6 domestico per schermare anche il salotto: blocca in 1 tap lo spionaggio ACR (riconoscimento contenuti a schermo) di Smart TV Samsung/LG/Google TV e la telemetria delle prese smart IoT.',
+      'Ogni settimana l’AI trasforma le tue statistiche in un briefing di 3 righe chiare: ti avvisa se un’app ha raddoppiato i ping notturni, individua liste ridondanti che consumano RAM e prepara un piano di ottimizzazione da applicare in 1 tap.',
     highlights: [
-      'Preset pronti per marca: Samsung Tizen ACR, LG WebOS, Android/Google TV Ads e IoT Extra-UE',
-      'Contatore dedicato dei ping TV/IoT bloccati sulla rete LAN di casa tramite Pi-hole v6',
-      'Pulsante «Applica Regole al Gruppo Salotto» per sincronizzare senza toccare il profilo smartphone'
+      'Riepilogo esecutivo chiaro con voto settimanale e avvisi sui picchi anomali delle singole app',
+      'Individua duplicati e liste ridondanti riducendo RAM usata senza scendere sotto il 97% di blocco',
+      'Piano di ottimizzazione applicabile con un solo tap direttamente dalla schermata'
     ],
-    url: idea05SmartTvPiHoleImg,
-    implemented: false
+    url: idea05AiDigestImg,
+    implemented: true
   }
 ];
 

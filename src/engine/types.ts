@@ -927,6 +927,57 @@ export interface VideoPrerollShieldSettings {
   modules: VideoShieldModule[];
 }
 
+// Wave 6 — Proposta 02: Cassaforte App Bancarie (Isolamento Zero-Terze-Parti)
+export type BankingVaultAppId = 'intesa' | 'revolut' | 'fineco' | 'paypal';
+
+export interface BankingVaultAppEntry {
+  id: BankingVaultAppId;
+  appName: string;
+  packageName: string;
+  badgeLabel: string;
+  officialDomains: string[];
+  blockedTrackersToday: number;
+  isolated: boolean;
+}
+
+export interface BankingVaultBlockedEvent {
+  domain: string;
+  appName: string;
+  reason: string;
+}
+
+export interface BankingVaultSettings {
+  enabled: boolean;
+  blockNrdUnder30Days: boolean;
+  strictSslOfficialOnly: boolean;
+  otpAnd3dsSafeDomains: string[];
+  thirdPartyTrackerBlocklist: string[];
+  lastBlockedEvent: BankingVaultBlockedEvent | null;
+  apps: BankingVaultAppEntry[];
+}
+
+// Wave 6 — Proposta 03: Scudo Telemetria AI & OEM (ColorOS · Scraper · Tastiera)
+export type AiOemCategoryId =
+  | 'oem_coloros'
+  | 'ai_scrapers_training'
+  | 'keyboard_voice_cloud';
+
+export interface AiOemCategoryEntry {
+  id: AiOemCategoryId;
+  label: string;
+  vendors: string;
+  domains: string[];
+  blocked7d: number;
+  enabled: boolean;
+}
+
+export interface AiOemShieldSettings {
+  enabled: boolean;
+  allowExplicitAiChats: boolean;
+  explicitAiChatDomains: string[];
+  categories: AiOemCategoryEntry[];
+}
+
 export interface AdAwayConfig {
   protectionEnabled: boolean;
   engineMode: EngineMode;
@@ -968,6 +1019,8 @@ export interface AdAwayConfig {
   crossAppBrokerShield: CrossAppBrokerShieldSettings;
   captivePortalPass: CaptivePortalPassSettings;
   videoPrerollShield: VideoPrerollShieldSettings;
+  bankingVault: BankingVaultSettings;
+  aiOemShield: AiOemShieldSettings;
 }
 
 export type FilterVerdict = 'blocked' | 'allowed' | 'redirected' | 'bypassed';

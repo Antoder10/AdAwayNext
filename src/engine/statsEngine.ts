@@ -571,6 +571,29 @@ export function parseFullBackupJson(
       modules: Array.isArray(candidate.videoPrerollShield?.modules)
         ? candidate.videoPrerollShield.modules
         : DEFAULT_CONFIG.videoPrerollShield.modules
+    },
+    bankingVault: {
+      ...DEFAULT_CONFIG.bankingVault,
+      ...(candidate.bankingVault ?? {}),
+      otpAnd3dsSafeDomains: Array.isArray(candidate.bankingVault?.otpAnd3dsSafeDomains)
+        ? candidate.bankingVault.otpAnd3dsSafeDomains
+        : DEFAULT_CONFIG.bankingVault.otpAnd3dsSafeDomains,
+      thirdPartyTrackerBlocklist: Array.isArray(candidate.bankingVault?.thirdPartyTrackerBlocklist)
+        ? candidate.bankingVault.thirdPartyTrackerBlocklist
+        : DEFAULT_CONFIG.bankingVault.thirdPartyTrackerBlocklist,
+      apps: Array.isArray(candidate.bankingVault?.apps)
+        ? candidate.bankingVault.apps
+        : DEFAULT_CONFIG.bankingVault.apps
+    },
+    aiOemShield: {
+      ...DEFAULT_CONFIG.aiOemShield,
+      ...(candidate.aiOemShield ?? {}),
+      explicitAiChatDomains: Array.isArray(candidate.aiOemShield?.explicitAiChatDomains)
+        ? candidate.aiOemShield.explicitAiChatDomains
+        : DEFAULT_CONFIG.aiOemShield.explicitAiChatDomains,
+      categories: Array.isArray(candidate.aiOemShield?.categories)
+        ? candidate.aiOemShield.categories
+        : DEFAULT_CONFIG.aiOemShield.categories
     }
   };
 
