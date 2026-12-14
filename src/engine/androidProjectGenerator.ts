@@ -8425,7 +8425,7 @@ object AiShieldEngine {
             .substringBefore(":")
             .removeSuffix(".")
         if (clean.length < 3 || clean.length > 253 || !clean.contains('.')) return null
-        return if (clean.matches(Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$"))) clean else null
+        return if (clean.matches(Regex("^[a-z0-9-]+(\\\\.[a-z0-9-]+)+$"))) clean else null
     }
 
     fun explainDomainCached(rawDomain: String): AiDomainVerdict? {
@@ -15235,7 +15235,7 @@ class MainActivity : ComponentActivity() {
                     val scan = AiShieldEngine.inspectSuspiciousMessage(
                         "Il tuo pacco e bloccato, paga subito su https://poste-ritiro.xyz"
                     )
-                    aiResultBanner = "Anti-Truffa SMS (\${scan.riskScore}/100): \${scan.summary}"
+                    aiResultBanner = "Anti-Truffa SMS: \${scan.summary}"
                 },
                 shape = RoundedCornerShape(22.dp),
                 color = SapphireContainer,
