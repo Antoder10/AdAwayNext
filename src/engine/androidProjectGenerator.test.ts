@@ -813,9 +813,76 @@ test('MainActivity.kt Compose UI prevents single-line text clipping on quick til
   );
 });
 
+test('MainActivity.kt only accesses declared Kotlin data class properties and copy() parameters', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const ktFiles = files.filter((f) => f.path.endsWith('.kt'));
+  const mainKt = ktFiles.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt, 'MainActivity.kt must exist');
 
+  const dataClasses = new Map<string, Set<string>>();
+  for (const file of ktFiles) {
+    const re = /data class (\w+)\s*\(([\s\S]*?)\n\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(file.content)) !== null) {
+      const fields = new Set<string>();
+      for (const fieldMatch of match[2].matchAll(/\b(?:val|var)\s+(\w+)\s*:/g)) {
+        fields.add(fieldMatch[1]);
+      }
+      dataClasses.set(match[1], fields);
+    }
+  }
 
+  const varTypes = new Map<string, string>([
+    ['liveState', 'LiveProtectionSnapshot'],
+    ['wifiAutoConfig', 'WifiAutomationConfig'],
+    ['piHoleConfig', 'PiHoleSyncConfig'],
+  ]);
+  for (const stateMatch of mainKt.content.matchAll(
+    /(?:private\s+)?var\s+(\w+)\s+by\s+mutableStateOf\((\w+)\(/g,
+  )) {
+    if (dataClasses.has(stateMatch[2])) {
+      varTypes.set(stateMatch[1], stateMatch[2]);
+    }
+  }
 
+  const stdMembers = new Set([
+    'copy',
+    'toString',
+    'hashCode',
+    'equals',
+    'let',
+    'also',
+    'apply',
+    'run',
+    'takeIf',
+    'takeUnless',
+  ]);
+  const violations: string[] = [];
 
+  for (const [varName, clsName] of varTypes.entries()) {
+    const validFields = dataClasses.get(clsName);
+    assert.ok(validFields && validFields.size > 0, `Expected data class ${clsName} to be parsed`);
+    for (const propMatch of mainKt.content.matchAll(new RegExp(`\\b${varName}\\.(\\w+)`, 'g'))) {
+      const prop = propMatch[1];
+      if (!validFields.has(prop) && !stdMembers.has(prop)) {
+        violations.push(`${varName}.${prop} is not a field of ${clsName}`);
+      }
+    }
+    for (const copyMatch of mainKt.content.matchAll(
+      new RegExp(`\\b${varName}\\.copy\\(([^)]*)\\)`, 'g'),
+    )) {
+      for (const argMatch of copyMatch[1].matchAll(/(\w+)\s*=/g)) {
+        if (!validFields.has(argMatch[1])) {
+          violations.push(`${varName}.copy(${argMatch[1]} = ...) is not a field of ${clsName}`);
+        }
+      }
+    }
+  }
 
+  assert.deepEqual(
+    violations,
+    [],
+    `Unresolved Kotlin data class references in MainActivity.kt:\n${violations.join('\n')}`,
+  );
+});
 

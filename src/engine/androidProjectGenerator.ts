@@ -14616,7 +14616,7 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
-                                        val piHoleCasaActive = piHoleConfig.enabled || wifiAutoConfig.enabled
+                                        val piHoleCasaActive = piHoleConfig.enabled || wifiAutoConfig.autoPauseOnHomeWifi
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = SapphireContainerHigh,
@@ -14663,7 +14663,7 @@ class MainActivity : ComponentActivity() {
                                                         piHoleConfig = updatedPiHole
                                                         PiHoleSyncManager.saveConfig(this@MainActivity, updatedPiHole)
                                                         PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updatedPiHole)
-                                                        val updatedWifi = wifiAutoConfig.copy(enabled = nextOn)
+                                                        val updatedWifi = wifiAutoConfig.copy(autoPauseOnHomeWifi = nextOn)
                                                         wifiAutoConfig = updatedWifi
                                                         WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
                                                         if (liveState.pausedByHomeWifi) {
@@ -15239,7 +15239,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Tile 2: Pi-hole Casa (Switch ON/OFF esplicito + tap card per Opzioni LAN)
-                val isPiHoleCasaOn = piHoleConfig.enabled || wifiAutoConfig.enabled
+                val isPiHoleCasaOn = piHoleConfig.enabled || wifiAutoConfig.autoPauseOnHomeWifi
                 val isOnHomeWifiNow = liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause
                 Surface(
                     onClick = { showPiHoleQuickDialog = true },
@@ -15278,7 +15278,7 @@ class MainActivity : ComponentActivity() {
                                     piHoleConfig = updatedPiHole
                                     PiHoleSyncManager.saveConfig(this@MainActivity, updatedPiHole)
                                     PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updatedPiHole)
-                                    val updatedWifi = wifiAutoConfig.copy(enabled = nextOn)
+                                    val updatedWifi = wifiAutoConfig.copy(autoPauseOnHomeWifi = nextOn)
                                     wifiAutoConfig = updatedWifi
                                     WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
                                     if (liveState.pausedByHomeWifi) {
