@@ -9327,9 +9327,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15166,12 +15168,15 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Style3QuickTileGrid(liveState: LiveProtectionSnapshot) {
+        val uniformTileMinHeight = 144.dp
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Tile 1: VPN Locale (Vibrant Cobalt Switch Tile)
@@ -15180,14 +15185,21 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp),
                     color = if (liveState.active) SapphireCobaltTile else SapphireContainer,
                     border = BorderStroke(1.dp, if (liveState.active) SapphirePrimary else SapphireBorder),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .heightIn(min = uniformTileMinHeight)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -15217,7 +15229,10 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "VPN Locale",
                                 style = MaterialTheme.typography.titleSmall,
@@ -15246,14 +15261,21 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp),
                     color = if (isPiHoleCasaOn) SapphirePillActive else SapphireContainer,
                     border = BorderStroke(1.dp, if (isPiHoleCasaOn) SapphirePillActive else SapphireBorder),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .heightIn(min = uniformTileMinHeight)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -15294,7 +15316,10 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "Pi-hole Casa",
                                 style = MaterialTheme.typography.titleSmall,
@@ -15321,7 +15346,9 @@ class MainActivity : ComponentActivity() {
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Tile 3: Pausa protezione — cambia completamente colore (ambra pieno) quando in pausa
@@ -15331,39 +15358,55 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp),
                     color = if (isPaused) SapphireAmber else SapphireContainer,
                     border = BorderStroke(1.dp, if (isPaused) SapphireAmber else SapphireBorder),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .heightIn(min = uniformTileMinHeight)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isPaused) SapphireCanvas.copy(alpha = 0.16f) else SapphireAmber.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "❚❚",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPaused) SapphireCanvas else SapphireAmber
+                                )
+                            }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (isPaused) SapphireCanvas.copy(alpha = 0.16f) else SapphireAmber.copy(alpha = 0.16f)
+                                color = if (isPaused) SapphireCanvas else SapphireAmber.copy(alpha = 0.16f)
                             ) {
                                 Text(
                                     text = if (isPaused) formatCountdown(snoozeRemainingSec) else "TIMER",
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isPaused) SapphireCanvas else SapphireAmber,
+                                    color = SapphireAmber,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                            if (isPaused) {
-                                Text(
-                                    text = "ATTIVA",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SapphireCanvas
-                                )
-                            }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = if (isPaused) "In pausa" else "Pausa protezione",
                                 style = MaterialTheme.typography.titleSmall,
@@ -15394,19 +15437,55 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp),
                     color = SapphireContainer,
                     border = BorderStroke(1.dp, SapphireBorder),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .heightIn(min = uniformTileMinHeight)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "AI 15s",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SapphirePillActive
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(SapphireContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "✦",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SapphirePillActive
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SapphireContainerHigh
+                            ) {
+                                Text(
+                                    text = "AI 15s",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SapphirePillActive,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "Ripara App AI",
                                 style = MaterialTheme.typography.titleSmall,

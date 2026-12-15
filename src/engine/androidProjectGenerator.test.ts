@@ -789,6 +789,26 @@ test('MainActivity.kt Compose UI prevents single-line text clipping on quick til
     tileBlock.includes('color = if (isPaused) SapphireAmber else SapphireContainer'),
     'Pausa protezione tile must switch its full card background to SapphireAmber while paused',
   );
+  assert.equal(
+    (tileBlock.match(/\.height\(IntrinsicSize\.Max\)/g) ?? []).length,
+    2,
+    'Both Style3QuickTileGrid rows must use IntrinsicSize.Max so tiles match height',
+  );
+  assert.equal(
+    (tileBlock.match(/\.heightIn\(min = uniformTileMinHeight\)/g) ?? []).length,
+    4,
+    'All 4 Style3QuickTileGrid tiles must share uniformTileMinHeight',
+  );
+  assert.equal(
+    (tileBlock.match(/\.fillMaxHeight\(\)/g) ?? []).length,
+    4,
+    'All 4 Style3QuickTileGrid tiles must use fillMaxHeight()',
+  );
+  assert.ok(
+    mainKt.content.includes('import androidx.compose.foundation.layout.IntrinsicSize') &&
+      mainKt.content.includes('import androidx.compose.foundation.layout.fillMaxHeight'),
+    'MainActivity.kt must import IntrinsicSize and fillMaxHeight',
+  );
   assert.ok(
     mainKt.content.includes('v${BuildConfig.VERSION_NAME}'),
     'MainActivity.kt header must display BuildConfig.VERSION_NAME so users can confirm installed APK updates',

@@ -507,11 +507,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {/* Main 12-Col Layout: 7-Col 2x2 Tactile Squircle Tiles + 5-Col Weekly Capsule Chart */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
           {/* 2x2 Tactile Squircle Control Tiles */}
-          <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="xl:col-span-7 flex flex-col gap-3.5">
+            <div
+              data-testid="overview-style3-tile-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 auto-rows-fr gap-3.5 flex-1"
+            >
             {/* Tile 1: VPN Locale (Vibrant Cobalt Active Tile) */}
             <div
               data-testid="tile-vpn-locale"
-              className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] transition-colors border ${
+              className={`rounded-[24px] p-5 flex flex-col justify-between h-full min-h-[152px] w-full transition-colors border ${
                 config.protectionEnabled
                   ? 'bg-[#2563EB] border-[#3B82F6] text-white'
                   : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9]'
@@ -571,7 +575,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 setShowPauseSelector(false);
                 setShowPiHoleQuick((prev) => !prev);
               }}
-              className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] text-left transition-colors cursor-pointer border ${
+              className={`rounded-[24px] p-5 flex flex-col justify-between h-full min-h-[152px] w-full text-left transition-colors cursor-pointer border ${
                 config.piHoleSync.enabled
                   ? 'bg-[#C7DDFE] border-[#DBEAFE] text-[#0B1528] hover:bg-[#D5E6FE]'
                   : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9] hover:bg-[#192F57]'
@@ -634,7 +638,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 setShowPiHoleQuick(false);
                 setShowPauseSelector((prev) => !prev);
               }}
-              className={`rounded-[24px] p-5 border text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer ${
+              className={`rounded-[24px] p-5 border text-left flex flex-col justify-between h-full min-h-[152px] w-full transition-colors cursor-pointer ${
                 activeTempAllows.length > 0
                   ? 'bg-[#F59E0B] hover:bg-[#FBBF24] border-[#FCD34D] text-[#0B1528]'
                   : showPauseSelector
@@ -689,7 +693,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               type="button"
               data-testid="tile-ripara-ai"
               onClick={() => onNavigateSection('ai-repair')}
-              className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer"
+              className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left flex flex-col justify-between h-full min-h-[152px] w-full transition-colors cursor-pointer"
             >
               <div className="flex items-start justify-between gap-3 w-full">
                 <span className="w-10 h-10 rounded-2xl bg-[#3B82F6]/20 text-[#C7DDFE] inline-flex items-center justify-center">
@@ -708,11 +712,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </p>
               </div>
             </button>
+            </div>
 
             {showPauseSelector && (
               <div
                 data-testid="overview-pause-selector"
-                className="sm:col-span-2 rounded-[20px] bg-[#0E1B33] border border-[#F59E0B]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-[20px] bg-[#0E1B33] border border-[#F59E0B]/40 p-4 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="space-y-0.5">
                   <p className="text-xs font-semibold text-white">Selettore Pausa protezione</p>
@@ -753,7 +758,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {showPiHoleQuick && (
               <div
                 data-testid="overview-pihole-quick"
-                className="sm:col-span-2 rounded-[20px] bg-[#0E1B33] border border-[#93C5FD]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-[20px] bg-[#0E1B33] border border-[#93C5FD]/40 p-4 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="space-y-0.5">
                   <p className="text-xs font-semibold text-white">Pi-hole Casa &amp; Wi-Fi LAN</p>

@@ -702,11 +702,12 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                     {/* 2x2 One UI 7 / Google Home Tactile Squircle Control Grid */}
                     <div
                       data-testid="phone-style3-tile-grid"
-                      className="grid grid-cols-2 gap-2"
+                      className="grid grid-cols-2 auto-rows-fr gap-2"
                     >
                       {/* Tile 1: VPN Locale (Vibrant Cobalt Sapphire Active Tile) */}
                       <div
-                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] transition-colors ${
+                        data-testid="phone-tile-vpn"
+                        className={`rounded-[22px] p-3 flex flex-col justify-between h-full min-h-[112px] w-full transition-colors ${
                           config.protectionEnabled && pauseRemainingSec === 0
                             ? 'bg-[#2563EB] text-white'
                             : 'bg-[#142646] text-[#F1F5F9]'
@@ -768,7 +769,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           setPhonePauseSheetOpen(false);
                           setPhonePiHoleSheetOpen((prev) => !prev);
                         }}
-                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] text-left transition-colors cursor-pointer ${
+                        className={`rounded-[22px] p-3 flex flex-col justify-between h-full min-h-[112px] w-full text-left transition-colors cursor-pointer ${
                           config.piHoleSync.enabled
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'bg-[#142646] text-[#F1F5F9]'
@@ -835,7 +836,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           setPhonePiHoleSheetOpen(false);
                           setPhonePauseSheetOpen((prev) => !prev);
                         }}
-                        className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer ${
+                        className={`rounded-[22px] p-3 flex flex-col justify-between h-full min-h-[112px] w-full text-left transition-colors cursor-pointer ${
                           pauseRemainingSec > 0
                             ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#0B1528]'
                             : phonePauseSheetOpen
@@ -895,11 +896,16 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           navigatePhoneTab('lists');
                           onOpenSection('ai');
                         }}
-                        className="rounded-[22px] p-3 bg-[#142646] hover:bg-[#192F56] flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer"
+                        className="rounded-[22px] p-3 bg-[#142646] hover:bg-[#192F56] flex flex-col justify-between h-full min-h-[112px] w-full text-left transition-colors cursor-pointer"
                       >
-                        <span className="w-7 h-7 rounded-full bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
+                        <div className="flex items-center justify-between gap-1 w-full">
+                          <span className="w-7 h-7 rounded-full bg-[#3B82F6]/20 text-[#93C5FD] inline-flex items-center justify-center">
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#1E3764] text-[#93C5FD]">
+                            AI 15s
+                          </span>
+                        </div>
                         <div className="mt-2">
                           <p className="font-display text-[12px] font-bold text-white leading-tight">
                             Ripara App AI
