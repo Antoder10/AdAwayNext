@@ -84,6 +84,7 @@ interface OverviewViewProps {
   initialTab?: OverviewSubTab;
   onToggleProtection: () => void;
   onChangeEngineMode: (mode: EngineMode) => void;
+  onTogglePiHoleAutoSync: () => void;
   onUpdateWifiAutomation: (patch: Partial<WifiAutomationSettings>) => void;
   onSimulatePacket: () => void;
   onClearLogs: () => void;
@@ -183,6 +184,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onRemoveTemporaryAllow,
   onToggleSource,
   onToggleAppBypass,
+  onTogglePiHoleAutoSync,
   onToggleUltraBatterySaver,
   onUpdateBatteryOptimization,
   onToggleSleepGuard,
@@ -562,16 +564,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
 
-            {/* Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) */}
-            <button
-              type="button"
+            {/* Tile 2: Pi-hole Casa (Switch ON/OFF esplicito + Opzioni LAN) */}
+            <div
               data-testid="tile-pihole-casa"
               onClick={() => {
                 setShowPauseSelector(false);
                 setShowPiHoleQuick((prev) => !prev);
               }}
               className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] text-left transition-colors cursor-pointer border ${
-                config.wifiAutomation.simulatedNetwork === 'home_wifi' || config.piHoleSync.enabled
+                config.piHoleSync.enabled
                   ? 'bg-[#C7DDFE] border-[#DBEAFE] text-[#0B1528] hover:bg-[#D5E6FE]'
                   : 'bg-[#142646] border-[#1E3764] text-[#F1F5F9] hover:bg-[#192F57]'
               }`}
@@ -579,7 +580,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div className="flex items-start justify-between gap-3 w-full">
                 <span
                   className={`w-10 h-10 rounded-2xl inline-flex items-center justify-center ${
-                    config.wifiAutomation.simulatedNetwork === 'home_wifi' ||
                     config.piHoleSync.enabled
                       ? 'bg-[#0B1528]/12 text-[#1D4ED8]'
                       : 'bg-[#1E3764] text-[#93C5FD]'
@@ -587,34 +587,46 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 >
                   <Wifi className="w-5 h-5" aria-hidden="true" />
                 </span>
-                <span
-                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
-                    config.wifiAutomation.simulatedNetwork === 'home_wifi'
-                      ? 'bg-[#0B1528] text-[#C7DDFE]'
-                      : 'bg-[#0B1528]/12 text-[#0B1528]'
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.piHoleSync.enabled}
+                  aria-label="Attiva o disattiva modalità Pi-hole Casa"
+                  data-testid="switch-pihole-casa"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePiHoleAutoSync();
+                  }}
+                  className={`relative w-12 h-7 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                    config.piHoleSync.enabled ? 'bg-[#1D63ED]' : 'bg-[#0B1528]'
                   }`}
                 >
-                  {config.wifiAutomation.simulatedNetwork === 'home_wifi' ? 'In casa' : 'Opzioni LAN'}
-                </span>
+                  <span
+                    className={`block w-5 h-5 rounded-full transition-transform ${
+                      config.piHoleSync.enabled
+                        ? 'translate-x-5 bg-white'
+                        : 'translate-x-0 bg-[#93B4E2]'
+                    }`}
+                  />
+                </button>
               </div>
               <div className="mt-4">
                 <p className="text-base font-semibold tracking-tight">Pi-hole Casa</p>
                 <p
                   className={`mt-0.5 text-xs ${
-                    config.wifiAutomation.simulatedNetwork === 'home_wifi' ||
-                    config.piHoleSync.enabled
-                      ? 'text-[#1E3A5F]'
-                      : 'text-[#93B4E2]'
+                    config.piHoleSync.enabled ? 'text-[#1E3A5F]' : 'text-[#93B4E2]'
                   }`}
                 >
-                  {wifiState.isPausedByHomeWifi
-                    ? 'Wi-Fi casa · Tocca per opzioni LAN'
-                    : 'Sync & Wi-Fi casa · Tocca per gestire'}
+                  {config.piHoleSync.enabled
+                    ? wifiState.isPausedByHomeWifi
+                      ? 'Attivo · Wi-Fi casa · Opzioni LAN ›'
+                      : 'Attivo · Auto-sync · Opzioni LAN ›'
+                    : 'Spento · Tocca switch · Opzioni LAN ›'}
                 </p>
               </div>
-            </button>
+            </div>
 
-            {/* Tile 3: Pausa protezione (Warm Amber Icon Tile) */}
+            {/* Tile 3: Pausa protezione — cambia completamente colore (ambra pieno) quando in pausa */}
             <button
               type="button"
               data-testid="tile-pausa-5m"
@@ -622,27 +634,51 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 setShowPiHoleQuick(false);
                 setShowPauseSelector((prev) => !prev);
               }}
-              className={`rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer ${
-                showPauseSelector ? 'border-[#F59E0B]' : 'border-[#1E3764]'
+              className={`rounded-[24px] p-5 border text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer ${
+                activeTempAllows.length > 0
+                  ? 'bg-[#F59E0B] hover:bg-[#FBBF24] border-[#FCD34D] text-[#0B1528]'
+                  : showPauseSelector
+                    ? 'bg-[#142646] hover:bg-[#192F57] border-[#F59E0B] text-[#F1F5F9]'
+                    : 'bg-[#142646] hover:bg-[#192F57] border-[#1E3764] text-[#F1F5F9]'
               }`}
             >
               <div className="flex items-start justify-between gap-3 w-full">
-                <span className="w-10 h-10 rounded-2xl bg-[#F59E0B]/15 text-[#F59E0B] inline-flex items-center justify-center">
+                <span
+                  className={`w-10 h-10 rounded-2xl inline-flex items-center justify-center ${
+                    activeTempAllows.length > 0
+                      ? 'bg-[#0B1528]/15 text-[#0B1528]'
+                      : 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                  }`}
+                >
                   <Pause className="w-5 h-5" aria-hidden="true" />
                 </span>
-                <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#F59E0B]/20 text-[#FCD34D]">
+                <span
+                  className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full ${
+                    activeTempAllows.length > 0
+                      ? 'bg-[#0B1528] text-[#FCD34D]'
+                      : 'bg-[#F59E0B]/20 text-[#FCD34D]'
+                  }`}
+                >
                   {activeTempAllows.length > 0
-                    ? formatRemainingDuration(activeTempAllows[0].expiresAtMs - nowMs)
+                    ? formatRemainingDuration(activeTempAllows[0].expiresAtMs, nowMs)
                     : 'Timer'}
                 </span>
               </div>
               <div className="mt-4">
-                <p className="text-base font-semibold tracking-tight text-[#F1F5F9]">
-                  Pausa protezione
+                <p
+                  className={`text-base font-semibold tracking-tight ${
+                    activeTempAllows.length > 0 ? 'text-[#0B1528]' : 'text-[#F1F5F9]'
+                  }`}
+                >
+                  {activeTempAllows.length > 0 ? 'In pausa' : 'Pausa protezione'}
                 </p>
-                <p className="mt-0.5 text-xs text-[#93B4E2]">
+                <p
+                  className={`mt-0.5 text-xs ${
+                    activeTempAllows.length > 0 ? 'text-[#142646]' : 'text-[#93B4E2]'
+                  }`}
+                >
                   {activeTempAllows.length > 0
-                    ? `${activeTempAllows.length} sblocco temporaneo attivo · Gestisci`
+                    ? `${activeTempAllows.length} sblocco temporaneo attivo · Tocca per gestire`
                     : 'Scegli durata (5m · 15m · 30m · 1h)'}
                 </p>
               </div>

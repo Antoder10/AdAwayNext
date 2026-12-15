@@ -2459,6 +2459,9 @@ export default function App() {
               onRemoveTemporaryAllow={handleRemoveTemporaryAllow}
               onToggleSource={handleToggleSource}
               onToggleAppBypass={handleToggleAppBypass}
+              onTogglePiHoleAutoSync={() =>
+                handleUpdatePiHoleSync({ enabled: !config.piHoleSync.enabled })
+              }
               onUpdateWifiAutomation={handleUpdateWifiAutomation}
               onToggleUltraBatterySaver={handleToggleUltraBatterySaver}
               onUpdateBatteryOptimization={handleUpdateBatteryOptimization}

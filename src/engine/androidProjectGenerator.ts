@@ -9976,13 +9976,15 @@ class MainActivity : ComponentActivity() {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val appVer = "v\${BuildConfig.VERSION_NAME}"
+                                    val homeWifiName = liveState.homeWifiLabel ?: "Casa"
                                     Text(
                                         text = when {
-                                            !liveState.active -> "Scudo spento · API \${deviceStatus.apiLevel}"
+                                            !liveState.active -> "Scudo spento · \$appVer"
                                             liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause ->
-                                                "Pi-hole LAN attivo · \${liveState.homeWifiLabel ?: "Casa"}"
+                                                "Pi-hole LAN attivo · \$homeWifiName"
                                             snoozeRemainingSec > 0L -> "In pausa · \${formatCountdown(snoozeRemainingSec)}"
-                                            else -> "Scudo attivo · \${deviceStatus.manufacturer} \${deviceStatus.model}"
+                                            else -> "Scudo attivo · \$appVer"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (liveState.active && snoozeRemainingSec == 0L) SapphireSuccessText else SapphireMuted,
@@ -10297,7 +10299,7 @@ class MainActivity : ComponentActivity() {
                                                                     style = MaterialTheme.typography.bodySmall,
                                                                     fontWeight = FontWeight.Medium,
                                                                     color = SapphireOnSurface,
-                                                                    maxLines = 1,
+                                                                    maxLines = 2,
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
@@ -11905,7 +11907,7 @@ class MainActivity : ComponentActivity() {
                                                             style = MaterialTheme.typography.bodySmall,
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = SapphireOnSurface,
-                                                            maxLines = 1,
+                                                            maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                         Text(
@@ -12007,7 +12009,7 @@ class MainActivity : ComponentActivity() {
                                                                     style = MaterialTheme.typography.bodyMedium,
                                                                     fontWeight = FontWeight.Medium,
                                                                     color = SapphireOnSurface,
-                                                                    maxLines = 1,
+                                                                    maxLines = 2,
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
@@ -13076,12 +13078,13 @@ class MainActivity : ComponentActivity() {
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Column(modifier = Modifier.weight(1f)) {
+                                                            val actionTag = if (item.action == "allow") "+ Consenti" else "+ Blocca"
                                                             Text(
-                                                                text = "\${if (item.action == "allow") "+ Consenti" else "+ Blocca"} · \${item.domain}",
+                                                                text = "\$actionTag · \${item.domain}",
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 fontWeight = FontWeight.Medium,
                                                                 color = if (item.action == "allow") SapphireSuccessText else SapphireCoralAction,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                             Text(
@@ -14613,35 +14616,67 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
+                                        val piHoleCasaActive = piHoleConfig.enabled || wifiAutoConfig.enabled
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = SapphireContainerHigh,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(
-                                                    text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
-                                                        "Stato: Connesso al Wi-Fi Casa (Pi-hole LAN attivo)"
-                                                    } else if (liveState.pausedByHomeWifi) {
-                                                        "Stato: Wi-Fi Casa · Scudo locale forzato"
-                                                    } else {
-                                                        "Stato: Fuori casa / 5G · Scudo locale attivo"
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (piHoleCasaActive) {
+                                                            "Modalità Pi-hole Casa: Attiva"
+                                                        } else {
+                                                            "Modalità Pi-hole Casa: Spenta"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = SapphireOnSurface
+                                                    )
+                                                    val serverLabel = piHoleConfig.baseUrl.ifBlank { "Non configurato" }
+                                                    Text(
+                                                        text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
+                                                            "Wi-Fi Casa rilevato · \$serverLabel"
+                                                        } else {
+                                                            "Server: \$serverLabel"
+                                                        },
+                                                        fontSize = 11.sp,
+                                                        color = SapphirePillActive,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = piHoleCasaActive,
+                                                    onCheckedChange = { nextOn ->
+                                                        val updatedPiHole = piHoleConfig.copy(enabled = nextOn)
+                                                        piHoleConfig = updatedPiHole
+                                                        PiHoleSyncManager.saveConfig(this@MainActivity, updatedPiHole)
+                                                        PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updatedPiHole)
+                                                        val updatedWifi = wifiAutoConfig.copy(enabled = nextOn)
+                                                        wifiAutoConfig = updatedWifi
+                                                        WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
+                                                        if (liveState.pausedByHomeWifi) {
+                                                            ProtectionStateStore.setOverrideHomeWifiPause(!nextOn)
+                                                        }
                                                     },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SapphireOnSurface
-                                                )
-                                                val serverLabel = piHoleConfig.baseUrl.ifBlank { "Non configurato" }
-                                                val syncLabel = if (piHoleConfig.enabled) "ON" else "OFF"
-                                                Text(
-                                                    text = "Server: \$serverLabel · Auto-Sync \$syncLabel",
-                                                    fontSize = 11.sp,
-                                                    color = SapphirePillActive,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color.White,
+                                                        checkedTrackColor = SapphirePrimary,
+                                                        uncheckedThumbColor = SapphireMuted,
+                                                        uncheckedTrackColor = SapphireContainer,
+                                                        uncheckedBorderColor = SapphireBorder
+                                                    )
                                                 )
                                             }
                                         }
@@ -14926,7 +14961,7 @@ class MainActivity : ComponentActivity() {
                                                                     style = MaterialTheme.typography.bodyMedium,
                                                                     fontWeight = FontWeight.Medium,
                                                                     color = SapphireOnSurface,
-                                                                    maxLines = 1,
+                                                                    maxLines = 2,
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
@@ -15139,7 +15174,7 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Tile 1: VPN Locale (Vibrant Cobalt)
+                // Tile 1: VPN Locale (Vibrant Cobalt Switch Tile)
                 Surface(
                     onClick = { toggleProtection(liveState.active) },
                     shape = RoundedCornerShape(24.dp),
@@ -15156,17 +15191,30 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_shield_status),
-                                contentDescription = "VPN Locale",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = if (liveState.active) "ON" else "OFF",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (liveState.active) Color.White else SapphireMuted
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (liveState.active) Color.White.copy(alpha = 0.18f) else SapphireContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_shield_status),
+                                    contentDescription = "VPN Locale",
+                                    tint = if (liveState.active) Color.White else SapphirePillActive,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Switch(
+                                checked = liveState.active,
+                                onCheckedChange = { toggleProtection(liveState.active) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = SapphireCanvas.copy(alpha = 0.45f),
+                                    uncheckedThumbColor = SapphireMuted,
+                                    uncheckedTrackColor = SapphireNavBar,
+                                    uncheckedBorderColor = SapphireBorder
+                                )
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -15179,7 +15227,7 @@ class MainActivity : ComponentActivity() {
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (liveState.active) "API 36 · DoH attivo" else "Tocca per attivare",
+                                text = if (liveState.active) "Attiva · API 36 DoH" else "Spenta · Tocca switch",
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
                                 color = if (liveState.active) SapphirePillActive else SapphireMuted,
@@ -15190,11 +15238,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) — apre pannello rapido Pi-hole & Wi-Fi Casa
+                // Tile 2: Pi-hole Casa (Switch ON/OFF esplicito + tap card per Opzioni LAN)
+                val isPiHoleCasaOn = piHoleConfig.enabled || wifiAutoConfig.enabled
+                val isOnHomeWifiNow = liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause
                 Surface(
                     onClick = { showPiHoleQuickDialog = true },
                     shape = RoundedCornerShape(24.dp),
-                    color = SapphirePillActive,
+                    color = if (isPiHoleCasaOn) SapphirePillActive else SapphireContainer,
+                    border = BorderStroke(1.dp, if (isPiHoleCasaOn) SapphirePillActive else SapphireBorder),
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(
@@ -15206,21 +15257,41 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_nav_lists),
-                                contentDescription = "Pi-hole Casa",
-                                tint = SapphireCobaltTile,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = when {
-                                    liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause -> "IN CASA"
-                                    piHoleConfig.enabled -> "SYNC ON"
-                                    else -> "OPZIONI"
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isPiHoleCasaOn) SapphireCobaltTile.copy(alpha = 0.16f) else SapphireContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_nav_lists),
+                                    contentDescription = "Pi-hole Casa",
+                                    tint = if (isPiHoleCasaOn) SapphireCobaltTile else SapphirePillActive,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Switch(
+                                checked = isPiHoleCasaOn,
+                                onCheckedChange = { nextOn ->
+                                    val updatedPiHole = piHoleConfig.copy(enabled = nextOn)
+                                    piHoleConfig = updatedPiHole
+                                    PiHoleSyncManager.saveConfig(this@MainActivity, updatedPiHole)
+                                    PiHoleSyncWorker.scheduleOrCancel(this@MainActivity, updatedPiHole)
+                                    val updatedWifi = wifiAutoConfig.copy(enabled = nextOn)
+                                    wifiAutoConfig = updatedWifi
+                                    WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
+                                    if (liveState.pausedByHomeWifi) {
+                                        ProtectionStateStore.setOverrideHomeWifiPause(!nextOn)
+                                    }
                                 },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SapphireCanvas
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = SapphireCobaltTile,
+                                    uncheckedThumbColor = SapphireMuted,
+                                    uncheckedTrackColor = SapphireNavBar,
+                                    uncheckedBorderColor = SapphireBorder
+                                )
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -15228,19 +15299,19 @@ class MainActivity : ComponentActivity() {
                                 text = "Pi-hole Casa",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = SapphireCanvas,
+                                color = if (isPiHoleCasaOn) SapphireCanvas else SapphireOnSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
-                                    "Wi-Fi casa · Opzioni"
-                                } else {
-                                    "Gestisci sync & LAN"
+                                text = when {
+                                    isOnHomeWifiNow -> "Attivo · Wi-Fi casa"
+                                    isPiHoleCasaOn -> "Attivo · Opzioni ›"
+                                    else -> "Spento · Opzioni ›"
                                 },
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
-                                color = SapphireContainer,
+                                color = if (isPiHoleCasaOn) SapphireContainer else SapphireMuted,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -15253,38 +15324,59 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Tile 3: Pausa protezione — apre direttamente il selettore durata pausa
+                // Tile 3: Pausa protezione — cambia completamente colore (ambra pieno) quando in pausa
+                val isPaused = snoozeRemainingSec > 0L
                 Surface(
                     onClick = { showCustomPauseDialog = true },
                     shape = RoundedCornerShape(24.dp),
-                    color = SapphireContainer,
-                    border = BorderStroke(1.dp, if (snoozeRemainingSec > 0L) SapphireAmber else SapphireBorder),
+                    color = if (isPaused) SapphireAmber else SapphireContainer,
+                    border = BorderStroke(1.dp, if (isPaused) SapphireAmber else SapphireBorder),
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = if (snoozeRemainingSec > 0L) formatCountdown(snoozeRemainingSec) else "TIMER",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SapphireAmber
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isPaused) SapphireCanvas.copy(alpha = 0.16f) else SapphireAmber.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = if (isPaused) formatCountdown(snoozeRemainingSec) else "TIMER",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPaused) SapphireCanvas else SapphireAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (isPaused) {
+                                Text(
+                                    text = "ATTIVA",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SapphireCanvas
+                                )
+                            }
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = if (snoozeRemainingSec > 0L) "In pausa" else "Pausa protezione",
+                                text = if (isPaused) "In pausa" else "Pausa protezione",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = SapphireOnSurface,
+                                color = if (isPaused) SapphireCanvas else SapphireOnSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (snoozeRemainingSec > 0L) "Tocca per riprendere" else "Scegli durata",
+                                text = if (isPaused) "Tocca per gestire" else "Scegli durata",
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
-                                color = SapphireMuted,
+                                color = if (isPaused) SapphireContainer else SapphireMuted,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )

@@ -761,16 +761,15 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         </div>
                       </div>
 
-                      {/* Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) */}
-                      <button
-                        type="button"
+                      {/* Tile 2: Pi-hole Casa (Switch ON/OFF esplicito + Opzioni LAN) */}
+                      <div
                         data-testid="phone-tile-pihole"
                         onClick={() => {
                           setPhonePauseSheetOpen(false);
                           setPhonePiHoleSheetOpen((prev) => !prev);
                         }}
                         className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] text-left transition-colors cursor-pointer ${
-                          wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                          config.piHoleSync.enabled
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'bg-[#142646] text-[#F1F5F9]'
                         } ${phonePiHoleSheetOpen ? 'ring-2 ring-[#3B82F6]' : ''}`}
@@ -778,22 +777,35 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         <div className="flex items-center justify-between gap-1">
                           <span
                             className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
-                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                              config.piHoleSync.enabled
                                 ? 'bg-[#93C5FD]/50 text-[#0B1528]'
                                 : 'bg-[#1E3764] text-[#93C5FD]'
                             }`}
                           >
                             <Router className="w-3.5 h-3.5" aria-hidden="true" />
                           </span>
-                          <span
-                            className={`text-[8px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
-                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
-                                ? 'bg-[#0B1528]/15 text-[#0B1528]'
-                                : 'bg-[#1E3764] text-[#93C5FD]'
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={config.piHoleSync.enabled}
+                            aria-label="Attiva o disattiva Pi-hole Casa su smartphone"
+                            data-testid="phone-switch-pihole"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTogglePiHoleAutoSync();
+                            }}
+                            className={`relative w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                              config.piHoleSync.enabled ? 'bg-[#1D63ED]' : 'bg-[#0E1B33]'
                             }`}
                           >
-                            {wifiState.isOnHomeWifi ? 'In casa' : 'Opzioni'}
-                          </span>
+                            <span
+                              className={`block w-4.5 h-4.5 rounded-full transition-transform ${
+                                config.piHoleSync.enabled
+                                  ? 'translate-x-4.5 bg-white'
+                                  : 'translate-x-0 bg-[#93B4E2]'
+                              }`}
+                            />
+                          </button>
                         </div>
                         <div className="mt-2">
                           <p className="font-display text-[12px] font-bold leading-tight">
@@ -801,19 +813,21 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </p>
                           <p
                             className={`text-[9.5px] mt-0.5 leading-snug break-words ${
-                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                              config.piHoleSync.enabled
                                 ? 'text-[#1E3A68]'
                                 : 'text-[#A3BBE0]'
                             }`}
                           >
-                            {wifiState.isOnHomeWifi
-                              ? 'Wi-Fi casa · Opzioni'
-                              : 'Gestisci sync & LAN'}
+                            {config.piHoleSync.enabled
+                              ? wifiState.isOnHomeWifi
+                                ? 'Attivo · Wi-Fi casa'
+                                : 'Attivo · Opzioni ›'
+                              : 'Spento · Opzioni ›'}
                           </p>
                         </div>
-                      </button>
+                      </div>
 
-                      {/* Tile 3: Pausa protezione — apre il selettore durata */}
+                      {/* Tile 3: Pausa protezione — cambia completamente colore quando in pausa */}
                       <button
                         type="button"
                         data-testid="phone-tile-pause5m"
@@ -822,26 +836,48 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           setPhonePauseSheetOpen((prev) => !prev);
                         }}
                         className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer ${
-                          pauseRemainingSec > 0 || phonePauseSheetOpen
-                            ? 'bg-[#1E3764] ring-1 ring-[#F59E0B]'
-                            : 'bg-[#142646] hover:bg-[#192F56]'
+                          pauseRemainingSec > 0
+                            ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#0B1528]'
+                            : phonePauseSheetOpen
+                              ? 'bg-[#1E3764] ring-1 ring-[#F59E0B] text-white'
+                              : 'bg-[#142646] hover:bg-[#192F56] text-white'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="w-7 h-7 rounded-full bg-[#F59E0B]/20 text-[#FBBF24] inline-flex items-center justify-center">
+                          <span
+                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
+                              pauseRemainingSec > 0
+                                ? 'bg-[#0B1528]/15 text-[#0B1528]'
+                                : 'bg-[#F59E0B]/20 text-[#FBBF24]'
+                            }`}
+                          >
                             <Pause className="w-3.5 h-3.5" aria-hidden="true" />
                           </span>
-                          <span className="text-[8.5px] font-mono font-bold text-[#FBBF24]">
+                          <span
+                            className={`text-[8.5px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
+                              pauseRemainingSec > 0
+                                ? 'bg-[#0B1528] text-[#FCD34D]'
+                                : 'text-[#FBBF24]'
+                            }`}
+                          >
                             {pauseRemainingSec > 0 ? formatCountdown(pauseRemainingSec) : 'TIMER'}
                           </span>
                         </div>
                         <div className="mt-2">
-                          <p className="font-display text-[12px] font-bold text-white leading-tight">
+                          <p
+                            className={`font-display text-[12px] font-bold leading-tight ${
+                              pauseRemainingSec > 0 ? 'text-[#0B1528]' : 'text-white'
+                            }`}
+                          >
                             {pauseRemainingSec > 0 ? 'In pausa' : 'Pausa protezione'}
                           </p>
-                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 leading-snug break-words">
+                          <p
+                            className={`text-[9.5px] mt-0.5 leading-snug break-words ${
+                              pauseRemainingSec > 0 ? 'text-[#142646]' : 'text-[#A3BBE0]'
+                            }`}
+                          >
                             {pauseRemainingSec > 0
-                              ? 'Tocca per riprendere'
+                              ? 'Tocca per gestire'
                               : 'Scegli durata'}
                           </p>
                         </div>

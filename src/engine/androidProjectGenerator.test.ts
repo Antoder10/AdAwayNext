@@ -776,6 +776,23 @@ test('MainActivity.kt Compose UI prevents single-line text clipping on quick til
     !tileBlock.includes('maxLines = 1'),
     'Style3QuickTileGrid must allow 2-line wrapping on all 2x2 quick tiles instead of maxLines = 1',
   );
+  const switchMatches = tileBlock.match(/Switch\(/g) ?? [];
+  assert.ok(
+    switchMatches.length >= 2,
+    'Style3QuickTileGrid must render explicit Compose Switch controls for both VPN Locale and Pi-hole Casa',
+  );
+  assert.ok(
+    tileBlock.includes('color = if (isPiHoleCasaOn) SapphirePillActive else SapphireContainer'),
+    'Pi-hole Casa tile must dynamically reflect ON/OFF state with SapphirePillActive vs SapphireContainer',
+  );
+  assert.ok(
+    tileBlock.includes('color = if (isPaused) SapphireAmber else SapphireContainer'),
+    'Pausa protezione tile must switch its full card background to SapphireAmber while paused',
+  );
+  assert.ok(
+    mainKt.content.includes('v${BuildConfig.VERSION_NAME}'),
+    'MainActivity.kt header must display BuildConfig.VERSION_NAME so users can confirm installed APK updates',
+  );
 
   const rowStart = mainKt.content.indexOf('private fun TonalInfoRow(');
   const rowEnd = mainKt.content.indexOf('if (onClick != null)', rowStart);
