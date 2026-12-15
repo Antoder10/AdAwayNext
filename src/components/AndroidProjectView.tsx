@@ -346,7 +346,7 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
                       }`}
                     >
                       <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                      <span className="font-mono truncate">{fileName}</span>
+                      <span className="font-mono break-all leading-snug">{fileName}</span>
                     </button>
                   );
                 })}
@@ -359,7 +359,7 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
         <div className="lg:col-span-8 bg-white dark:bg-[#142646] rounded-[26px] overflow-hidden">
           <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="min-w-0">
-              <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+              <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-all leading-snug">
                 {activeFile.path}
               </p>
               <p className="mt-0.5 text-xs text-[#4B6384] dark:text-[#A3BBE0]">

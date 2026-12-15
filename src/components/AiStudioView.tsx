@@ -653,7 +653,7 @@ export const AiStudioView: React.FC<AiStudioViewProps> = ({
                     onClick={() => setExplainResult(item)}
                     className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#EEF4FC] dark:hover:bg-[#142646] cursor-pointer"
                   >
-                    <span className="font-mono text-xs text-[#0F1C2E] dark:text-white truncate">
+                    <span className="font-mono text-xs text-[#0F1C2E] dark:text-white break-all leading-snug">
                       {item.domain}
                     </span>
                     <span className="text-[11px] font-semibold text-[#2563EB] dark:text-[#93C5FD] shrink-0">

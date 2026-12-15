@@ -177,9 +177,15 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   const [updatingLists, setUpdatingLists] = useState(false);
   const phoneProtectionSuite = useMemo(() => runDnsProtectionSuite(config), [config]);
 
-  // Interactive multi-duration pause timer state (Layout 01)
+  // Interactive multi-duration pause timer & quick sheets
   const [pauseMinutes, setPauseMinutes] = useState<number>(0);
   const [pauseRemainingSec, setPauseRemainingSec] = useState<number>(0);
+  const [phonePauseSheetOpen, setPhonePauseSheetOpen] = useState<boolean>(false);
+  const [phonePiHoleSheetOpen, setPhonePiHoleSheetOpen] = useState<boolean>(false);
+  const [phoneAiRepairResult, setPhoneAiRepairResult] = useState<{
+    domain: string;
+    reason: string;
+  } | null>(null);
   const [showCustomPause, setShowCustomPause] = useState<boolean>(false);
   const [customMinutesInput, setCustomMinutesInput] = useState<string>('45');
 
@@ -208,7 +214,25 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
     setActiveTab(nextTab);
   };
 
+  const runPhoneAiRepair = () => {
+    const blockedEntry = logs.find((entry) => entry.verdict === 'blocked');
+    const domain = blockedEntry?.domain ?? 'auth-3ds.nexi.it';
+    const appLabel = blockedEntry?.appName ?? 'App recente';
+    setPhoneAiRepairResult({
+      domain,
+      reason: `Host bloccato da ${appLabel} negli ultimi 15s · consigliato sblocco temporaneo 15m.`
+    });
+  };
+
   const handlePhoneSystemBack = () => {
+    if (phonePauseSheetOpen) {
+      setPhonePauseSheetOpen(false);
+      return;
+    }
+    if (phonePiHoleSheetOpen) {
+      setPhonePiHoleSheetOpen(false);
+      return;
+    }
     if (
       activeTab === 'lists' &&
       aiOrListsMode === 'lists' &&
@@ -429,7 +453,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
       {/* Compact Header & Live/Reference Switch */}
       <div className="w-full max-w-[282px] mb-3 space-y-2">
         <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+          <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-words leading-snug">
             OnePlus 15 · ColorOS 16
           </span>
           <span className="font-mono text-[10px] text-[#52698A] dark:text-[#8EB0DF] shrink-0">
@@ -517,7 +541,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
 
           {previewMode === 'mockup' ? (
             <div className="flex-1 flex flex-col bg-[#0B1528] overflow-hidden">
-              <div className="px-3 pb-1.5 text-[10px] font-mono text-[#A3BBE0] text-center truncate">
+              <div className="px-3 pb-1.5 text-[10px] font-mono text-[#A3BBE0] text-center break-all leading-snug">
                 {mockupLabel}
               </div>
               <div className="flex-1 overflow-hidden flex items-center justify-center px-1.5 pb-1">
@@ -620,7 +644,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           : 'Impostazioni'}
                   </span>
                   <span
-                    className={`text-[10px] font-medium block mt-0.5 truncate ${
+                    className={`text-[10px] font-medium block mt-0.5 break-words leading-snug ${
                       !config.protectionEnabled
                         ? 'text-[#FDA4AF]'
                         : pauseRemainingSec > 0
@@ -722,7 +746,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             {config.engineMode === 'vpn' ? 'VPN Locale' : `Proxy :${config.colorOs.proxyPort}`}
                           </p>
                           <p
-                            className={`text-[9.5px] mt-0.5 truncate ${
+                            className={`text-[9.5px] mt-0.5 leading-snug break-words ${
                               config.protectionEnabled && pauseRemainingSec === 0
                                 ? 'text-[#DCEAFE]'
                                 : 'text-[#A3BBE0]'
@@ -741,77 +765,96 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       <button
                         type="button"
                         data-testid="phone-tile-pihole"
-                        onClick={() =>
-                          onUpdateWifiAutomation({
-                            simulatedNetwork:
-                              config.wifiAutomation.simulatedNetwork === 'home_wifi'
-                                ? 'cellular_5g'
-                                : 'home_wifi',
-                            overrideForceShieldOnHomeWifi: false
-                          })
-                        }
+                        onClick={() => {
+                          setPhonePauseSheetOpen(false);
+                          setPhonePiHoleSheetOpen((prev) => !prev);
+                        }}
                         className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[106px] text-left transition-colors cursor-pointer ${
                           wifiState.isOnHomeWifi || config.piHoleSync.enabled
                             ? 'bg-[#C7DDFE] text-[#0B1528]'
                             : 'bg-[#142646] text-[#F1F5F9]'
-                        }`}
+                        } ${phonePiHoleSheetOpen ? 'ring-2 ring-[#3B82F6]' : ''}`}
                       >
-                        <span
-                          className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
-                            wifiState.isOnHomeWifi || config.piHoleSync.enabled
-                              ? 'bg-[#93C5FD]/50 text-[#0B1528]'
-                              : 'bg-[#1E3764] text-[#93C5FD]'
-                          }`}
-                        >
-                          <Router className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center ${
+                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                                ? 'bg-[#93C5FD]/50 text-[#0B1528]'
+                                : 'bg-[#1E3764] text-[#93C5FD]'
+                            }`}
+                          >
+                            <Router className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span
+                            className={`text-[8px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
+                              wifiState.isOnHomeWifi || config.piHoleSync.enabled
+                                ? 'bg-[#0B1528]/15 text-[#0B1528]'
+                                : 'bg-[#1E3764] text-[#93C5FD]'
+                            }`}
+                          >
+                            {wifiState.isOnHomeWifi ? 'In casa' : 'Opzioni'}
+                          </span>
+                        </div>
                         <div className="mt-2">
                           <p className="font-display text-[12px] font-bold leading-tight">
                             Pi-hole Casa
                           </p>
                           <p
-                            className={`text-[9.5px] mt-0.5 truncate ${
+                            className={`text-[9.5px] mt-0.5 leading-snug break-words ${
                               wifiState.isOnHomeWifi || config.piHoleSync.enabled
                                 ? 'text-[#1E3A68]'
                                 : 'text-[#A3BBE0]'
                             }`}
                           >
-                            {wifiState.isOnHomeWifi ? 'Connesso Wi-Fi' : 'Sync 2-vie pronto'}
+                            {wifiState.isOnHomeWifi
+                              ? 'Wi-Fi casa · Opzioni'
+                              : 'Gestisci sync & LAN'}
                           </p>
                         </div>
                       </button>
 
-                      {/* Tile 3: Pausa 5 min */}
+                      {/* Tile 3: Pausa protezione — apre il selettore durata */}
                       <button
                         type="button"
                         data-testid="phone-tile-pause5m"
-                        onClick={() => startPause(5)}
+                        onClick={() => {
+                          setPhonePiHoleSheetOpen(false);
+                          setPhonePauseSheetOpen((prev) => !prev);
+                        }}
                         className={`rounded-[22px] p-3 flex flex-col justify-between min-h-[102px] text-left transition-colors cursor-pointer ${
-                          pauseRemainingSec > 0
+                          pauseRemainingSec > 0 || phonePauseSheetOpen
                             ? 'bg-[#1E3764] ring-1 ring-[#F59E0B]'
                             : 'bg-[#142646] hover:bg-[#192F56]'
                         }`}
                       >
-                        <span className="w-7 h-7 rounded-full bg-[#F59E0B]/20 text-[#FBBF24] inline-flex items-center justify-center">
-                          <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="w-7 h-7 rounded-full bg-[#F59E0B]/20 text-[#FBBF24] inline-flex items-center justify-center">
+                            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="text-[8.5px] font-mono font-bold text-[#FBBF24]">
+                            {pauseRemainingSec > 0 ? formatCountdown(pauseRemainingSec) : 'TIMER'}
+                          </span>
+                        </div>
                         <div className="mt-2">
                           <p className="font-display text-[12px] font-bold text-white leading-tight">
-                            {pauseRemainingSec > 0 ? 'Riprendi ora' : 'Pausa 5 min'}
+                            {pauseRemainingSec > 0 ? 'In pausa' : 'Pausa protezione'}
                           </p>
-                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 truncate">
+                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 leading-snug break-words">
                             {pauseRemainingSec > 0
-                              ? `Restano ${formatCountdown(pauseRemainingSec)}`
-                              : 'Sblocca al volo'}
+                              ? 'Tocca per riprendere'
+                              : 'Scegli durata'}
                           </p>
                         </div>
                       </button>
 
-                      {/* Tile 4: Ripara App AI */}
+                      {/* Tile 4: Ripara App AI — apre AI Studio con diagnosi immediata */}
                       <button
                         type="button"
                         data-testid="phone-tile-ai-repair"
                         onClick={() => {
+                          setPhonePauseSheetOpen(false);
+                          setPhonePiHoleSheetOpen(false);
+                          runPhoneAiRepair();
                           setAiOrListsMode('ai');
                           navigatePhoneTab('lists');
                           onOpenSection('ai');
@@ -825,12 +868,212 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           <p className="font-display text-[12px] font-bold text-white leading-tight">
                             Ripara App AI
                           </p>
-                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 truncate">
-                            Analisi rapida
+                          <p className="text-[9.5px] text-[#A3BBE0] mt-0.5 leading-snug break-words">
+                            Diagnosi 1 tap
                           </p>
                         </div>
                       </button>
                     </div>
+
+                    {/* Selettore Pausa protezione (aperto dal tile Pausa protezione, zero duplicati!) */}
+                    {phonePauseSheetOpen && (
+                      <div
+                        data-testid="phone-pause-selector"
+                        className="rounded-[22px] bg-[#142646] border border-[#F59E0B]/40 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-display text-[12px] font-semibold text-white">
+                            Pausa protezione
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setPhonePauseSheetOpen(false)}
+                            className="text-[9.5px] text-[#A3BBE0] hover:text-white cursor-pointer"
+                          >
+                            Chiudi
+                          </button>
+                        </div>
+
+                        {!config.protectionEnabled ? (
+                          <div className="space-y-2">
+                            <p className="text-[9.5px] text-[#FDA4AF]">
+                              Attiva prima la VPN Locale per usare la pausa temporanea.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onToggleProtection();
+                                setPhonePauseSheetOpen(false);
+                              }}
+                              className="w-full py-1.5 rounded-full bg-[#2563EB] text-white text-[10px] font-semibold cursor-pointer"
+                            >
+                              Attiva VPN ora
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            {pauseRemainingSec > 0 && (
+                              <div className="space-y-1.5 rounded-[14px] bg-[#0E1B33] p-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[9.5px] font-semibold text-[#FCD34D]">
+                                    Ripresa tra {formatCountdown(pauseRemainingSec)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPauseMinutes(0);
+                                      setPauseRemainingSec(0);
+                                      setPhonePauseSheetOpen(false);
+                                    }}
+                                    className="px-2 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9px] font-bold cursor-pointer"
+                                  >
+                                    Riprendi ora
+                                  </button>
+                                </div>
+                                <div className="h-1.5 rounded-full bg-[#142646] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#F59E0B] transition-all"
+                                    style={{
+                                      width: `${Math.min(
+                                        100,
+                                        Math.round(
+                                          (pauseRemainingSec / Math.max(1, pauseMinutes * 60)) * 100
+                                        )
+                                      )}%`
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-5 gap-1">
+                              {pausePresets.map((preset) => {
+                                const active =
+                                  pauseRemainingSec > 0 && pauseMinutes === preset.mins;
+                                return (
+                                  <button
+                                    key={preset.mins}
+                                    type="button"
+                                    onClick={() => {
+                                      startPause(preset.mins);
+                                      setPhonePauseSheetOpen(false);
+                                    }}
+                                    className={`h-8 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                        : 'bg-[#0E1B33] border border-[#2D4B82] text-[#F1F5F9] hover:border-[#60A5FA]'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => setShowCustomPause((prev) => !prev)}
+                                className={`h-8 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  isCustomPauseActive || showCustomPause
+                                    ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                    : 'bg-[#0E1B33] border border-[#2D4B82] text-[#F1F5F9] hover:border-[#60A5FA]'
+                                }`}
+                              >
+                                {isCustomPauseActive ? `${pauseMinutes}m` : 'Altro'}
+                              </button>
+                            </div>
+
+                            {showCustomPause && (
+                              <div className="flex items-center gap-1.5 pt-0.5">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={1440}
+                                  value={customMinutesInput}
+                                  onChange={(e) => setCustomMinutesInput(e.target.value)}
+                                  aria-label="Minuti pausa personalizzata"
+                                  className="w-16 px-2 py-1 rounded-full bg-[#0E1B33] border border-[#2D4B82] text-[10.5px] font-mono text-white text-center focus:outline-none focus:border-[#3B82F6]"
+                                />
+                                <span className="text-[10px] text-[#A3BBE0]">min</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    startPause(Number(customMinutesInput) || 15);
+                                    setPhonePauseSheetOpen(false);
+                                  }}
+                                  className="ml-auto px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[10px] font-semibold cursor-pointer"
+                                >
+                                  Avvia
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Pannello rapido Pi-hole Casa & Wi-Fi LAN (spiega e gestisce in 1 tap) */}
+                    {phonePiHoleSheetOpen && (
+                      <div
+                        data-testid="phone-pihole-quick-panel"
+                        className="rounded-[22px] bg-[#142646] border border-[#93C5FD]/40 p-3.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-display text-[12px] font-semibold text-white">
+                            Pi-hole Casa &amp; Wi-Fi LAN
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setPhonePiHoleSheetOpen(false)}
+                            className="text-[9.5px] text-[#A3BBE0] hover:text-white cursor-pointer"
+                          >
+                            Chiudi
+                          </button>
+                        </div>
+                        <p className="text-[9.5px] text-[#A3BBE0] leading-relaxed">
+                          Sul Wi-Fi di casa mette in pausa lo scudo locale per usare il tuo Pi-hole LAN e sincronizza le regole.
+                        </p>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSyncFromPiHoleNow();
+                              setPhonePiHoleSheetOpen(false);
+                            }}
+                            className="w-full py-1.5 px-3 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[10px] font-semibold cursor-pointer"
+                          >
+                            Sincronizza regole da Pi-hole ora
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateWifiAutomation({
+                                simulatedNetwork:
+                                  config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                                    ? 'cellular_5g'
+                                    : 'home_wifi',
+                                overrideForceShieldOnHomeWifi: false
+                              })
+                            }
+                            className="w-full py-1.5 px-3 rounded-full bg-[#1E3764] hover:bg-[#27467C] text-[#C7DDFE] text-[10px] font-semibold cursor-pointer"
+                          >
+                            {wifiState.isOnHomeWifi
+                              ? 'Simula uscita su rete 5G'
+                              : 'Simula rientro su Wi-Fi Casa'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhonePiHoleSheetOpen(false);
+                              setSettingsSub('system');
+                              navigatePhoneTab('settings');
+                              onOpenSettingsTab('pihole');
+                            }}
+                            className="w-full py-1.5 px-3 rounded-full bg-[#0E1B33] border border-[#2D4B82] text-[#DCE8FA] text-[10px] font-semibold cursor-pointer"
+                          >
+                            Apri configurazione Pi-hole
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Weekly Rounded Capsule Bar Chart Card (Blocchi questa settimana) */}
                     <div
@@ -890,7 +1133,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
                             <Home className="w-3.5 h-3.5 text-[#C7DDFE] shrink-0" aria-hidden="true" />
-                            <span className="text-[9.5px] text-[#A3BBE0] truncate">
+                            <span className="text-[9.5px] text-[#A3BBE0] break-words leading-snug">
                               {wifiState.activeTrustedSsid} · Pi-hole LAN attivo
                             </span>
                           </div>
@@ -909,7 +1152,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       {wifiState.isOnHomeWifi &&
                         config.wifiAutomation.overrideForceShieldOnHomeWifi && (
                           <div className="rounded-[14px] bg-[#0E1B33] px-2.5 py-1.5 flex items-center justify-between gap-2">
-                            <span className="text-[9.5px] text-[#93C5FD] truncate">
+                            <span className="text-[9.5px] text-[#93C5FD] break-words leading-snug">
                               Override su {wifiState.activeTrustedSsid}
                             </span>
                             <button
@@ -930,10 +1173,10 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           className="rounded-[14px] bg-[#0E1B33] p-2.5 flex items-center justify-between gap-2 ring-1 ring-[#3B82F6]/40"
                         >
                           <div className="min-w-0">
-                            <p className="text-[9.5px] font-semibold text-[#6EE7B7] truncate">
+                            <p className="text-[9.5px] font-semibold text-[#6EE7B7] break-words leading-snug">
                               {vpnCoexistStatus.badgeText}
                             </p>
-                            <p className="text-[8.5px] text-[#A3BBE0] truncate">
+                            <p className="text-[8.5px] text-[#A3BBE0] break-words leading-snug">
                               {vpnCoexistStatus.effectiveModeLabel}
                             </p>
                           </div>
@@ -951,7 +1194,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         <button
                           type="button"
                           onClick={() => onChangeEngineMode('vpn')}
-                          className={`py-1.5 px-2 text-[10px] font-semibold rounded-full truncate cursor-pointer ${
+                          className={`py-1.5 px-2 text-[10px] font-semibold rounded-full cursor-pointer ${
                             config.engineMode === 'vpn'
                               ? 'bg-[#C7DDFE] text-[#0B1528]'
                               : 'text-[#CFE0F7] hover:text-white'
@@ -962,7 +1205,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         <button
                           type="button"
                           onClick={() => onChangeEngineMode('proxy')}
-                          className={`py-1.5 px-2 text-[10px] font-semibold rounded-full truncate cursor-pointer ${
+                          className={`py-1.5 px-2 text-[10px] font-semibold rounded-full cursor-pointer ${
                             config.engineMode === 'proxy'
                               ? 'bg-[#C7DDFE] text-[#0B1528]'
                               : 'text-[#CFE0F7] hover:text-white'
@@ -993,99 +1236,6 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         </p>
                         <p className="text-[9.5px] text-[#A3BBE0] mt-0.5">Consentiti</p>
                       </div>
-                    </div>
-
-                    {/* Pausa protezione — Timer multi-durata (Layout 01) */}
-                    <div className="rounded-[22px] bg-[#142646] p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-[13px] font-semibold text-white">
-                          Pausa protezione
-                        </h3>
-                        {pauseRemainingSec > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPauseMinutes(0);
-                              setPauseRemainingSec(0);
-                            }}
-                            className="px-2 py-0.5 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[9.5px] font-mono font-bold cursor-pointer"
-                          >
-                            Riprendi {formatCountdown(pauseRemainingSec)}
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-5 gap-1">
-                        {pausePresets.map((preset) => {
-                          const active = pauseRemainingSec > 0 && pauseMinutes === preset.mins;
-                          return (
-                            <button
-                              key={preset.mins}
-                              type="button"
-                              onClick={() => startPause(preset.mins)}
-                              className={`h-8 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
-                                  : 'bg-[#0E1B33] border border-[#2D4B82] text-[#F1F5F9] hover:border-[#60A5FA]'
-                              }`}
-                            >
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomPause((prev) => !prev)}
-                          className={`h-8 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
-                            isCustomPauseActive || showCustomPause
-                              ? 'bg-[#C7DDFE] text-[#0B1528]'
-                              : 'bg-[#0E1B33] border border-[#2D4B82] text-[#F1F5F9] hover:border-[#60A5FA]'
-                          }`}
-                        >
-                          {isCustomPauseActive ? `${pauseMinutes}m` : 'Altro'}
-                        </button>
-                      </div>
-
-                      {showCustomPause && (
-                        <div className="flex items-center gap-1.5 pt-0.5">
-                          <input
-                            type="number"
-                            min={1}
-                            max={1440}
-                            value={customMinutesInput}
-                            onChange={(e) => setCustomMinutesInput(e.target.value)}
-                            aria-label="Minuti pausa personalizzata"
-                            className="w-16 px-2 py-1 rounded-full bg-[#0E1B33] border border-[#2D4B82] text-[10.5px] font-mono text-white text-center focus:outline-none focus:border-[#3B82F6]"
-                          />
-                          <span className="text-[10px] text-[#A3BBE0]">min</span>
-                          <button
-                            type="button"
-                            onClick={() => startPause(Number(customMinutesInput) || 15)}
-                            className="ml-auto px-2.5 py-1 rounded-full bg-[#C7DDFE] text-[#0B1528] text-[10px] font-semibold cursor-pointer"
-                          >
-                            Avvia
-                          </button>
-                        </div>
-                      )}
-
-                      {pauseRemainingSec > 0 && (
-                        <div className="space-y-1">
-                          <div className="h-1.5 rounded-full bg-[#0E1B33] overflow-hidden">
-                            <div
-                              className="h-full bg-[#3B82F6] transition-all"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  Math.round((pauseRemainingSec / Math.max(1, pauseMinutes * 60)) * 100)
-                                )}%`
-                              }}
-                            />
-                          </div>
-                          <p className="text-[9.5px] text-[#A3BBE0]">
-                            Ripresa automatica tra {formatCountdown(pauseRemainingSec)}
-                          </p>
-                        </div>
-                      )}
                     </div>
 
                     {/* Organized 4-pill Hub: Scudi | Diagn. | Batteria | App */}
@@ -1293,10 +1443,10 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0">
-                                  <p className="text-[11px] font-semibold text-white truncate">
+                                  <p className="text-[11px] font-semibold text-white break-words leading-snug">
                                     Auto-Guarisci App
                                   </p>
-                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                  <p className="text-[9.5px] text-[#A3BBE0] break-words leading-snug">
                                     {config.selfHealing.activeSession
                                       ? `Attivo: ${config.selfHealing.activeSession.appName} (10m)`
                                       : `Pixel Email: ${config.emailClipboardGuardian.blockedPixelsCount} fermati`}
@@ -1386,11 +1536,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0">
-                                  <p className="text-[11px] font-semibold text-white truncate">
+                                  <p className="text-[11px] font-semibold text-white break-words leading-snug">
                                     Test Leak DNS &amp; IPv6
                                   </p>
                                   <p
-                                    className={`text-[9.5px] truncate ${
+                                    className={`text-[9.5px] break-words leading-snug ${
                                       leakTotal === 0 ? 'text-[#6EE7B7]' : 'text-[#FCD34D]'
                                     }`}
                                   >
@@ -1423,7 +1573,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   <p className="text-[11px] font-semibold text-white">
                                     Report 7g · {phoneWeekly.totalBlockedWeek.toLocaleString('it-IT')} tracker
                                   </p>
-                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                  <p className="text-[9.5px] text-[#A3BBE0] break-words leading-snug">
                                     {phoneWeekly.saved5gMegabytes.toFixed(0)} MB 5G · +{phoneWeekly.savedBatteryMinutes}m · {config.upstreamBenchmark.protocol.toUpperCase()}
                                   </p>
                                 </div>
@@ -1469,13 +1619,13 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0">
-                                  <p className="text-[11px] font-semibold text-white truncate">
+                                  <p className="text-[11px] font-semibold text-white break-words leading-snug">
                                     Burst Alert ·{' '}
                                     {topBurst
                                       ? `${topBurst.appName} ${topBurst.retriesPerMin}/m`
                                       : '0 loop attivi'}
                                   </p>
-                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                  <p className="text-[9.5px] text-[#A3BBE0] break-words leading-snug">
                                     {topBurst
                                       ? `Picco su ${topBurst.domain}`
                                       : `+${burstSummary.estimatedBatterySavedMinutesDay}m batteria salvati`}
@@ -1512,12 +1662,12 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                     aria-hidden="true"
                                   />
                                   <div className="min-w-0">
-                                    <p className="text-[10.5px] font-medium text-white truncate">
+                                    <p className="text-[10.5px] font-medium text-white break-words leading-snug">
                                       {config.colorOs.alwaysOnWatchdog
                                         ? 'Watchdog batteria attivo'
                                         : 'Watchdog disattivato'}
                                     </p>
-                                    <p className="text-[9px] text-[#A3BBE0] truncate">
+                                    <p className="text-[9px] text-[#A3BBE0] break-words leading-snug">
                                       Pi-hole {config.piHoleSync.enabled ? 'sincronizzato' : 'manuale'} · Auto-update attivo
                                     </p>
                                   </div>
@@ -1538,11 +1688,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0">
-                                  <p className="text-[11px] font-semibold text-white truncate">
+                                  <p className="text-[11px] font-semibold text-white break-words leading-snug">
                                     Sentinel 24h ·{' '}
                                     {firstObserving ? firstObserving.appName : 'Tutto blindato'}
                                   </p>
-                                  <p className="text-[9.5px] text-[#A3BBE0] truncate">
+                                  <p className="text-[9.5px] text-[#A3BBE0] break-words leading-snug">
                                     {firstObserving
                                       ? `${firstObserving.trackerDomains.length} tracker al 1° avvio`
                                       : `${sentinelApps.length} nuove app verificate`}
@@ -1590,11 +1740,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                           className="flex items-center justify-between gap-2 rounded-[12px] bg-[#0E1B33] px-2.5 py-1.5"
                                         >
                                           <div className="min-w-0">
-                                            <p className="text-[10px] font-semibold text-white truncate">
+                                            <p className="text-[10px] font-semibold text-white break-words leading-snug">
                                               {app.appName} ·{' '}
                                               <span className="text-[#FDA4AF]">Voto {app.grade}</span>
                                             </p>
-                                            <p className="text-[8.5px] text-[#A3BBE0] truncate">
+                                            <p className="text-[8.5px] text-[#A3BBE0] break-words leading-snug">
                                               {app.nightPings} ping notturni
                                             </p>
                                           </div>
@@ -1642,10 +1792,10 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                     aria-hidden="true"
                                   />
                                   <div className="min-w-0">
-                                    <p className="text-[11px] font-medium text-white truncate">
+                                    <p className="text-[11px] font-medium text-white break-words leading-snug">
                                       Split Tunnel · {bypassedCount} escluse
                                     </p>
-                                    <p className="text-[9px] text-[#A3BBE0] truncate">
+                                    <p className="text-[9px] text-[#A3BBE0] break-words leading-snug">
                                       OTA ColorOS, Android Auto e banking
                                     </p>
                                   </div>
@@ -1770,7 +1920,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 <span>Tutte le app</span>
                               </button>
                               <div>
-                                <p className="text-[11.5px] font-semibold text-white truncate">
+                                <p className="text-[11.5px] font-semibold text-white break-words leading-snug">
                                   {selectedPhoneNoisyApp.appName}
                                 </p>
                                 <p className="text-[9px] font-mono text-[#FDA4AF]">
@@ -1784,7 +1934,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                     key={d.domain}
                                     className="rounded-[12px] bg-[#0E1B33] px-2.5 py-1.5 flex items-center justify-between gap-1.5"
                                   >
-                                    <span className="text-[9px] font-mono text-white truncate">
+                                    <span className="text-[9px] font-mono text-white break-all leading-snug">
                                       {d.domain}
                                     </span>
                                     <button
@@ -1833,7 +1983,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   className="w-full text-left rounded-[12px] bg-[#0E1B33] hover:bg-[#1A2F57] px-2.5 py-2 space-y-1 cursor-pointer"
                                 >
                                   <div className="flex items-center justify-between gap-1.5">
-                                    <span className="text-[10px] font-medium text-white truncate">
+                                    <span className="text-[10px] font-medium text-white break-words leading-snug">
                                       {app.appName}
                                     </span>
                                     <span className="text-[9.5px] font-mono text-[#FDA4AF] shrink-0">
@@ -1929,7 +2079,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               {phoneStats.topTrackers.slice(0, 4).map((tracker) => (
                                 <div key={tracker.domain} className="space-y-1">
                                   <div className="flex items-center justify-between gap-1.5">
-                                    <span className="text-[9.5px] font-mono text-white truncate">
+                                    <span className="text-[9.5px] font-mono text-white break-all leading-snug">
                                       {tracker.domain}
                                     </span>
                                     <button
@@ -1969,7 +2119,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               return (
                                 <div key={rule.id} className="rounded-[12px] bg-[#0E1B33] p-2 space-y-1">
                                   <div className="flex items-center justify-between gap-1.5">
-                                    <span className="text-[9.5px] font-mono text-white truncate">
+                                    <span className="text-[9.5px] font-mono text-white break-all leading-snug">
                                       {rule.host}
                                     </span>
                                     <span className="text-[9px] font-mono tabular-nums text-[#93C5FD] shrink-0">
@@ -1998,7 +2148,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                         {phoneTempSheetDomain && (
                           <div className="rounded-[18px] bg-[#1E3764] p-3 space-y-1.5 border border-[#3B82F6]/60">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-[10px] font-semibold text-white truncate">
+                              <span className="text-[10px] font-semibold text-white break-words leading-snug">
                                 Gestisci {phoneTempSheetDomain}
                               </span>
                               <button
@@ -2098,11 +2248,11 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                   className="rounded-[18px] bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-2"
                                 >
                                   <div className="min-w-0">
-                                    <p className="text-[10.5px] font-medium text-white truncate">
+                                    <p className="text-[10.5px] font-medium text-white break-all leading-snug">
                                       {entry.domain}
                                     </p>
                                     <p
-                                      className={`text-[9.5px] font-mono truncate ${
+                                      className={`text-[9.5px] font-mono break-words leading-snug ${
                                         isBlocked
                                           ? 'text-[#FDA4AF]'
                                           : isTempAllowed
@@ -2211,12 +2361,51 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onOpenSection('ai')}
+                            onClick={() => {
+                              runPhoneAiRepair();
+                              onOpenSection('ai');
+                            }}
                             className="w-full py-2 px-3 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-[10.5px] font-bold cursor-pointer transition-colors"
                           >
                             Analizza e ripara con AI
                           </button>
                         </div>
+
+                        {phoneAiRepairResult && (
+                          <div
+                            data-testid="phone-ai-repair-result"
+                            className="rounded-[18px] bg-[#1E3764] border border-[#60A5FA]/40 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[9px] font-bold uppercase text-[#93C5FD]">
+                                Diagnosi 15s pronta
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setPhoneAiRepairResult(null)}
+                                className="text-[9px] text-[#A3BBE0] hover:text-white cursor-pointer"
+                              >
+                                Chiudi
+                              </button>
+                            </div>
+                            <p className="font-mono text-[10px] text-white break-all">
+                              {phoneAiRepairResult.domain}
+                            </p>
+                            <p className="text-[9px] text-[#C7DDFE] leading-relaxed">
+                              {phoneAiRepairResult.reason}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onAddTemporaryAllow(phoneAiRepairResult.domain, 15);
+                                setPhoneAiRepairResult(null);
+                              }}
+                              className="w-full py-1.5 px-3 rounded-full bg-[#C7DDFE] hover:bg-white text-[#0B1528] text-[10px] font-bold cursor-pointer"
+                            >
+                              Sblocca 15m: {phoneAiRepairResult.domain}
+                            </button>
+                          </div>
+                        )}
 
                         {/* 2x2 AI Studio Squircle Tool Grid */}
                         <div className="grid grid-cols-2 gap-2">
@@ -2340,7 +2529,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               key={rule.id}
                               className="rounded-[14px] bg-[#1E3764] px-2.5 py-2 flex items-center justify-between gap-2"
                             >
-                              <span className="text-[10px] font-mono text-[#FDA4AF] truncate">
+                              <span className="text-[10px] font-mono text-[#FDA4AF] break-all leading-snug">
                                 {rule.host}
                               </span>
                               <span className="text-[8.5px] font-mono text-[#A3BBE0]">BLOCK</span>
@@ -2358,7 +2547,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                       <>
                         <div className="rounded-[24px] bg-[#142646] p-4 space-y-3">
                           <div className="flex items-center justify-between gap-2">
-                            <h2 className="font-display text-[13px] font-semibold text-white truncate">
+                            <h2 className="font-display text-[13px] font-semibold text-white break-words leading-snug">
                               Aggiornamento Liste
                             </h2>
                             <span className="font-mono text-[10px] text-[#93C5FD] whitespace-nowrap shrink-0">
@@ -2393,13 +2582,13 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           className="rounded-[20px] bg-[#142646] p-3 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <p className="text-[10.5px] font-semibold text-white truncate">
+                            <p className="text-[10.5px] font-semibold text-white break-words leading-snug">
                               Ottimizzatore RAM ·{' '}
                               {config.listOptimization.compactedIndex
                                 ? `${listOptReport.ramAfterMb.toFixed(1).replace('.', ',')} MB`
                                 : `${listOptReport.ramBeforeMb.toFixed(1).replace('.', ',')} → ${listOptReport.ramAfterMb.toFixed(1).replace('.', ',')} MB`}
                             </p>
-                            <p className="text-[9px] text-[#A3BBE0] truncate">
+                            <p className="text-[9px] text-[#A3BBE0] break-words leading-snug">
                               {listOptReport.duplicatesRemoved.toLocaleString('it-IT')} duplicati ·{' '}
                               {listOptReport.conflicts.length} conflitti
                             </p>
@@ -2432,7 +2621,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               className="rounded-[16px] bg-[#1E3764] px-3 py-2 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
-                                <p className="text-[10.5px] font-medium text-white truncate">
+                                <p className="text-[10.5px] font-medium text-white break-words leading-snug">
                                   {src.label}
                                 </p>
                                 <p className="text-[9.5px] font-mono text-[#A3BBE0]">
@@ -2554,10 +2743,10 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             className="rounded-[16px] bg-[#1E3764] px-3 py-2 flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-[10.5px] font-medium text-white truncate">
+                              <p className="text-[10.5px] font-medium text-white break-words leading-snug">
                                 {app.appName}
                               </p>
-                              <p className="text-[9.5px] font-mono text-[#A3BBE0] truncate">
+                              <p className="text-[9.5px] font-mono text-[#A3BBE0] break-all leading-snug">
                                 {app.packageName}
                               </p>
                             </div>
@@ -2585,7 +2774,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
                                 aria-hidden="true"
                               />
-                              <h2 className="font-display text-[13px] font-semibold text-white truncate">
+                              <h2 className="font-display text-[13px] font-semibold text-white break-words leading-snug">
                                 Auto-Sync Pi-hole
                               </h2>
                             </div>
@@ -2606,7 +2795,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           </div>
 
                           <div className="rounded-[14px] bg-[#1E3764] px-3 py-2 text-[10px] space-y-0.5">
-                            <p className="font-mono text-white truncate">
+                            <p className="font-mono text-white break-all leading-snug">
                               {config.piHoleSync.baseUrl}
                             </p>
                             <p className="text-[#A3BBE0]">
@@ -2662,7 +2851,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           className="rounded-[24px] bg-[#142646] p-4 space-y-2.5"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <h3 className="font-display text-[12.5px] font-semibold text-white truncate">
+                            <h3 className="font-display text-[12.5px] font-semibold text-white break-words leading-snug">
                               Controllo Remoto Pi-hole
                             </h3>
                             <span
@@ -2731,7 +2920,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                 className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
                                 aria-hidden="true"
                               />
-                              <h3 className="font-display text-[12.5px] font-semibold text-white truncate">
+                              <h3 className="font-display text-[12.5px] font-semibold text-white break-words leading-snug">
                                 Wi-Fi di Casa (Pi-hole)
                               </h3>
                             </div>
@@ -2761,7 +2950,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                             onClick={() => setPhoneWifiPickerOpen((prev) => !prev)}
                             className="w-full py-2 px-3 rounded-full bg-[#1E3764] hover:bg-[#254378] text-[#C7DDFE] text-[10px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer"
                           >
-                            <span className="truncate">
+                            <span className="break-words leading-snug">
                               Reti Wi-Fi salvate ({config.wifiAutomation.trustedSsids.length})
                             </span>
                             <span className="text-[9.5px] text-[#93C5FD] shrink-0">
@@ -2792,7 +2981,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                       selected ? 'bg-[#234378] ring-1 ring-[#3B82F6]' : 'bg-[#0E1B33]'
                                     }`}
                                   >
-                                    <span className="text-[10px] font-mono text-white truncate">
+                                    <span className="text-[10px] font-mono text-white break-all leading-snug">
                                       {net.ssid}
                                     </span>
                                     <span
@@ -2926,7 +3115,7 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                                     <p className="text-[10.5px] font-semibold text-white">
                                       {dns.name}
                                     </p>
-                                    <p className="text-[9px] font-mono text-[#A3BBE0] truncate">
+                                    <p className="text-[9px] font-mono text-[#A3BBE0] break-all leading-snug">
                                       {dns.ipv4}
                                     </p>
                                   </div>

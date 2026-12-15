@@ -128,7 +128,7 @@ export const CrossAppBrokerShieldCard: React.FC<CrossAppBrokerShieldCardProps> =
               <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
                 App: <span className="text-[#0F1C2E] dark:text-[#DCE8F8]">{broker.connectedApps.join(', ')}</span>
               </p>
-              <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#93A9C8] truncate">
+              <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#93A9C8] break-all leading-snug">
                 {broker.domains.join(' · ')}
               </p>
             </div>

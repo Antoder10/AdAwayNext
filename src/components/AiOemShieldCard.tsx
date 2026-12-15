@@ -189,10 +189,10 @@ export const AiOemShieldCard: React.FC<AiOemShieldCardProps> = ({
                       {cat.label}
                     </h3>
                   </div>
-                  <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] truncate">
+                  <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                     {cat.vendors}
                   </p>
-                  <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#8CA8D4] truncate">
+                  <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#8CA8D4] break-all leading-snug">
                     {cat.domains.slice(0, 3).join(' · ')}
                   </p>
                 </div>

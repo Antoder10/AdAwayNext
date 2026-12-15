@@ -117,7 +117,7 @@ export const VideoPrerollShieldCard: React.FC<VideoPrerollShieldCardProps> = ({
               {summary.zeroBlackScreenCdnGuard ? 'CDN Protetti' : 'Spento'}
             </button>
           </div>
-          <p className="text-[11px] font-mono text-[#52698A] dark:text-[#A3BBE0] truncate">
+          <p className="text-[11px] font-mono text-[#52698A] dark:text-[#A3BBE0] break-all leading-snug">
             {summary.protectedCdnCount} CDN streaming salvaguardati
           </p>
         </div>

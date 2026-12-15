@@ -306,7 +306,7 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                         {idx + 1}. {entry.name}
                         {entry.recommended && (
                           <span className="ml-2 text-[11px] font-semibold text-[#047857] dark:text-[#6EE7B7]">
@@ -319,7 +319,7 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
                           </span>
                         )}
                       </p>
-                      <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#8CA8D4] truncate">
+                      <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#8CA8D4] break-all leading-snug">
                         {entry.endpoint}
                       </p>
                     </div>
@@ -413,7 +413,7 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
                 className="flex-1 px-3.5 py-2 rounded-xl bg-white dark:bg-[#142646] border border-[#C6D4E8] dark:border-[#243B61] text-xs font-mono text-[#0F1C2E] dark:text-white"
               />
               {customProfileEndpoint && (
-                <span className="font-mono text-[11px] text-[#047857] dark:text-[#6EE7B7] truncate">
+                <span className="font-mono text-[11px] text-[#047857] dark:text-[#6EE7B7] break-all leading-snug">
                   {customProfileEndpoint}
                 </span>
               )}
@@ -644,7 +644,7 @@ export const DoqAndPrivacyToolsView: React.FC<DoqAndPrivacyToolsViewProps> = ({
                 className="rounded-[14px] bg-white dark:bg-[#142646] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <p className="font-mono text-xs text-[#0F1C2E] dark:text-white truncate">
+                  <p className="font-mono text-xs text-[#0F1C2E] dark:text-white break-all leading-snug">
                     {item.firstPartyHost}{' '}
                     <span className="text-[#52698A] dark:text-[#8CA8D4]">→</span>{' '}
                     <span className="text-[#E11D48] dark:text-[#FDA4AF]">{item.cloakedTarget}</span>

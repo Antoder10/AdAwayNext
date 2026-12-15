@@ -106,7 +106,7 @@ export const ListOptimizerCard: React.FC<ListOptimizerCardProps> = ({
           {report.sourceOverlaps.map((src) => (
             <div key={src.id} className="space-y-1">
               <div className="flex items-center justify-between text-xs gap-2">
-                <span className="font-medium text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+                <span className="font-medium text-[#0F1C2E] dark:text-[#F1F5F9] break-words leading-snug">
                   {src.name}
                 </span>
                 <span className="text-[11px] font-mono text-[#52698A] dark:text-[#C7DDFE] shrink-0">

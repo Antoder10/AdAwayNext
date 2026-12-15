@@ -176,7 +176,7 @@ export const SelfHealingCard: React.FC<SelfHealingCardProps> = ({
                       className="flex items-center justify-between gap-2 rounded-[14px] bg-white dark:bg-[#142646] px-3 py-2"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-mono font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+                        <p className="text-xs font-mono font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-all leading-snug">
                           {exc.domain}
                         </p>
                         <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">

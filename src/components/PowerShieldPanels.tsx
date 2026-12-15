@@ -415,7 +415,7 @@ export const PowerShieldPanels: React.FC<PowerShieldPanelsProps> = ({
                   <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
                     {mod.description}
                   </p>
-                  <p className="text-[10.5px] font-mono text-[#64748B] dark:text-[#7E9CC8] truncate">
+                  <p className="text-[10.5px] font-mono text-[#64748B] dark:text-[#7E9CC8] break-words leading-snug">
                     {mod.domains.join(' · ')}
                   </p>
                 </div>

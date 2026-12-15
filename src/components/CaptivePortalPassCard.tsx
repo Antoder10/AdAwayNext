@@ -113,10 +113,10 @@ export const CaptivePortalPassCard: React.FC<CaptivePortalPassCardProps> = ({
                 <p className="text-xs font-semibold text-[#2563EB] dark:text-[#93C5FD]">
                   Pass-through Captive Portal attivo
                 </p>
-                <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white truncate">
+                <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                   {summary.activeNetworkName}
                 </p>
-                <p className="font-mono text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                <p className="font-mono text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-all leading-snug">
                   {summary.activePortalHost} · VPN locale resta attiva
                 </p>
               </div>
@@ -161,10 +161,10 @@ export const CaptivePortalPassCard: React.FC<CaptivePortalPassCardProps> = ({
                   </span>
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                  <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                     {preset.networkName}
                   </p>
-                  <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                  <p className="font-mono text-[10.5px] text-[#52698A] dark:text-[#A3BBE0] break-all leading-snug">
                     {preset.portalHost}
                   </p>
                 </div>

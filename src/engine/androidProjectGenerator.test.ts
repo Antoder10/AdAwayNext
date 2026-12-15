@@ -741,6 +741,61 @@ test('Wave 7 AI Shield Engine, Serve-Stale 4096-host LRU cache, Parallel DoH Rac
   assert.ok(mainKt?.content.includes('Parallelismo & Cache DNS (Serve-Stale 4.096)'));
 });
 
+test('MainActivity.kt Compose UI prevents single-line text clipping on quick tiles, 4-pill selectors, info rows, and side-by-side buttons', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(mainKt, 'MainActivity.kt must exist');
+
+  assert.ok(
+    mainKt.content.includes('import androidx.compose.foundation.layout.PaddingValues'),
+    'MainActivity.kt must import PaddingValues for compact side-by-side buttons',
+  );
+  assert.ok(
+    mainKt.content.includes('import androidx.compose.ui.text.style.TextAlign'),
+    'MainActivity.kt must import TextAlign for centered multi-line button/pill labels',
+  );
+
+  const pillStart = mainKt.content.indexOf('private fun <T> ExpressivePillSelector(');
+  const pillEnd = mainKt.content.indexOf('private fun sapphireTextFieldColors()', pillStart);
+  assert.ok(pillStart > 0 && pillEnd > pillStart, 'ExpressivePillSelector block must exist');
+  const pillBlock = mainKt.content.slice(pillStart, pillEnd);
+  assert.ok(
+    pillBlock.includes('options.size >= 4 -> 11.sp'),
+    'ExpressivePillSelector must scale down to 11.sp when 4 pills share the row',
+  );
+  assert.ok(
+    pillBlock.includes('options.size >= 4 -> 3.dp'),
+    'ExpressivePillSelector must tighten horizontal padding for 4-pill rows',
+  );
+
+  const tileStart = mainKt.content.indexOf('private fun Style3QuickTileGrid(');
+  const tileEnd = mainKt.content.indexOf('private fun AiStudioTabSection(', tileStart);
+  assert.ok(tileStart > 0 && tileEnd > tileStart, 'Style3QuickTileGrid block must exist');
+  const tileBlock = mainKt.content.slice(tileStart, tileEnd);
+  assert.ok(
+    !tileBlock.includes('maxLines = 1'),
+    'Style3QuickTileGrid must allow 2-line wrapping on all 2x2 quick tiles instead of maxLines = 1',
+  );
+
+  const rowStart = mainKt.content.indexOf('private fun TonalInfoRow(');
+  const rowEnd = mainKt.content.indexOf('if (onClick != null)', rowStart);
+  assert.ok(rowStart > 0 && rowEnd > rowStart, 'TonalInfoRow block must exist');
+  const rowBlock = mainKt.content.slice(rowStart, rowEnd);
+  assert.ok(
+    rowBlock.includes('maxLines = 2') && rowBlock.includes('maxLines = 3'),
+    'TonalInfoRow must permit multi-line titles (2) and subtitles (3)',
+  );
+
+  assert.ok(
+    mainKt.content.includes('contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)'),
+    'Side-by-side detail buttons must specify compact PaddingValues',
+  );
+  assert.ok(
+    mainKt.content.includes('contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)'),
+    'Side-by-side Pi-hole action buttons must specify compact PaddingValues',
+  );
+});
+
 
 
 

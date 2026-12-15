@@ -181,10 +181,10 @@ export const TrackerBurstAlertCard: React.FC<TrackerBurstAlertCardProps> = ({
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white truncate">
+                    <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                       {ev.appName}
                     </p>
-                    <p className="font-mono text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                    <p className="font-mono text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-all leading-snug">
                       {ev.domain}
                     </p>
                   </div>

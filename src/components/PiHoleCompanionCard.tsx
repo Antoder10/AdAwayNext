@@ -195,7 +195,7 @@ export const PiHoleCompanionCard: React.FC<PiHoleCompanionCardProps> = ({
               className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-2.5 bg-[#F9FBFF] dark:bg-[#0E1B33]/80"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white truncate">
+                <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white break-all leading-snug">
                   {entry.domain}
                 </p>
                 <div className="flex items-center gap-2 text-[11px] text-[#52698A] dark:text-[#8CA8D4]">

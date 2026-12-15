@@ -98,15 +98,15 @@ export const PiHoleGroupsSyncCard: React.FC<PiHoleGroupsSyncCardProps> = ({
                     : 'bg-[#F7FAFE] dark:bg-[#0E1B33] border-[#E4EDF9] dark:border-[#1E3764] text-[#4B6384] dark:text-[#A3BBE0] hover:border-[#93C5FD]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-words leading-snug">
                     {group.name}
                   </span>
                   <span className="font-mono text-[11px] tabular-nums text-[#2563EB] dark:text-[#93C5FD] shrink-0">
                     ID {group.id}
                   </span>
                 </div>
-                <p className="text-[11px] text-[#52698A] dark:text-[#8CA8D4] mt-1 line-clamp-2">
+                <p className="text-[11px] text-[#52698A] dark:text-[#8CA8D4] mt-1 leading-snug">
                   {group.description}
                 </p>
                 {group.protectedLan && (

@@ -210,7 +210,7 @@ export const AppPrivacyXrayCard: React.FC<AppPrivacyXrayCardProps> = ({
                     {app.trackersPerDay} tracker/g · {app.nightPings} ping notturni
                   </span>
                 </div>
-                <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                   {app.packageName} · {app.companies.join(', ')}
                 </p>
               </div>

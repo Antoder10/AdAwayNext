@@ -256,7 +256,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       · {src.listType === 'allow' ? 'Allowlist (Consentiti)' : src.category}
                     </span>
                   </div>
-                  <p className="font-mono text-xs text-[#3B5578] dark:text-[#8FB0DE] truncate">
+                  <p className="font-mono text-xs text-[#3B5578] dark:text-[#8FB0DE] break-all leading-snug">
                     {src.url}
                   </p>
                   <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] tabular-nums">
@@ -441,7 +441,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   className="px-4 py-3 rounded-[18px] bg-[#F0F5FC] dark:bg-[#1E3764] flex items-center justify-between gap-4"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+                    <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-all leading-snug">
                       {rule.host}
                     </p>
                     {rule.note && (

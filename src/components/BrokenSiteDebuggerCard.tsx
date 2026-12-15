@@ -140,14 +140,14 @@ export const BrokenSiteDebuggerCard: React.FC<BrokenSiteDebuggerCardProps> = ({
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] truncate">
+                  <span className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-[#F1F5F9] break-all leading-snug">
                     {item.domain}
                   </span>
                   <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${badgeClass}`}>
                     Probabilità {item.probabilityPercent}% · {item.category}
                   </span>
                 </div>
-                <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                   {item.appName} · {item.reason}
                 </p>
               </div>

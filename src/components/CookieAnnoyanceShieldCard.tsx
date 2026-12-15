@@ -122,7 +122,7 @@ export const CookieAnnoyanceShieldCard: React.FC<CookieAnnoyanceShieldCardProps>
               {summary.bankingSafeMode ? 'Protette' : 'Spenta'}
             </button>
           </div>
-          <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate font-mono">
+          <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-all leading-snug font-mono">
             {config.cookieAnnoyanceShield.protectedBankingHosts.slice(0, 3).join(' · ')}
           </p>
         </div>

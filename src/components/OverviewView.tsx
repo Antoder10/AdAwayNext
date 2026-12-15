@@ -249,6 +249,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [suiteRunTick, setSuiteRunTick] = useState<number>(0);
   const [suiteRunning, setSuiteRunning] = useState<boolean>(false);
   const [probeCategoryFilter, setProbeCategoryFilter] = useState<'all' | DnsProtectionCategoryId>('all');
+  const [showPauseSelector, setShowPauseSelector] = useState<boolean>(false);
+  const [showPiHoleQuick, setShowPiHoleQuick] = useState<boolean>(false);
   const trafficLogRef = useRef<HTMLElement | null>(null);
 
   const protectionSuite = useMemo(() => {
@@ -564,15 +566,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               data-testid="tile-pihole-casa"
-              onClick={() =>
-                onUpdateWifiAutomation({
-                  simulatedNetwork:
-                    config.wifiAutomation.simulatedNetwork === 'home_wifi'
-                      ? 'cellular_5g'
-                      : 'home_wifi',
-                  overrideForceShieldOnHomeWifi: false
-                })
-              }
+              onClick={() => {
+                setShowPauseSelector(false);
+                setShowPiHoleQuick((prev) => !prev);
+              }}
               className={`rounded-[24px] p-5 flex flex-col justify-between min-h-[146px] text-left transition-colors cursor-pointer border ${
                 config.wifiAutomation.simulatedNetwork === 'home_wifi' || config.piHoleSync.enabled
                   ? 'bg-[#C7DDFE] border-[#DBEAFE] text-[#0B1528] hover:bg-[#D5E6FE]'
@@ -597,7 +594,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       : 'bg-[#0B1528]/12 text-[#0B1528]'
                   }`}
                 >
-                  {config.wifiAutomation.simulatedNetwork === 'home_wifi' ? 'In casa' : '5G / Remoto'}
+                  {config.wifiAutomation.simulatedNetwork === 'home_wifi' ? 'In casa' : 'Opzioni LAN'}
                 </span>
               </div>
               <div className="mt-4">
@@ -611,42 +608,42 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   }`}
                 >
                   {wifiState.isPausedByHomeWifi
-                    ? `${wifiState.networkLabel} · Scudo in pausa LAN`
-                    : `${wifiState.networkLabel} · Sync ${config.piHoleSync.enabled ? 'attivo' : 'pronto'}`}
+                    ? 'Wi-Fi casa · Tocca per opzioni LAN'
+                    : 'Sync & Wi-Fi casa · Tocca per gestire'}
                 </p>
               </div>
             </button>
 
-            {/* Tile 3: Pausa 5 min (Warm Amber Icon Tile) */}
+            {/* Tile 3: Pausa protezione (Warm Amber Icon Tile) */}
             <button
               type="button"
               data-testid="tile-pausa-5m"
               onClick={() => {
-                const latestBlocked = logs.find((entry) => entry.verdict === 'blocked');
-                if (latestBlocked) {
-                  onAddTemporaryAllow(latestBlocked.domain, 5);
-                } else {
-                  onToggleProtection();
-                }
+                setShowPiHoleQuick(false);
+                setShowPauseSelector((prev) => !prev);
               }}
-              className="rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border border-[#1E3764] text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer"
+              className={`rounded-[24px] p-5 bg-[#142646] hover:bg-[#192F57] border text-left flex flex-col justify-between min-h-[146px] transition-colors cursor-pointer ${
+                showPauseSelector ? 'border-[#F59E0B]' : 'border-[#1E3764]'
+              }`}
             >
               <div className="flex items-start justify-between gap-3 w-full">
                 <span className="w-10 h-10 rounded-2xl bg-[#F59E0B]/15 text-[#F59E0B] inline-flex items-center justify-center">
                   <Pause className="w-5 h-5" aria-hidden="true" />
                 </span>
-                {activeTempAllows.length > 0 && (
-                  <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#F59E0B]/20 text-[#FCD34D]">
-                    {formatRemainingDuration(activeTempAllows[0].expiresAtMs - nowMs)}
-                  </span>
-                )}
+                <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#F59E0B]/20 text-[#FCD34D]">
+                  {activeTempAllows.length > 0
+                    ? formatRemainingDuration(activeTempAllows[0].expiresAtMs - nowMs)
+                    : 'Timer'}
+                </span>
               </div>
               <div className="mt-4">
-                <p className="text-base font-semibold tracking-tight text-[#F1F5F9]">Pausa 5 min</p>
+                <p className="text-base font-semibold tracking-tight text-[#F1F5F9]">
+                  Pausa protezione
+                </p>
                 <p className="mt-0.5 text-xs text-[#93B4E2]">
                   {activeTempAllows.length > 0
-                    ? `${activeTempAllows.length} sblocco temporaneo attivo`
-                    : 'Sblocco lampo senza toccare le liste'}
+                    ? `${activeTempAllows.length} sblocco temporaneo attivo · Gestisci`
+                    : 'Scegli durata (5m · 15m · 30m · 1h)'}
                 </p>
               </div>
             </button>
@@ -675,6 +672,90 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </p>
               </div>
             </button>
+
+            {showPauseSelector && (
+              <div
+                data-testid="overview-pause-selector"
+                className="sm:col-span-2 rounded-[20px] bg-[#0E1B33] border border-[#F59E0B]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-white">Selettore Pausa protezione</p>
+                  <p className="text-[11px] text-[#93B4E2]">
+                    Sblocca temporaneamente l’ultimo dominio bloccato o sospendi lo scudo:
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([5, 15, 60, 240] as const).map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        const latestBlocked = logs.find((entry) => entry.verdict === 'blocked');
+                        if (latestBlocked) {
+                          onAddTemporaryAllow(latestBlocked.domain, mins);
+                        } else {
+                          onToggleProtection();
+                        }
+                        setShowPauseSelector(false);
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-[#142646] hover:bg-[#C7DDFE] hover:text-[#0B1528] border border-[#243E6B] text-xs font-semibold text-[#E2ECFA] transition-colors cursor-pointer"
+                    >
+                      {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setShowPauseSelector(false)}
+                    className="px-2.5 py-1.5 rounded-full text-xs text-[#93B4E2] hover:text-white cursor-pointer"
+                  >
+                    Chiudi
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showPiHoleQuick && (
+              <div
+                data-testid="overview-pihole-quick"
+                className="sm:col-span-2 rounded-[20px] bg-[#0E1B33] border border-[#93C5FD]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-white">Pi-hole Casa &amp; Wi-Fi LAN</p>
+                  <p className="text-[11px] text-[#93B4E2]">
+                    Sul Wi-Fi di casa NextShield passa il controllo al tuo Pi-hole LAN e sincronizza le regole.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateWifiAutomation({
+                        simulatedNetwork:
+                          config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                            ? 'cellular_5g'
+                            : 'home_wifi',
+                        overrideForceShieldOnHomeWifi: false
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[#1E3764] hover:bg-[#27467C] text-xs font-semibold text-[#C7DDFE] cursor-pointer"
+                  >
+                    {config.wifiAutomation.simulatedNetwork === 'home_wifi'
+                      ? 'Simula rete 5G'
+                      : 'Simula Wi-Fi Casa'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPiHoleQuick(false);
+                      onNavigateSection('settings-pihole');
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[#3B82F6] hover:bg-[#2563EB] text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Apri configurazione Pi-hole
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 5-Col Weekly Rounded Capsule Bar Chart Card (Blocchi questa settimana) */}
@@ -1104,7 +1185,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white truncate">
+                      <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white break-all leading-snug">
                         {index + 1}. {tracker.domain}
                       </p>
                       <p className="text-[10.5px] font-mono text-[#E11D48] dark:text-[#FDA4AF]">
@@ -1211,10 +1292,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                      <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                         {index + 1}. {app.appName}
                       </p>
-                      <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                      <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                         {app.category}
                         {app.bypassed ? ' · Split Tunnel attivo' : ''}
                       </p>
@@ -1252,10 +1333,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-white truncate">
+                    <h3 className="text-sm font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                       Dettaglio {selectedNoisyApp.appName}
                     </h3>
-                    <p className="text-[11px] font-mono text-[#52698A] dark:text-[#8CA8D4] truncate">
+                    <p className="text-[11px] font-mono text-[#52698A] dark:text-[#8CA8D4] break-all leading-snug">
                       {selectedNoisyApp.packageName} ·{' '}
                       {selectedNoisyApp.blockedCount.toLocaleString('it-IT')} bloccati (
                       {selectedNoisyApp.sharePercent}%)
@@ -1309,7 +1390,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       className="rounded-[12px] bg-white dark:bg-[#142646] px-3 py-2 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="font-mono text-xs text-[#0F1C2E] dark:text-white truncate">
+                        <p className="font-mono text-xs text-[#0F1C2E] dark:text-white break-all leading-snug">
                           {item.domain}
                         </p>
                         <p className="text-[10px] font-mono text-[#E11D48] dark:text-[#FDA4AF]">
@@ -1611,10 +1692,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   className="rounded-[14px] bg-white dark:bg-[#142646] px-3 py-2 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono text-[11.5px] font-medium text-[#0F1C2E] dark:text-white truncate">
+                    <p className="font-mono text-[11.5px] font-medium text-[#0F1C2E] dark:text-white break-all leading-snug">
                       {probe.domain}
                     </p>
-                    <p className="text-[10.5px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                    <p className="text-[10.5px] text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                       {probe.label} · {probe.blocked ? `Bloccato ${probe.latencyMs}ms` : 'Non bloccato'}
                     </p>
                   </div>
@@ -2160,10 +2241,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <Smartphone className="w-4 h-4 text-[#2563EB] dark:text-[#93C5FD] shrink-0" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="text-sm font-medium text-[#0F1C2E] dark:text-white truncate">
+                <p className="text-sm font-medium text-[#0F1C2E] dark:text-white break-words leading-snug">
                   {bypassedCount} app escluse dal tunnel
                 </p>
-                <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] truncate">
+                <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                   OTA ColorOS, Android Auto e app bancarie
                 </p>
               </div>
@@ -2181,10 +2262,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <BatteryCharging className="w-4 h-4 text-[#2563EB] dark:text-[#93C5FD] shrink-0" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="text-sm font-medium text-[#0F1C2E] dark:text-white truncate">
+                <p className="text-sm font-medium text-[#0F1C2E] dark:text-white break-words leading-snug">
                   Watchdog batteria e API 36 attivo
                 </p>
-                <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] truncate">
+                <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                   Dual-Stack IPv4/IPv6 + FGS specialUse
                 </p>
               </div>
@@ -2436,7 +2517,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                          <p className="font-mono text-xs font-semibold text-[#0F1C2E] dark:text-white break-all leading-snug">
                             {rule.host}
                           </p>
                           <p className="font-mono tabular-nums text-[11px] text-[#2563EB] dark:text-[#93C5FD]">

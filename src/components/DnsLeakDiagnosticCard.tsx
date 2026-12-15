@@ -342,10 +342,10 @@ export const DnsLeakDiagnosticCard: React.FC<DnsLeakDiagnosticCardProps> = ({
                 className="flex items-center justify-between gap-2 rounded-xl bg-[#F7FAFE] dark:bg-[#0E1B33] border border-[#E3ECF9] dark:border-[#1E3764] px-3.5 py-2.5"
               >
                 <div className="min-w-0">
-                  <p className="font-mono text-xs text-[#0F1C2E] dark:text-white truncate">
+                  <p className="font-mono text-xs text-[#0F1C2E] dark:text-white break-all leading-snug">
                     {probe.domain}
                   </p>
-                  <p className="text-[11px] text-[#52698A] dark:text-[#8CA8D4] truncate">
+                  <p className="text-[11px] text-[#52698A] dark:text-[#8CA8D4] break-words leading-snug mt-0.5">
                     {probe.category} · {probe.resolvedTo}
                   </p>
                 </div>

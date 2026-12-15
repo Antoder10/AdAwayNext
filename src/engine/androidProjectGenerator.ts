@@ -9327,6 +9327,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9388,6 +9389,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -9499,6 +9501,8 @@ class MainActivity : ComponentActivity() {
     private var quickRuleInput by mutableStateOf("")
     private var snoozeRemainingSec by mutableLongStateOf(0L)
     private var showCustomPauseDialog by mutableStateOf(false)
+    private var showPiHoleQuickDialog by mutableStateOf(false)
+    private var aiRepairAutoRunToken by mutableIntStateOf(0)
     private var customPauseInput by mutableStateOf("45")
     private var pauseHintMessage by mutableStateOf<String?>(null)
     private var dnsLogSearch by mutableStateOf("")
@@ -9639,7 +9643,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hasOpenDialog(): Boolean =
-        showCustomPauseDialog || tempAllowTargetDomain != null || showWifiPickerDialog
+        showCustomPauseDialog || showPiHoleQuickDialog || tempAllowTargetDomain != null || showWifiPickerDialog
 
     private fun hasDismissibleInternalState(): Boolean = when (selectedTab) {
         0 -> showProtectionProbeDetails || !pauseHintMessage.isNullOrBlank() || homeHubSection != "salute"
@@ -9982,23 +9986,37 @@ class MainActivity : ComponentActivity() {
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (liveState.active && snoozeRemainingSec == 0L) SapphireSuccessText else SapphireMuted,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Switch(
-                                checked = liveState.active,
-                                onCheckedChange = { toggleProtection(liveState.active) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = SapphireCobaltTile,
-                                    uncheckedThumbColor = SapphireMuted,
-                                    uncheckedTrackColor = SapphireContainerHigh,
-                                    uncheckedBorderColor = SapphireBorder
-                                )
-                            )
+                            Surface(
+                                onClick = {
+                                    if (selectedTab == 3) {
+                                        listsSection = "ai"
+                                        navigateToTab(2)
+                                    } else {
+                                        navigateToTab(3)
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = SapphireContainer,
+                                border = BorderStroke(1.dp, SapphireBorder),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (selectedTab == 3) R.drawable.ic_nav_lists else R.drawable.ic_nav_settings
+                                        ),
+                                        contentDescription = if (selectedTab == 3) "Apri AI Studio" else "Apri Impostazioni",
+                                        tint = SapphirePillActive,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
 
                         when (selectedTab) {
@@ -10047,7 +10065,7 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = SapphireOnSurface,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
 
@@ -10119,160 +10137,6 @@ class MainActivity : ComponentActivity() {
                                         label = "Consentiti",
                                         modifier = Modifier.weight(1f)
                                     )
-                                }
-
-                                // Card Pausa protezione — Timer multi-durata (5m / 15m / 30m / 1h / Altro)
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Pausa protezione",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = SapphireOnSurface
-                                            )
-                                            if (snoozeRemainingSec > 0L) {
-                                                Surface(
-                                                    onClick = {
-                                                        ProtectionStateStore.resumeNow()
-                                                        pauseHintMessage = null
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = SapphirePillActive
-                                                ) {
-                                                    Text(
-                                                        text = "Riprendi · \${formatCountdown(snoozeRemainingSec)}",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = SapphireCanvas,
-                                                        maxLines = 1,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        val presets = listOf(
-                                            5 to "5m",
-                                            15 to "15m",
-                                            30 to "30m",
-                                            60 to "1h"
-                                        )
-                                        val isCustomActive = snoozeRemainingSec > 0L &&
-                                            liveState.activePauseMinutes > 0 &&
-                                            presets.none { it.first == liveState.activePauseMinutes }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            presets.forEach { (minutes, label) ->
-                                                val isPresetActive = snoozeRemainingSec > 0L &&
-                                                    liveState.activePauseMinutes == minutes
-                                                Surface(
-                                                    onClick = {
-                                                        if (!liveState.active) {
-                                                            pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
-                                                        } else if (isPresetActive) {
-                                                            ProtectionStateStore.resumeNow()
-                                                            pauseHintMessage = null
-                                                        } else {
-                                                            ProtectionStateStore.pauseForMinutes(minutes)
-                                                            pauseHintMessage = null
-                                                        }
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isPresetActive) SapphirePillActive else SapphireNavBar,
-                                                    border = if (isPresetActive) null else BorderStroke(1.dp, SapphireBorder),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(40.dp)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            text = label,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
-                                                            color = if (isPresetActive) SapphireCanvas else SapphireOnSurface,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            Surface(
-                                                onClick = {
-                                                    if (!liveState.active) {
-                                                        pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
-                                                    } else {
-                                                        pauseHintMessage = null
-                                                        showCustomPauseDialog = true
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = if (isCustomActive) SapphirePillActive else SapphireNavBar,
-                                                border = if (isCustomActive) null else BorderStroke(1.dp, SapphireBorder),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(40.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = if (isCustomActive) "\${liveState.activePauseMinutes}m" else "Altro",
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (isCustomActive) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isCustomActive) SapphireCanvas else SapphireOnSurface,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        if (snoozeRemainingSec > 0L) {
-                                            val totalSec = (liveState.activePauseMinutes.coerceAtLeast(1) * 60L).toFloat()
-                                            val fraction = (snoozeRemainingSec.toFloat() / totalSec).coerceIn(0f, 1f)
-                                            LinearProgressIndicator(
-                                                progress = { fraction },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(RoundedCornerShape(999.dp)),
-                                                color = SapphirePrimary,
-                                                trackColor = SapphireNavBar
-                                            )
-                                            Text(
-                                                text = "Ripresa automatica tra \${formatCountdown(snoozeRemainingSec)} · la VPN resta attiva",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SapphireMuted
-                                            )
-                                        } else if (!pauseHintMessage.isNullOrBlank()) {
-                                            Text(
-                                                text = pauseHintMessage!!,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SapphireErrorText
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "Sospende temporaneamente il blocco senza scollegare la VPN.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SapphireMuted
-                                            )
-                                        }
-                                    }
                                 }
 
                                 ExpressivePillSelector(
@@ -10704,7 +10568,7 @@ class MainActivity : ComponentActivity() {
                                         text = "Pi-hole \${if (piHoleConfig.enabled) "sincronizzato" else "manuale"} · Coda push: \${pendingPiHoleRules.size} · Auto-update \${if (autoUpdateConfig.enabled) "attivo" else "spento"}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SapphireMuted,
-                                        maxLines = 1,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                     )
@@ -10854,7 +10718,7 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SapphireOnSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
@@ -11471,8 +11335,9 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 text = "\$logCacheHitPct% hit · 4.096 host",
                                                 fontSize = 11.sp,
+                                                lineHeight = 14.sp,
                                                 color = SapphireSuccessText,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -11497,14 +11362,15 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.titleLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = SapphireOnSurface,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "+18% batteria stimata",
                                                 fontSize = 11.sp,
+                                                lineHeight = 14.sp,
                                                 color = SapphirePillActive,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -11723,14 +11589,14 @@ class MainActivity : ComponentActivity() {
                                                                             style = MaterialTheme.typography.bodyMedium,
                                                                             fontWeight = FontWeight.SemiBold,
                                                                             color = SapphireOnSurface,
-                                                                            maxLines = 1,
+                                                                            maxLines = 2,
                                                                             overflow = TextOverflow.Ellipsis
                                                                         )
                                                                         Text(
                                                                             text = if (isBypassed) "\$pkg · Esclusa" else pkg,
                                                                             style = MaterialTheme.typography.labelSmall,
                                                                             color = if (isBypassed) SapphireSuccessText else SapphireMuted,
-                                                                            maxLines = 1,
+                                                                            maxLines = 2,
                                                                             overflow = TextOverflow.Ellipsis
                                                                         )
                                                                     }
@@ -11791,7 +11657,7 @@ class MainActivity : ComponentActivity() {
                                                                     text = dom,
                                                                     style = MaterialTheme.typography.bodySmall,
                                                                     color = SapphireOnSurface,
-                                                                    maxLines = 1,
+                                                                    maxLines = 2,
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
@@ -11828,13 +11694,19 @@ class MainActivity : ComponentActivity() {
                                                                 logSubTab = "live"
                                                             },
                                                             shape = RoundedCornerShape(999.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                             colors = ButtonDefaults.filledTonalButtonColors(
                                                                 containerColor = SapphireContainerHigh,
                                                                 contentColor = SapphirePillActive
                                                             ),
                                                             modifier = Modifier.weight(1f)
                                                         ) {
-                                                            Text("Filtra nel Registro", fontSize = 11.sp, maxLines = 1)
+                                                            Text(
+                                                                text = "Filtra Registro",
+                                                                fontSize = 11.sp,
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 2
+                                                            )
                                                         }
                                                         Button(
                                                             onClick = {
@@ -11844,6 +11716,7 @@ class MainActivity : ComponentActivity() {
                                                                 }
                                                             },
                                                             shape = RoundedCornerShape(999.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                             colors = ButtonDefaults.buttonColors(
                                                                 containerColor = if (selBypassed) SapphireContainerHigh else SapphirePrimary,
                                                                 contentColor = Color.White
@@ -11853,7 +11726,8 @@ class MainActivity : ComponentActivity() {
                                                             Text(
                                                                 text = if (selBypassed) "Riattiva filtro" else "Split Tunnel",
                                                                 fontSize = 11.sp,
-                                                                maxLines = 1
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 2
                                                             )
                                                         }
                                                     }
@@ -11909,7 +11783,7 @@ class MainActivity : ComponentActivity() {
                                                                         style = MaterialTheme.typography.bodyMedium,
                                                                         fontWeight = FontWeight.Medium,
                                                                         color = SapphireOnSurface,
-                                                                        maxLines = 1,
+                                                                        maxLines = 2,
                                                                         overflow = TextOverflow.Ellipsis
                                                                     )
                                                                     Text(
@@ -12260,16 +12134,17 @@ class MainActivity : ComponentActivity() {
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = FontWeight.Medium,
                                                         color = SapphireOnSurface,
-                                                        maxLines = 1,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     val appTag = entry.appName?.let { " · \$it" } ?: ""
+                                                    val statusLabel = if (entry.blocked) "Bloccato" else "Consentito"
                                                     Text(
-                                                        text = "\${entry.timeLabel}\$appTag · \${if (entry.blocked) "Bloccato" else "Consentito"}",
+                                                        text = "\${entry.timeLabel}\$appTag · \$statusLabel",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = if (entry.blocked) SapphireErrorText else SapphireSuccessText,
-                                                        maxLines = 1,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
@@ -12374,7 +12249,7 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "Scaricamento \${syncState.completedSources}/\${syncState.totalSources} (\${formatCompactNumber(syncState.loadedDomains)})...",
                                                     fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             } else {
@@ -12721,14 +12596,15 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Color.White,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "\${rulesSummary.bypassedPackages.size} app escluse",
                                                 fontSize = 11.sp,
+                                                lineHeight = 14.sp,
                                                 color = SapphirePillActive,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -12759,14 +12635,15 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SapphireOnSurface,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "\${formatCompactNumber(rulesSummary.blockedCount)} regole",
                                                 fontSize = 11.sp,
+                                                lineHeight = 14.sp,
                                                 color = SapphireMuted,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -12830,14 +12707,14 @@ class MainActivity : ComponentActivity() {
                                                                 style = MaterialTheme.typography.bodyMedium,
                                                                 fontWeight = FontWeight.Medium,
                                                                 color = SapphireOnSurface,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                             Text(
                                                                 text = pkg,
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = SapphireMuted,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
@@ -13398,6 +13275,7 @@ class MainActivity : ComponentActivity() {
                                                 FilledTonalButton(
                                                     onClick = { remotePauseMinutes = mins },
                                                     shape = RoundedCornerShape(12.dp),
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                                     colors = ButtonDefaults.filledTonalButtonColors(
                                                         containerColor = if (selected) SapphirePrimary else SapphireInputBg,
                                                         contentColor = if (selected) Color.White else SapphireMuted
@@ -13462,13 +13340,19 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                                 colors = ButtonDefaults.filledTonalButtonColors(
                                                     containerColor = SapphireContainerHigh,
                                                     contentColor = SapphireOnSurface
                                                 ),
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Aggiorna Gravity", fontSize = 12.sp, maxLines = 1)
+                                                Text(
+                                                    text = "Aggiorna Gravity",
+                                                    fontSize = 11.sp,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 2
+                                                )
                                             }
                                             FilledTonalButton(
                                                 enabled = !isRemoteActionRunning,
@@ -13482,13 +13366,19 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                                 colors = ButtonDefaults.filledTonalButtonColors(
                                                     containerColor = SapphireContainerHigh,
                                                     contentColor = SapphireOnSurface
                                                 ),
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Riavvia FTL DNS", fontSize = 12.sp, maxLines = 1)
+                                                Text(
+                                                    text = "Riavvia FTL DNS",
+                                                    fontSize = 11.sp,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 2
+                                                )
                                             }
                                         }
 
@@ -13554,13 +13444,20 @@ class MainActivity : ComponentActivity() {
                                                                 remoteActionOk = true
                                                             },
                                                             shape = RoundedCornerShape(12.dp),
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                                             colors = ButtonDefaults.filledTonalButtonColors(
                                                                 containerColor = if (isSelected) SapphirePrimary else SapphireContainerHigh,
                                                                 contentColor = SapphireOnSurface
                                                             ),
                                                             modifier = Modifier.weight(1f)
                                                         ) {
-                                                            Text(grp.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(
+                                                                text = grp.name,
+                                                                fontSize = 11.sp,
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -13926,7 +13823,7 @@ class MainActivity : ComponentActivity() {
                                                                 text = option.dohUrl.removePrefix("https://"),
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = if (isSelected) SapphirePillActive else SapphireMuted,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
@@ -13977,12 +13874,15 @@ class MainActivity : ComponentActivity() {
                                                 ) {
                                                     Text(
                                                         text = protoLabel,
-                                                        fontSize = 12.sp,
+                                                        fontSize = 11.sp,
                                                         fontWeight = FontWeight.SemiBold,
+                                                        textAlign = TextAlign.Center,
                                                         color = if (selectedProto) SapphireCanvas else SapphireOnSurface,
-                                                        maxLines = 1,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 6.dp, vertical = 10.dp)
                                                     )
                                                 }
                                             }
@@ -14493,6 +14393,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun MainDialogs() {
+        val liveState by ProtectionStateStore.state.collectAsStateWithLifecycle()
+        val coroutineScope = rememberCoroutineScope()
                         if (showCustomPauseDialog) {
                             AlertDialog(
                                 onDismissRequest = { showCustomPauseDialog = false },
@@ -14505,74 +14407,336 @@ class MainActivity : ComponentActivity() {
                                 textContentColor = SapphireMuted,
                                 title = {
                                     Text(
-                                        text = "Pausa personalizzata",
+                                        text = "Pausa protezione",
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 },
                                 text = {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(
-                                            text = "Scegli una durata rapida o inserisci i minuti (da 1 a 1440).",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            listOf(10 to "10m", 45 to "45m", 120 to "2h", 240 to "4h").forEach { (mins, lbl) ->
+                                        if (!liveState.active) {
+                                            Text(
+                                                text = "La VPN Locale è spenta. Attivala prima per usare la pausa temporanea.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireErrorText
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    showCustomPauseDialog = false
+                                                    toggleProtection(false)
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = SapphireCobaltTile,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Attiva VPN Locale ora", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        } else {
+                                            if (snoozeRemainingSec > 0L) {
+                                                val totalSec = (liveState.activePauseMinutes.coerceAtLeast(1) * 60L).toFloat()
+                                                val fraction = (snoozeRemainingSec.toFloat() / totalSec).coerceIn(0f, 1f)
                                                 Surface(
-                                                    onClick = { customPauseInput = mins.toString() },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (customPauseInput == mins.toString()) SapphirePillActive else SapphireNavBar,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(36.dp)
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = SapphireContainerHigh,
+                                                    modifier = Modifier.fillMaxWidth()
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
                                                         Text(
-                                                            text = lbl,
-                                                            fontSize = 12.sp,
+                                                            text = "Ripresa automatica tra \${formatCountdown(snoozeRemainingSec)}",
+                                                            style = MaterialTheme.typography.bodySmall,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            color = if (customPauseInput == mins.toString()) SapphireCanvas else SapphireOnSurface
+                                                            color = SapphireAmber
                                                         )
+                                                        LinearProgressIndicator(
+                                                            progress = { fraction },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(5.dp)
+                                                                .clip(RoundedCornerShape(999.dp)),
+                                                            color = SapphireAmber,
+                                                            trackColor = SapphireNavBar
+                                                        )
+                                                        Button(
+                                                            onClick = {
+                                                                ProtectionStateStore.resumeNow()
+                                                                pauseHintMessage = null
+                                                                showCustomPauseDialog = false
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = SapphirePillActive,
+                                                                contentColor = SapphireCanvas
+                                                            ),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Text("Riprendi protezione ora", fontWeight = FontWeight.Bold)
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = "Sospende temporaneamente il blocco senza scollegare la VPN. Scegli la durata:",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(5 to "5m", 15 to "15m", 30 to "30m", 60 to "1h").forEach { (mins, lbl) ->
+                                                    val isActive = snoozeRemainingSec > 0L && liveState.activePauseMinutes == mins
+                                                    Surface(
+                                                        onClick = {
+                                                            ProtectionStateStore.pauseForMinutes(mins)
+                                                            pauseHintMessage = null
+                                                            showCustomPauseDialog = false
+                                                        },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (isActive) SapphirePillActive else SapphireNavBar,
+                                                        border = if (isActive) null else BorderStroke(1.dp, SapphireBorder),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(40.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = lbl,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (isActive) SapphireCanvas else SapphireOnSurface
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(120 to "2h", 240 to "4h").forEach { (mins, lbl) ->
+                                                    Surface(
+                                                        onClick = {
+                                                            ProtectionStateStore.pauseForMinutes(mins)
+                                                            pauseHintMessage = null
+                                                            showCustomPauseDialog = false
+                                                        },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = SapphireNavBar,
+                                                        border = BorderStroke(1.dp, SapphireBorder),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(36.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = lbl,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = SapphireOnSurface
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            OutlinedTextField(
+                                                value = customPauseInput,
+                                                onValueChange = { raw ->
+                                                    customPauseInput = raw.filter { it.isDigit() }.take(4)
+                                                },
+                                                label = { Text("Durata personalizzata (minuti)", maxLines = 1) },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                shape = RoundedCornerShape(16.dp),
+                                                colors = sapphireTextFieldColors(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
-                                        OutlinedTextField(
-                                            value = customPauseInput,
-                                            onValueChange = { raw ->
-                                                customPauseInput = raw.filter { it.isDigit() }.take(4)
-                                            },
-                                            label = { Text("Minuti", maxLines = 1) },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            shape = RoundedCornerShape(16.dp),
-                                            colors = sapphireTextFieldColors(),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
                                     }
                                 },
                                 confirmButton = {
-                                    Button(
-                                        onClick = {
-                                            val mins = customPauseInput.trim().toIntOrNull()?.coerceIn(1, 1440) ?: 15
-                                            ProtectionStateStore.pauseForMinutes(mins)
-                                            showCustomPauseDialog = false
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SapphirePillActive,
-                                            contentColor = SapphireCanvas
-                                        )
-                                    ) {
-                                        Text("Avvia pausa", fontWeight = FontWeight.SemiBold)
+                                    if (liveState.active) {
+                                        Button(
+                                            onClick = {
+                                                val mins = customPauseInput.trim().toIntOrNull()?.coerceIn(1, 1440) ?: 15
+                                                ProtectionStateStore.pauseForMinutes(mins)
+                                                pauseHintMessage = null
+                                                showCustomPauseDialog = false
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SapphirePillActive,
+                                                contentColor = SapphireCanvas
+                                            )
+                                        ) {
+                                            val pauseMinsLabel = customPauseInput.ifBlank { "15" }
+                                            Text("Avvia \${pauseMinsLabel}m", fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 },
                                 dismissButton = {
                                     TextButton(onClick = { showCustomPauseDialog = false }) {
-                                        Text("Annulla", color = SapphireMuted)
+                                        Text("Chiudi", color = SapphireMuted)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (showPiHoleQuickDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showPiHoleQuickDialog = false },
+                                properties = DialogProperties(
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true
+                                ),
+                                containerColor = SapphireContainer,
+                                titleContentColor = SapphireOnSurface,
+                                textContentColor = SapphireMuted,
+                                title = {
+                                    Text(
+                                        text = "Pi-hole Casa & Wi-Fi LAN",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = "Quando sei sul Wi-Fi di casa, NextShield mette in pausa lo scudo locale per lasciare filtrare il tuo Pi-hole LAN e sincronizza le regole.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphireMuted
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = SapphireContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
+                                                        "Stato: Connesso al Wi-Fi Casa (Pi-hole LAN attivo)"
+                                                    } else if (liveState.pausedByHomeWifi) {
+                                                        "Stato: Wi-Fi Casa · Scudo locale forzato"
+                                                    } else {
+                                                        "Stato: Fuori casa / 5G · Scudo locale attivo"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                val serverLabel = piHoleConfig.baseUrl.ifBlank { "Non configurato" }
+                                                val syncLabel = if (piHoleConfig.enabled) "ON" else "OFF"
+                                                Text(
+                                                    text = "Server: \$serverLabel · Auto-Sync \$syncLabel",
+                                                    fontSize = 11.sp,
+                                                    color = SapphirePillActive,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        if (!piHoleStatusText.isNullOrBlank()) {
+                                            StatusBanner(
+                                                message = piHoleStatusText!!,
+                                                isSuccess = piHoleStatusOk
+                                            )
+                                        }
+
+                                        Button(
+                                            enabled = !isSyncingPiHole,
+                                            onClick = {
+                                                isSyncingPiHole = true
+                                                piHoleStatusText = "Sincronizzazione con Pi-hole in corso..."
+                                                piHoleStatusOk = true
+                                                coroutineScope.launch {
+                                                    try {
+                                                        val res = PiHoleSyncManager.syncNow(
+                                                            this@MainActivity,
+                                                            piHoleConfig
+                                                        )
+                                                        piHoleStatusOk = res.success
+                                                        piHoleStatusText = res.message
+                                                        piHoleSyncHistory = PiHoleSyncManager.loadSyncHistory(this@MainActivity)
+                                                    } catch (t: Throwable) {
+                                                        piHoleStatusOk = false
+                                                        val errDetail = t.message ?: "controlla l'indirizzo in Impostazioni"
+                                                        piHoleStatusText = "Errore Pi-hole: \$errDetail"
+                                                    } finally {
+                                                        isSyncingPiHole = false
+                                                    }
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SapphirePrimary,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = if (isSyncingPiHole) "Sincronizzazione..." else "Sincronizza regole da Pi-hole ora",
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = {
+                                                if (liveState.pausedByHomeWifi) {
+                                                    ProtectionStateStore.setOverrideHomeWifiPause(!liveState.overrideHomeWifiPause)
+                                                    showPiHoleQuickDialog = false
+                                                } else {
+                                                    showPiHoleQuickDialog = false
+                                                    availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
+                                                    wifiPickerSelection = wifiAutoConfig.trustedSsids.toSet()
+                                                    showWifiPickerDialog = true
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = SapphireContainerHigh,
+                                                contentColor = SapphirePillActive
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = if (liveState.pausedByHomeWifi) {
+                                                    if (liveState.overrideHomeWifiPause) "Ripristina pausa auto Wi-Fi Casa" else "Forza scudo locale su Wi-Fi Casa"
+                                                } else {
+                                                    "Scegli reti Wi-Fi di casa (\${wifiAutoConfig.trustedSsids.size})"
+                                                },
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                showPiHoleQuickDialog = false
+                                                settingsSection = "system"
+                                                navigateToTab(3)
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, SapphireBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Apri configurazione Pi-hole", color = SapphireOnSurface, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                },
+                                confirmButton = {},
+                                dismissButton = {
+                                    TextButton(onClick = { showPiHoleQuickDialog = false }) {
+                                        Text("Chiudi", color = SapphireMuted)
                                     }
                                 }
                             )
@@ -14881,6 +15045,16 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val pillFontSize = when {
+                    options.size >= 4 -> 11.sp
+                    options.size == 3 -> 12.sp
+                    else -> 13.sp
+                }
+                val pillHorizontalPadding = when {
+                    options.size >= 4 -> 3.dp
+                    options.size == 3 -> 6.dp
+                    else -> 8.dp
+                }
                 options.forEach { (value, label) ->
                     val isSelected = value == selected
                     Surface(
@@ -14894,13 +15068,14 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = pillHorizontalPadding),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 13.sp,
+                                fontSize = pillFontSize,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
                                 color = if (isSelected) SapphireCanvas else SapphireMuted,
                                 maxLines = 1,
                                 softWrap = false,
@@ -15000,29 +15175,24 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (liveState.active) "API 36 · DoH attivo" else "Tocca per attivare",
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 color = if (liveState.active) SapphirePillActive else SapphireMuted,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                // Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile)
+                // Tile 2: Pi-hole Casa (Soft Ice-Sky Active Tile) — apre pannello rapido Pi-hole & Wi-Fi Casa
                 Surface(
-                    onClick = {
-                        if (liveState.pausedByHomeWifi) {
-                            ProtectionStateStore.setOverrideHomeWifiPause(!liveState.overrideHomeWifiPause)
-                        } else {
-                            navigateToTab(3)
-                        }
-                    },
+                    onClick = { showPiHoleQuickDialog = true },
                     shape = RoundedCornerShape(24.dp),
                     color = SapphirePillActive,
                     modifier = Modifier.weight(1f)
@@ -15043,7 +15213,11 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = if (liveState.pausedByHomeWifi) "LAN" else "SYNC",
+                                text = when {
+                                    liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause -> "IN CASA"
+                                    piHoleConfig.enabled -> "SYNC ON"
+                                    else -> "OPZIONI"
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = SapphireCanvas
@@ -15055,14 +15229,19 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SapphireCanvas,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = liveState.homeWifiLabel ?: "Auto-Sync pronto",
+                                text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
+                                    "Wi-Fi casa · Opzioni"
+                                } else {
+                                    "Gestisci sync & LAN"
+                                },
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 color = SapphireContainer,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -15074,19 +15253,9 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Tile 3: Pausa 5 min (Warm Amber Icon)
+                // Tile 3: Pausa protezione — apre direttamente il selettore durata pausa
                 Surface(
-                    onClick = {
-                        if (!liveState.active) {
-                            pauseHintMessage = "Attiva prima lo scudo in alto per mettere in pausa."
-                        } else if (snoozeRemainingSec > 0L) {
-                            ProtectionStateStore.resumeNow()
-                            pauseHintMessage = null
-                        } else {
-                            ProtectionStateStore.pauseForMinutes(5)
-                            pauseHintMessage = null
-                        }
-                    },
+                    onClick = { showCustomPauseDialog = true },
                     shape = RoundedCornerShape(24.dp),
                     color = SapphireContainer,
                     border = BorderStroke(1.dp, if (snoozeRemainingSec > 0L) SapphireAmber else SapphireBorder),
@@ -15097,35 +15266,37 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (snoozeRemainingSec > 0L) formatCountdown(snoozeRemainingSec) else "5 MIN",
+                            text = if (snoozeRemainingSec > 0L) formatCountdown(snoozeRemainingSec) else "TIMER",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SapphireAmber
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Pausa 5 min",
+                                text = if (snoozeRemainingSec > 0L) "In pausa" else "Pausa protezione",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SapphireOnSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (snoozeRemainingSec > 0L) "Tocca per riprendere" else "Sblocco temporaneo",
+                                text = if (snoozeRemainingSec > 0L) "Tocca per riprendere" else "Scegli durata",
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 color = SapphireMuted,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                // Tile 4: Ripara App AI — apre direttamente Tab 2 su AI Studio
+                // Tile 4: Ripara App AI — apre AI Studio ed esegue subito la diagnosi ultimi 15s
                 Surface(
                     onClick = {
                         listsSection = "ai"
+                        aiRepairAutoRunToken += 1
                         navigateToTab(2)
                     },
                     shape = RoundedCornerShape(24.dp),
@@ -15149,14 +15320,15 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SapphireOnSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Diagnosi 1 tap",
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 color = SapphireMuted,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -15172,6 +15344,30 @@ class MainActivity : ComponentActivity() {
         rulesSummary: RulesUiSummary
     ) {
         var aiResultBanner by remember { mutableStateOf<String?>(null) }
+        var suggestedRepairDomain by remember { mutableStateOf<String?>(null) }
+
+        fun runInstantAppRepairScan() {
+            val recentBlocked = liveState.recentLogs
+                .filter { it.blocked }
+                .map { it.domain }
+            val culprits = AiShieldEngine.extractBrokenAppCulprits(
+                if (recentBlocked.isNotEmpty()) recentBlocked else listOf("api.checkout-gateway.it", "cdn.auth-app.net")
+            )
+            val first = culprits.firstOrNull()
+            if (first != null) {
+                suggestedRepairDomain = first.domain
+                aiResultBanner = "Ripara-App 15s: probabile causa \${first.domain} (\${first.role}). Consigliato sblocco \${first.suggestedMinutes}m."
+            } else {
+                suggestedRepairDomain = null
+                aiResultBanner = "Ripara-App 15s: nessun dominio bloccato critico rilevato negli ultimi secondi."
+            }
+        }
+
+        LaunchedEffect(aiRepairAutoRunToken) {
+            if (aiRepairAutoRunToken > 0) {
+                runInstantAppRepairScan()
+            }
+        }
 
         // Hero Cobalt Card: Ripara un'app che non carica
         Surface(
@@ -15196,20 +15392,7 @@ class MainActivity : ComponentActivity() {
                     color = SapphirePillActive
                 )
                 Button(
-                    onClick = {
-                        val recentBlocked = liveState.recentLogs
-                            .filter { it.blocked }
-                            .map { it.domain }
-                        val culprits = AiShieldEngine.extractBrokenAppCulprits(
-                            if (recentBlocked.isNotEmpty()) recentBlocked else listOf("api.checkout-gateway.it", "cdn.auth-app.net")
-                        )
-                        val first = culprits.firstOrNull()
-                        aiResultBanner = if (first != null) {
-                            "Ripara-App 15s: probabile causa \${first.domain} (\${first.role}). Consigliato sblocco \${first.suggestedMinutes}m."
-                        } else {
-                            "Ripara-App 15s: nessun dominio bloccato critico rilevato negli ultimi secondi."
-                        }
-                    },
+                    onClick = { runInstantAppRepairScan() },
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SapphirePillActive,
@@ -15391,12 +15574,33 @@ class MainActivity : ComponentActivity() {
                 border = BorderStroke(1.dp, SapphireBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = resultText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SapphirePillActive,
-                    modifier = Modifier.padding(14.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = resultText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SapphirePillActive
+                    )
+                    suggestedRepairDomain?.let { domToUnblock ->
+                        Button(
+                            onClick = {
+                                HostsRepository.addTemporaryAllow(domToUnblock, 15)
+                                aiResultBanner = "Sbloccato per 15 minuti: \$domToUnblock (ri-blocco automatico al termine)."
+                                suggestedRepairDomain = null
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SapphirePillActive,
+                                contentColor = SapphireCanvas
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Sblocca 15m: \$domToUnblock", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
@@ -15556,8 +15760,9 @@ class MainActivity : ComponentActivity() {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
                     color = SapphireMuted,
-                    maxLines = 1
+                    maxLines = 2
                 )
             }
         }
@@ -15584,7 +15789,7 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = SapphireOnSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!subtitle.isNullOrBlank()) {
@@ -15592,7 +15797,7 @@ class MainActivity : ComponentActivity() {
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = SapphireMuted,
-                            maxLines = 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

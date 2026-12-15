@@ -692,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
                   Endpoint configurati per OnePlus 15
                 </p>
-                <p className="font-mono text-[11px] text-[#C7DDFE] truncate">
+                <p className="font-mono text-[11px] text-[#C7DDFE] break-all leading-snug">
                   {piHoleEndpoints.listsEndpoint}
                   {piHoleEndpoints.domainsEndpoint ? ` · ${piHoleEndpoints.domainsEndpoint}` : ''}
                 </p>
@@ -1256,7 +1256,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               </span>
                               <div className="min-w-0">
                                 <p
-                                  className={`text-xs font-mono font-semibold truncate ${
+                                  className={`text-xs font-mono font-semibold break-all leading-snug ${
                                     checked
                                       ? 'text-[#0B1528] dark:text-white'
                                       : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
@@ -1265,7 +1265,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   {net.ssid}
                                 </p>
                                 <p
-                                  className={`text-[11px] truncate ${
+                                  className={`text-[11px] break-words leading-snug ${
                                     checked
                                       ? 'text-[#1E3A5F] dark:text-[#C7DDFE]'
                                       : 'text-[#4B6384] dark:text-[#A3BBE0]'
@@ -1729,7 +1729,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <p className="text-xs text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
                         {preset.description}
                       </p>
-                      <p className="font-mono text-[11px] text-[#3B5578] dark:text-[#8FB0DE] truncate">
+                      <p className="font-mono text-[11px] text-[#3B5578] dark:text-[#8FB0DE] break-all leading-snug">
                         {preset.entryCount.toLocaleString('it-IT')} domini · {preset.url}
                       </p>
                     </div>

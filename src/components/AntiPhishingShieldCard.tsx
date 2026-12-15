@@ -345,7 +345,7 @@ export const AntiPhishingShieldCard: React.FC<AntiPhishingShieldCardProps> = ({
                       className="rounded-[14px] bg-white dark:bg-[#142646] px-3 py-2.5 flex items-start justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white truncate">
+                        <p className="font-mono text-xs font-medium text-[#0F1C2E] dark:text-white break-all leading-snug">
                           {defangDomain(item.domain)}
                         </p>
                         <p className="text-[11px] text-[#52698A] dark:text-[#93B0DC]">
@@ -397,7 +397,7 @@ export const AntiPhishingShieldCard: React.FC<AntiPhishingShieldCardProps> = ({
                       className="rounded-[14px] bg-white dark:bg-[#142646] px-3 py-2.5 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white truncate">
+                        <p className="text-xs font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                           {feed.name}
                         </p>
                         <p className="text-[11px] text-[#52698A] dark:text-[#93B0DC]">
@@ -509,7 +509,7 @@ export const AntiPhishingShieldCard: React.FC<AntiPhishingShieldCardProps> = ({
                             ? 'ATTENZIONE · Link Abbreviato'
                             : 'SICURO · Nessuna minaccia'}
                       </p>
-                      <p className="font-mono text-[11px] text-[#52698A] dark:text-[#93B0DC] truncate">
+                      <p className="font-mono text-[11px] text-[#52698A] dark:text-[#93B0DC] break-all leading-snug">
                         {inspection.verdict === 'blocked'
                           ? inspection.defangedDomain
                           : inspection.domain}

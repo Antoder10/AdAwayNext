@@ -104,10 +104,10 @@ export const AppSentinelCard: React.FC<AppSentinelCardProps> = ({
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white truncate">
+                    <p className="text-sm font-semibold text-[#0F1C2E] dark:text-white break-words leading-snug">
                       {app.appName}
                     </p>
-                    <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] truncate">
+                    <p className="text-[11px] text-[#52698A] dark:text-[#A3BBE0] break-words leading-snug">
                       {app.installedLabel} · {app.hoursRemaining}h rimanenti ·{' '}
                       <span className="font-mono">{app.packageName}</span>
                     </p>
@@ -156,7 +156,7 @@ export const AppSentinelCard: React.FC<AppSentinelCardProps> = ({
                         key={domain}
                         className="flex items-center justify-between gap-2 text-[11.5px] font-mono"
                       >
-                        <span className="text-[#0F1C2E] dark:text-[#DCE8F8] truncate">
+                        <span className="text-[#0F1C2E] dark:text-[#DCE8F8] break-words leading-snug">
                           {domain}
                         </span>
                         <span
