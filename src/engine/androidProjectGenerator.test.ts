@@ -107,7 +107,7 @@ test('generateAndroidProject includes DnsProtectionTestSuite, two-way Pi-hole pu
   assert.ok(wifiKt?.content.includes('forceProbe: Boolean = false'));
 
   const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
-  assert.ok(dnsKt?.content.includes('ConnectionPool(2, 60, TimeUnit.SECONDS)'));
+  assert.ok(dnsKt?.content.includes('ConnectionPool(4, 5, TimeUnit.MINUTES)'));
   assert.ok(dnsKt?.content.includes('CACHE_TTL_MS = 120_000L'));
 
   const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
@@ -677,7 +677,7 @@ test('Home Wi-Fi Auto-Pause prevents 97%->7% ad leak (no tun0 on Home Wi-Fi, Wi-
   const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'))?.content ?? '';
   assert.ok(dnsKt.includes('import android.net.Network'));
   assert.ok(dnsKt.includes('val bypassLocalBlocking = isPaused && !pausedByHomeWifi'));
-  assert.ok(dnsKt.includes('bindNetwork?.let { runCatching { it.bindSocket(socket) } }'));
+  assert.ok(dnsKt.includes('bindNetwork.bindSocket('));
   assert.ok(dnsKt.includes('fun clearCache()'));
 
   const wifiKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'))?.content ?? '';
@@ -1002,6 +1002,249 @@ test('Android project generator wires 1-tap Anti-Bypass DNS/DoH trap and Mobile 
     'MainActivity Settings must expose 1-tap Compose switches for Anti-Bypass DNS/DoH and Mobile Ad SDK Shield',
   );
 });
+
+test('Android 16 native engine includes full performance suite (Singleflight, Bootstrap HTTP/2, O(1) HashSet, Smart TTL Prefetch, Network-Keyed Cache, Backpressure, Lock-Free UI Batching)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const storeKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  const rulesKt = files.find((f) => f.path.endsWith('HostsRuleEngine.kt'));
+  const dnsTestKt = files.find((f) => f.path.endsWith('DnsPacketEngineTest.kt'));
+  assert.ok(dnsKt && vpnKt && storeKt && rulesKt && dnsTestKt, 'Expected core Kotlin files and tests to exist');
+
+  // 1. Singleflight DNS request coalescing + Negative CNAME Cache
+  assert.ok(
+    dnsKt.content.includes('inFlightQueries = ConcurrentHashMap<String, CompletableFuture<ByteArray?>>()') &&
+      dnsKt.content.includes('inFlightQueries.putIfAbsent(cacheKey, newFuture)') &&
+      dnsKt.content.includes('ProtectionStateStore.recordCoalescedHit()') &&
+      dnsKt.content.includes('NEGATIVE_CNAME_CACHE_TTL_MS'),
+    'DnsPacketEngine must coalesce parallel in-flight queries and cache CNAME-cloaked blockers',
+  );
+
+  // 2. Bootstrap IP DoH resolver + warm HTTP/2 pool + prewarm
+  assert.ok(
+    dnsKt.content.includes('DOH_BOOTSTRAP_IPS') &&
+      dnsKt.content.includes('.dns(bootstrapDns)') &&
+      dnsKt.content.includes('Protocol.HTTP_2') &&
+      dnsKt.content.includes('ConnectionPool(4, 5, TimeUnit.MINUTES)') &&
+      dnsKt.content.includes('fun prewarmUpstreamConnection()'),
+    'DnsPacketEngine must use Bootstrap IP DoH DNS, warm HTTP/2 pool, and prewarm',
+  );
+
+  // 3. O(1) HashSet suffix matching + Zero-IPC metered check
+  assert.ok(
+    dnsKt.content.includes('MOBILE_AD_SDK_DOMAINS: Set<String> = hashSetOf(') &&
+      dnsKt.content.includes('COOKIE_CMP_DOMAINS: Set<String> = hashSetOf(') &&
+      dnsKt.content.includes('fun isNetworkMeteredCached()') &&
+      dnsKt.content.includes('fun updateNetworkState(metered: Boolean, namespace: String)'),
+    'DnsPacketEngine must use O(1) HashSet suffix matching and cached metered state',
+  );
+
+  // 4. Real DNS RR TTL parser + proactive predictive prefetch + network-keyed cache
+  assert.ok(
+    dnsKt.content.includes('fun extractMinAnswerTtlSeconds(') &&
+      dnsKt.content.includes('fun resolveSmartCacheTtlMs(') &&
+      dnsKt.content.includes('PREFETCH_THRESHOLD_PERCENT') &&
+      dnsKt.content.includes('activeNetworkNamespace'),
+    'DnsPacketEngine must parse real DNS TTLs, prefetch hot hosts, and namespace cache per network',
+  );
+
+  // 5. AdAwayVpnService bounded Semaphore backpressure, 2048B MTU buffer, cached ConnectivityManager, warm namespace switch
+  assert.ok(
+    vpnKt.content.includes('Semaphore(48)') &&
+      vpnKt.content.includes('ByteArray(2048)') &&
+      vpnKt.content.includes('connectivityManager: ConnectivityManager? by lazy') &&
+      vpnKt.content.includes('dnsEngine.prewarmUpstreamConnection()') &&
+      vpnKt.content.includes('dnsEngine.setNetworkNamespace("home")') &&
+      vpnKt.content.includes('dnsEngine.clearNegativeCache()'),
+    'AdAwayVpnService must apply Semaphore backpressure, 2048B buffer, lazy ConnectivityManager, prewarm, and warm namespace switch',
+  );
+
+  // 6. HostsRuleEngine pre-normalized wildcard HashSet (zero "*.$parent" allocations on hot path)
+  assert.ok(
+    rulesKt.content.includes('normalizedBlockedHosts: Set<String> = buildNormalizedSet(blockedHosts)') &&
+      !rulesKt.content.includes('rules.contains("*.$parent")'),
+    'HostsRuleEngine must pre-normalize wildcards once to avoid hot-path string allocations',
+  );
+
+  // 7. ProtectionStateStore lock-free counters + 250ms throttled UI batching + zero SimpleDateFormat per packet
+  assert.ok(
+    storeKt.content.includes('UI_FLUSH_INTERVAL_MS = 250L') &&
+      storeKt.content.includes('blockedCounter = AtomicLong(0L)') &&
+      storeKt.content.includes('coalescedHitCounter = AtomicLong(0L)') &&
+      storeKt.content.includes('prefetchRefreshCounter = AtomicLong(0L)') &&
+      storeKt.content.includes('fun flushPendingStatsNow()') &&
+      storeKt.content.includes('fun formatClockFastLocked('),
+    'ProtectionStateStore must batch UI updates every 250ms with lock-free counters and fast clock formatting',
+  );
+
+  // 8. Native JUnit 4 test covers QUIC drop, DoH bypass NXDOMAIN, and Mobile Ad SDK O(1) block
+  assert.ok(
+    dnsTestKt.content.includes('fun dropsNonDnsQuicPacketsAndBlocksDohBypassAndMobileAdSdks()'),
+    'DnsPacketEngineTest must include JUnit 4 regression test for QUIC drop, DoH bypass, and Mobile Ad SDKs',
+  );
+});
+
+test('Android 16 native engine includes Wave 2 deep performance upgrades (Fast-Path Cache, EWMA DoH Racing, Warm-Start Disk Cache, Phishing/Pixel O(1) Caches, Zero-IPC Standby, Async Init + Persistent ETag, Quick Unblock)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const repoKt = files.find((f) => f.path.endsWith('HostsRepository.kt'));
+  const phishKt = files.find((f) => f.path.endsWith('AntiPhishingEngine.kt'));
+  const nextLvlKt = files.find((f) => f.path.endsWith('NextLevelShieldEngine.kt'));
+  const dnsTestKt = files.find((f) => f.path.endsWith('DnsPacketEngineTest.kt'));
+  assert.ok(
+    vpnKt && dnsKt && repoKt && phishKt && nextLvlKt && dnsTestKt,
+    'Expected all Wave 2 Kotlin modules and tests to exist',
+  );
+
+  // 1. Fast-Path Pre-Filter DNS Cache + ruleIdentity / shieldFlags guard
+  assert.ok(
+    dnsKt.content.includes('val ruleIdentity: Int = 0') &&
+      dnsKt.content.includes('val shieldFlags: Int = 0') &&
+      dnsKt.content.includes('private fun computeShieldFlags(snapshot: LiveProtectionSnapshot): Int') &&
+      dnsKt.content.includes('cached.ruleIdentity == ruleIdentity &&') &&
+      dnsKt.content.includes('cached.shieldFlags == shieldFlags'),
+    'DnsPacketEngine must perform Fast-Path pre-filter cache lookup guarded by ruleIdentity and shieldFlags',
+  );
+  assert.ok(
+    dnsKt.content.indexOf('Fast-Path Pre-Filter Cache') < dnsKt.content.indexOf('AntiPhishingEngine.evaluateAndRecord('),
+    'Fast-Path cache lookup must run BEFORE AntiPhishingEngine and HostsRuleEngine checks',
+  );
+
+  // 2. Adaptive EWMA DoH Racing
+  assert.ok(
+    dnsKt.content.includes('upstreamEwmaMs = ConcurrentHashMap<String, Long>()') &&
+      dnsKt.content.includes('private fun recordUpstreamLatency(url: String, elapsedMs: Long)') &&
+      dnsKt.content.includes('val promoteFailover = failoverEwma + EWMA_SWAP_MARGIN_MS < primaryEwma') &&
+      dnsKt.content.includes('val dynamicStaggerMs ='),
+    'DnsPacketEngine must adaptively order DoH upstreams and stagger using EWMA latency',
+  );
+
+  // 3. Warm-Start Disk Persistence + JUnit round-trip test
+  assert.ok(
+    dnsKt.content.includes('fun saveWarmCacheToDisk(context: Context)') &&
+      dnsKt.content.includes('fun loadWarmCacheFromDisk(context: Context): Int') &&
+      dnsKt.content.includes('WARM_CACHE_MAGIC = 0x4E534443'),
+    'DnsPacketEngine must persist and restore top 256 hot DNS entries in binary format',
+  );
+  assert.ok(
+    dnsTestKt.content.includes('fun warmStartDiskCacheRoundTripsHottestDnsEntries()'),
+    'DnsPacketEngineTest must verify Warm-Start disk cache binary round-trip',
+  );
+
+  // 4. AntiPhishing 2048 LRU verdictCache + hoisted Regex + zero-Regex DNS fast-path
+  assert.ok(
+    phishKt.content.includes('MAX_VERDICT_CACHE = 2048') &&
+      phishKt.content.includes('private val URL_EXTRACT_REGEX = Regex(') &&
+      phishKt.content.includes('private val verdictCache = Collections.synchronizedMap(') &&
+      phishKt.content.includes('var isSimpleHost = true'),
+    'AntiPhishingEngine must cache domain verdicts in a 2048-entry LRU and avoid hot-path Regex compilation',
+  );
+
+  // 5. EmailPixelGuardian O(1) HashMap suffix walker + AppPrivacyXrayEngine fast restriction check
+  assert.ok(
+    nextLvlKt.content.includes('private val domainToProvider: Map<String, String> = HashMap<String, String>()') &&
+      nextLvlKt.content.includes('fun hasActiveAppRestrictions(): Boolean = hasRestrictedPackages'),
+    'EmailPixelGuardian must use precomputed HashMap suffix lookup and AppPrivacyXrayEngine must expose hasActiveAppRestrictions()',
+  );
+
+  // 6. AdAwayVpnService: async startup, standby IPC skip, srcPortOwnerCache, Warm-Start hooks, Notification Quick Unblock 5m
+  assert.ok(
+    vpnKt.content.includes('HostsRepository.initializeAsync(applicationContext)') &&
+      vpnKt.content.includes('dnsEngine.loadWarmCacheFromDisk(applicationContext)') &&
+      vpnKt.content.includes('dnsEngine.saveWarmCacheToDisk(applicationContext)') &&
+      vpnKt.content.includes('srcPortOwnerCache') &&
+      vpnKt.content.includes('!snap.screenInteractive && !snap.bankingVaultEnabled && !AppPrivacyXrayEngine.hasActiveAppRestrictions()') &&
+      vpnKt.content.includes('ACTION_QUICK_UNBLOCK_LAST') &&
+      vpnKt.content.includes('"Sblocca ultimo 5m"'),
+    'AdAwayVpnService must initialize Hosts async, skip standby IPC, cache ephemeral port owners, persist warm cache, and provide Quick Unblock notification action',
+  );
+
+  // 7. HostsRepository: initializeAsync + persistent disk ETag & binary source hash cache
+  assert.ok(
+    repoKt.content.includes('fun initializeAsync(context: Context)') &&
+      repoKt.content.includes('ETAG_PREFS_NAME = "nextshield_source_etags"') &&
+      repoKt.content.includes('private fun persistSourceEtagToDisk(') &&
+      repoKt.content.includes('private fun loadPersistedEtags(context: Context)'),
+    'HostsRepository must support non-blocking initializeAsync and persist ETag + parsed hashes on disk across restarts',
+  );
+});
+
+test('Android 16 native engine includes Wave 3 next-frontier upgrades (Zero-Copy Buffer Pool, Persistent DoT TLS 1.3, Protected UDP Pool, Memory-Mapped CompactDomainSet, ART Baseline Profile + R8 Full Mode)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const gradleProps = files.find((f) => f.path === 'gradle.properties');
+  const appGradle = files.find((f) => f.path === 'app/build.gradle.kts');
+  const proguard = files.find((f) => f.path === 'app/proguard-rules.pro');
+  const baselineProf = files.find((f) => f.path === 'app/src/main/baseline-prof.txt');
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const compactKt = files.find((f) => f.path.endsWith('CompactDomainSet.kt'));
+  const compactTestKt = files.find((f) => f.path.endsWith('CompactDomainSetTest.kt'));
+
+  assert.ok(
+    gradleProps && appGradle && proguard && baselineProf && vpnKt && dnsKt && compactKt && compactTestKt,
+    'Expected all Wave 3 Android build, profile, Kotlin engine, and test files to exist',
+  );
+
+  // 1. Zero-Copy TUN Buffer Pool + Zero-Alloc DNS label parser
+  assert.ok(
+    vpnKt.content.includes('packetBufferPool = ArrayBlockingQueue<ByteArray>(64)') &&
+      vpnKt.content.includes('packetBufferPool.poll() ?: ByteArray(2048)') &&
+      vpnKt.content.includes('dnsEngine.processIpPacket(packet, length)') &&
+      vpnKt.content.includes('packetBufferPool.offer(packet)'),
+    'AdAwayVpnService must reuse 2048B TUN packet buffers via ArrayBlockingQueue',
+  );
+  assert.ok(
+    dnsKt.content.includes('fun processIpPacket(ipPacket: ByteArray, packetLen: Int = ipPacket.size)') &&
+      dnsKt.content.includes('val sb = StringBuilder(64)') &&
+      !dnsKt.content.includes('labels.joinToString(".").lowercase()'),
+    'DnsPacketEngine must accept explicit packetLen and parse DNS questions in a single StringBuilder pass',
+  );
+
+  // 2. Native Persistent DoT (TLS 1.3 :853) + Adaptive DoT/DoH Racing + HTTP/2 Ping & Handoff Eviction
+  assert.ok(
+    dnsKt.content.includes('private inner class DoTConnectionPool') &&
+      dnsKt.content.includes('endpointIdentificationAlgorithm = "HTTPS"') &&
+      dnsKt.content.includes('DOH_TO_DOT_HOST') &&
+      dnsKt.content.includes('private fun raceDotAndDoh(') &&
+      dnsKt.content.includes('.pingInterval(25, TimeUnit.SECONDS)') &&
+      dnsKt.content.includes('fun onUnderlyingNetworkChanged(rePrewarm: Boolean = true)') &&
+      vpnKt.content.includes('dnsEngine.onUnderlyingNetworkChanged(') &&
+      vpnKt.content.includes('dnsEngine.evictAllTransports()'),
+    'DnsPacketEngine and AdAwayVpnService must run persistent TLS 1.3 DoT racing, HTTP/2 ping, and handoff transport eviction',
+  );
+
+  // 3. Protected UDP Socket Pool + Wi-Fi LAN bound socket reuse with Transaction-ID validation
+  assert.ok(
+    dnsKt.content.includes('udpFallbackPool = ArrayBlockingQueue<DatagramSocket>(4)') &&
+      dnsKt.content.includes('wifiBoundUdp: Pair<Long, DatagramSocket>? = null') &&
+      dnsKt.content.includes('recvBuf[0] == dnsQuery[0] && recvBuf[1] == dnsQuery[1]'),
+    'DnsPacketEngine must pool protected fallback UDP and Wi-Fi LAN bound sockets with RFC 1035 Transaction-ID validation',
+  );
+
+  // 4. Memory-Mapped CompactDomainSet (MappedByteBuffer READ_ONLY) + hashDomainBytes
+  assert.ok(
+    compactKt.content.includes('private val mappedHashes: MappedByteBuffer?') &&
+      compactKt.content.includes('FileChannel.MapMode.READ_ONLY') &&
+      compactKt.content.includes('val isMemoryMapped: Boolean') &&
+      compactKt.content.includes('fun hashDomainBytes(') &&
+      compactTestKt.content.includes('assertTrue(restored.isMemoryMapped)'),
+    'CompactDomainSet must back persisted large lists with read-only MappedByteBuffer and expose hashDomainBytes',
+  );
+
+  // 5. ART Baseline Profile + ProfileInstaller + R8 Full Mode
+  assert.ok(
+    gradleProps.content.includes('android.enableR8.fullMode=true') &&
+      appGradle.content.includes('androidx.profileinstaller:profileinstaller:1.4.1') &&
+      proguard.content.includes('-keep class com.nextshield.adblock.dns.** { *; }') &&
+      baselineProf.content.includes('HSPLcom/nextshield/adblock/dns/DnsPacketEngine;->**(**)**') &&
+      baselineProf.content.includes('HSPLcom/nextshield/adblock/dns/DnsPacketEngine$DoTConnectionPool;->**(**)**') &&
+      baselineProf.content.includes('HSPLcom/nextshield/adblock/hosts/CompactDomainSet;->**(**)**'),
+    'Build config must enable R8 Full Mode, androidx.profileinstaller, and valid ART Baseline Profile HRF rules',
+  );
+});
+
 
 
 
