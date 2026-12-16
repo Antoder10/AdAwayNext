@@ -734,6 +734,8 @@ data class LiveProtectionSnapshot(
     val blockDohCanaries: Boolean = ${config.proDnsEngine?.blockDohCanaries !== false ? 'true' : 'false'},
     val stripHttpsSvcbQuic: Boolean = ${config.proDnsEngine?.stripHttpsSvcbQuic !== false ? 'true' : 'false'},
     val deepMultiHopCname: Boolean = ${config.proDnsEngine?.deepMultiHopCname !== false ? 'true' : 'false'},
+    val blockAppDnsBypass: Boolean = ${config.proDnsEngine?.blockAppDnsBypass !== false ? 'true' : 'false'},
+    val blockMobileAdSdks: Boolean = ${config.proDnsEngine?.blockMobileAdSdks !== false ? 'true' : 'false'},
     val sleepGuardEnabled: Boolean = ${config.sleepGuard?.enabled !== false ? 'true' : 'false'},
     val screenOffBlockedCount: Long = 0L,
     val screenOffHourlyBlocked: List<Int> = List(24) { 0 },
@@ -774,6 +776,8 @@ object ProtectionStateStore {
     private const val KEY_COLLAPSE_AD_PLACEHOLDERS = "collapse_ad_placeholders"
     private const val KEY_LIST_INDEX_COMPACTED = "list_index_compacted"
     private const val KEY_COLOROS_BLOCKED_COUNT = "coloros_blocked_modules_count"
+    private const val KEY_BLOCK_APP_DNS_BYPASS = "block_app_dns_bypass"
+    private const val KEY_BLOCK_MOBILE_AD_SDKS = "block_mobile_ad_sdks"
     private const val STANDARD_CACHE_TTL_MS = 120_000L
     private const val ULTRA_SAVER_CACHE_TTL_MS = 300_000L
     private const val MAX_LOG_ENTRIES = 200
@@ -869,6 +873,14 @@ object ProtectionStateStore {
             Boolean(config.colorOsTelemetry?.oppo_diagnostics)
           ].filter(Boolean).length
         })
+        val blockAppDnsBypass = prefs.getBoolean(
+            KEY_BLOCK_APP_DNS_BYPASS,
+            ${config.proDnsEngine?.blockAppDnsBypass !== false ? 'true' : 'false'}
+        )
+        val blockMobileAdSdks = prefs.getBoolean(
+            KEY_BLOCK_MOBILE_AD_SDKS,
+            ${config.proDnsEngine?.blockMobileAdSdks !== false ? 'true' : 'false'}
+        )
         _state.update {
             it.copy(
                 upstreamId = matched.id,
@@ -885,7 +897,9 @@ object ProtectionStateStore {
                 hideCookieBanners = hideCookies,
                 collapseAdPlaceholders = collapseAds,
                 listIndexCompacted = compacted,
-                colorOsBlockedModulesCount = colorOsCount
+                colorOsBlockedModulesCount = colorOsCount,
+                blockAppDnsBypass = blockAppDnsBypass,
+                blockMobileAdSdks = blockMobileAdSdks
             )
         }
     }
@@ -1207,13 +1221,39 @@ object ProtectionStateStore {
     fun setProDnsOptions(
         blockDohCanaries: Boolean? = null,
         stripHttpsSvcbQuic: Boolean? = null,
-        deepMultiHopCname: Boolean? = null
+        deepMultiHopCname: Boolean? = null,
+        blockAppDnsBypass: Boolean? = null,
+        blockMobileAdSdks: Boolean? = null
     ) {
         _state.update { current ->
             current.copy(
                 blockDohCanaries = blockDohCanaries ?: current.blockDohCanaries,
                 stripHttpsSvcbQuic = stripHttpsSvcbQuic ?: current.stripHttpsSvcbQuic,
-                deepMultiHopCname = deepMultiHopCname ?: current.deepMultiHopCname
+                deepMultiHopCname = deepMultiHopCname ?: current.deepMultiHopCname,
+                blockAppDnsBypass = blockAppDnsBypass ?: current.blockAppDnsBypass,
+                blockMobileAdSdks = blockMobileAdSdks ?: current.blockMobileAdSdks
+            )
+        }
+    }
+
+    fun setAppDnsBypassAndSdkShield(
+        context: Context,
+        blockAppDnsBypass: Boolean? = null,
+        blockMobileAdSdks: Boolean? = null
+    ) {
+        val current = _state.value
+        val nextBypass = blockAppDnsBypass ?: current.blockAppDnsBypass
+        val nextSdks = blockMobileAdSdks ?: current.blockMobileAdSdks
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BLOCK_APP_DNS_BYPASS, nextBypass)
+            .putBoolean(KEY_BLOCK_MOBILE_AD_SDKS, nextSdks)
+            .apply()
+        _state.update {
+            it.copy(
+                blockAppDnsBypass = nextBypass,
+                blockMobileAdSdks = nextSdks
             )
         }
     }
@@ -1443,6 +1483,8 @@ class AdAwayVpnService : VpnService() {
     private val tunWriteLock = Any()
     private val tunnelLifecycleLock = Any()
     private val uidOwnerCache = ConcurrentHashMap<Int, Pair<String, String>>()
+    @Volatile
+    private var lastTrapBypassSetting: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -1604,6 +1646,14 @@ class AdAwayVpnService : VpnService() {
             .addRoute(VIRTUAL_DNS_IPV4, 32)
             .setBlocking(true)
 
+        val trapBypass = ProtectionStateStore.state.value.blockAppDnsBypass
+        lastTrapBypassSetting = trapBypass
+        if (trapBypass) {
+            TRAPPED_PUBLIC_DNS_IPV4.forEach { dnsIp ->
+                runCatching { builder.addRoute(dnsIp, 32) }
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(!BuildConfig.EXCLUDE_METERED)
         }
@@ -1612,6 +1662,11 @@ class AdAwayVpnService : VpnService() {
             builder.addAddress(LOCAL_TUN_IPV6, 128)
             builder.addDnsServer(VIRTUAL_DNS_IPV6)
             builder.addRoute(VIRTUAL_DNS_IPV6, 128)
+            if (trapBypass) {
+                TRAPPED_PUBLIC_DNS_IPV6.forEach { dnsIp6 ->
+                    runCatching { builder.addRoute(dnsIp6, 128) }
+                }
+            }
         }
 
         val excludedPackages = listOf(packageName) + HostsRepository.bypassedPackages()
@@ -1675,6 +1730,16 @@ class AdAwayVpnService : VpnService() {
         }
     }
 
+    private fun rebuildTunnelForSettingsChange() {
+        synchronized(tunnelLifecycleLock) {
+            if (prepare(this) != null) return
+            dnsEngine.clearCache()
+            if (establishTunnel()) {
+                updateForegroundNotification(pausedOnHomeWifi = false)
+            }
+        }
+    }
+
     private fun startHomeWifiStateObserver() {
         stateObserverJob?.cancel()
         stateObserverJob = serviceScope.launch {
@@ -1683,6 +1748,8 @@ class AdAwayVpnService : VpnService() {
                 val shouldSuspend = snapshot.pausedByHomeWifi && !snapshot.overrideHomeWifiPause
                 if (shouldSuspend) {
                     suspendTunnelForHomeWifi()
+                } else if (tunInterface != null && lastTrapBypassSetting != snapshot.blockAppDnsBypass) {
+                    rebuildTunnelForSettingsChange()
                 } else {
                     resumeTunnelIfNeeded()
                 }
@@ -1815,6 +1882,23 @@ class AdAwayVpnService : VpnService() {
         private const val VIRTUAL_DNS_IPV4 = "10.120.0.2"
         private const val LOCAL_TUN_IPV6 = "fd00:ad00::1"
         private const val VIRTUAL_DNS_IPV6 = "fd00:ad00::2"
+
+        private val TRAPPED_PUBLIC_DNS_IPV4: List<String> = listOf(
+            "8.8.8.8",
+            "8.8.4.4",
+            "1.1.1.1",
+            "1.0.0.1",
+            "9.9.9.9",
+            "149.112.112.112"
+        )
+
+        private val TRAPPED_PUBLIC_DNS_IPV6: List<String> = listOf(
+            "2001:4860:4860::8888",
+            "2001:4860:4860::8844",
+            "2606:4700:4700::1111",
+            "2606:4700:4700::1001",
+            "2620:fe::fe"
+        )
 
         val DEFAULT_BYPASSED_PACKAGES: List<String> = ${kotlinStringList(bypassedPackages, '            ')}
     }
@@ -2217,13 +2301,15 @@ class DnsPacketEngine(
         if (ipHeaderLen < 20 || ipPacket.size <= ipHeaderLen + 8) return null
         val protocol = ipPacket[9].toInt() and 0xFF
         if (protocol != 17) return null
+        val dstPort = ((ipPacket[ipHeaderLen + 2].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 3].toInt() and 0xFF)
+        // Elabora solo query DNS UDP/53; scarta QUIC UDP/443 verso resolver pubblici (es. 8.8.8.8/1.1.1.1) per forzare fallback DNS
+        if (dstPort != 53) return null
 
         val owner = resolvePacketOwner?.let { resolver ->
             runCatching {
                 val srcAddr = InetAddress.getByAddress(ipPacket.copyOfRange(12, 16))
                 val dstAddr = InetAddress.getByAddress(ipPacket.copyOfRange(16, 20))
                 val srcPort = ((ipPacket[ipHeaderLen].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 1].toInt() and 0xFF)
-                val dstPort = ((ipPacket[ipHeaderLen + 2].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 3].toInt() and 0xFF)
                 resolver(protocol, srcAddr, srcPort, dstAddr, dstPort)
             }.getOrNull()
         }
@@ -2237,13 +2323,14 @@ class DnsPacketEngine(
         if (ipPacket.size <= 48) return null
         val nextHeader = ipPacket[6].toInt() and 0xFF
         if (nextHeader != 17) return null
+        val dstPort = ((ipPacket[42].toInt() and 0xFF) shl 8) or (ipPacket[43].toInt() and 0xFF)
+        if (dstPort != 53) return null
 
         val owner = resolvePacketOwner?.let { resolver ->
             runCatching {
                 val srcAddr = InetAddress.getByAddress(ipPacket.copyOfRange(8, 24))
                 val dstAddr = InetAddress.getByAddress(ipPacket.copyOfRange(24, 40))
                 val srcPort = ((ipPacket[40].toInt() and 0xFF) shl 8) or (ipPacket[41].toInt() and 0xFF)
-                val dstPort = ((ipPacket[42].toInt() and 0xFF) shl 8) or (ipPacket[43].toInt() and 0xFF)
                 resolver(nextHeader, srcAddr, srcPort, dstAddr, dstPort)
             }.getOrNull()
         }
@@ -2340,6 +2427,18 @@ class DnsPacketEngine(
 
         if (!bypassLocalBlocking && !healedTemporarily && !engine.isExplicitlyAllowed(question.domain)) {
             val hostLower = question.domain.lowercase(Locale.ROOT)
+
+            // Anti-Bypass DoH delle app (dns.google, cloudflare-dns.com, ecc.) -> NXDOMAIN per forzare il filtro NextShield
+            if (currentSnapshot.blockAppDnsBypass && matchesDomainSuffix(hostLower, DOH_BYPASS_DOMAINS)) {
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, nxDomain = true)
+            }
+
+            // Scudo SDK Pubblicitari Mobile (AdMob, AppLovin, Unity, Vungle, Ogury, InMobi, BidMachine, Criteo, Taboola)
+            if (currentSnapshot.blockMobileAdSdks && matchesDomainSuffix(hostLower, MOBILE_AD_SDK_DOMAINS)) {
+                ProtectionStateStore.recordBlocked(question.domain, packageName, appName)
+                return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
+            }
 
             // Wave 4 Proposta 01: Scudo Banner Cookie & Popup Web (CMP Blocker)
             if (currentSnapshot.cookieShieldEnabled &&
@@ -3013,6 +3112,64 @@ class DnsPacketEngine(
             "doh.dns.apple.com",
             "_dns.resolver.arpa"
         )
+
+        private val DOH_BYPASS_DOMAINS: List<String> = listOf(
+            "dns.google",
+            "dns.google.com",
+            "cloudflare-dns.com",
+            "mozilla.cloudflare-dns.com",
+            "one.one.one.one",
+            "dns.quad9.net",
+            "doh.opendns.com",
+            "dns.adguard-dns.com",
+            "dns.nextdns.io",
+            "doh.cleanbrowsing.org",
+            "doh.pub",
+            "dns.alidns.com"
+        )
+
+        private val MOBILE_AD_SDK_DOMAINS: List<String> = listOf(
+            "applovin.com",
+            "applvn.com",
+            "unityads.unity3d.com",
+            "vungle.com",
+            "liftoff.io",
+            "ironsrc.com",
+            "supersonicads.com",
+            "ogury.co",
+            "ogury.io",
+            "presage.io",
+            "inmobi.com",
+            "inmobicdn.net",
+            "bidmachine.io",
+            "mintegral.com",
+            "rayjump.com",
+            "pangle.io",
+            "pangleglobal.com",
+            "fyber.com",
+            "inner-active.mobi",
+            "amazon-adsystem.com",
+            "criteo.com",
+            "criteo.net",
+            "pubmatic.com",
+            "rubiconproject.com",
+            "openx.net",
+            "casalemedia.com",
+            "taboola.com",
+            "outbrain.com",
+            "moloco.com",
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "adservice.google.com",
+            "app-measurement.com"
+        )
+
+        private fun matchesDomainSuffix(hostLower: String, suffixes: List<String>): Boolean {
+            return suffixes.any { suffix ->
+                hostLower == suffix || hostLower.endsWith(".\$suffix")
+            }
+        }
     }
 }
 `
@@ -3183,9 +3340,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.state.ProtectionStateStore
-import java.net.InetSocketAddress
-import java.net.Socket
+import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
 
 data class DiscoveredWifiNetwork(
     val ssid: String,
@@ -3216,6 +3374,12 @@ object WifiAutomationManager {
 
     @Volatile
     private var lastOnWifi: Boolean? = null
+
+    @Volatile
+    private var lastWifiNetworkHandle: Long? = null
+
+    @Volatile
+    private var lastEvaluatedSsid: String? = null
 
     @Volatile
     private var lastHomeDetected: Boolean = false
@@ -3355,19 +3519,38 @@ object WifiAutomationManager {
         }
     }
 
+    suspend fun reevaluateCurrentNetwork(
+        context: Context,
+        forceProbe: Boolean = true
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val wifiNet = findPhysicalWifiNetwork(context)
+        val caps = wifiNet?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
+            ?: runCatching { cm?.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        evaluateActiveNetwork(context, caps, forceProbe = forceProbe)
+    }
+
     suspend fun evaluateActiveNetwork(
         context: Context,
         capabilities: NetworkCapabilities?,
         forceProbe: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         val cfg = loadConfig(context)
-        val onWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val physicalWifiNet = findPhysicalWifiNetwork(context)
+        val onWifi = physicalWifiNet != null ||
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val currentSsid = if (onWifi) readCurrentSsid(context, capabilities) else null
+        val currentHandle = physicalWifiNet?.networkHandle
         val now = System.currentTimeMillis()
-        val transportChanged = lastOnWifi != onWifi
-        if (!forceProbe && !transportChanged && (now - lastProbeEpochMs) < PROBE_DEBOUNCE_MS) {
+        val networkChanged = lastOnWifi != onWifi ||
+            lastWifiNetworkHandle != currentHandle ||
+            lastEvaluatedSsid != currentSsid
+        if (!forceProbe && !networkChanged && (now - lastProbeEpochMs) < PROBE_DEBOUNCE_MS) {
             return@withContext lastHomeDetected
         }
         lastOnWifi = onWifi
+        lastWifiNetworkHandle = currentHandle
+        lastEvaluatedSsid = currentSsid
         lastProbeEpochMs = now
 
         if (!onWifi) {
@@ -3376,16 +3559,17 @@ object WifiAutomationManager {
             return@withContext false
         }
 
-        val currentSsid = readCurrentSsid(context, capabilities)
         if (currentSsid != null) {
             rememberSsids(context, listOf(currentSsid))
         }
 
         val matchedSsid = currentSsid != null && cfg.trustedSsids.any { it.equals(currentSsid, ignoreCase = true) }
+        // Se Android fornisce lo SSID reale (es. Wi-Fi ufficio) e NON è tra gli SSID di casa fidati,
+        // escludiamo immediatamente la rete domestica senza lanciare probe LAN fallaci.
+        val knownNonHomeSsid = currentSsid != null && cfg.trustedSsids.isNotEmpty() && !matchedSsid
         val piHoleCfg = PiHoleSyncManager.loadConfig(context)
-        val physicalWifiNet = findPhysicalWifiNetwork(context)
-        val piHoleReachable = if (cfg.detectHomeByPiHoleLan) {
-            isPiHoleLanReachable(piHoleCfg.baseUrl, physicalWifiNet)
+        val piHoleReachable = if (!matchedSsid && !knownNonHomeSsid && cfg.detectHomeByPiHoleLan) {
+            isPiHoleLanReachable(piHoleCfg.baseUrl, piHoleCfg.apiVersion, physicalWifiNet)
         } else {
             false
         }
@@ -3427,17 +3611,85 @@ object WifiAutomationManager {
         runCatching { PiHoleSyncManager.syncNow(context, piHoleCfg) }
     }
 
-    private fun isPiHoleLanReachable(baseUrl: String, wifiNetwork: Network? = null): Boolean {
-        val uri = runCatching { URI(baseUrl.trim()) }.getOrNull() ?: return false
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
-        val port = if (uri.port > 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+    internal fun isPrivateLanHost(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]")
+        if (host.isEmpty() || host == "localhost" || host == "127.0.0.1" || host == "::1") return false
+        val ipv4Parts = host.split(".")
+        if (ipv4Parts.size == 4 && ipv4Parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }) {
+            val a = ipv4Parts[0].toInt()
+            val b = ipv4Parts[1].toInt()
+            // Esclude Tailscale/CGNAT (100.64.0.0/10) e IP pubblici: accetta solo LAN RFC1918
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+        }
+        if (host.contains(":")) {
+            return host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")
+        }
+        return host == "pi.hole" ||
+            host.endsWith(".local") ||
+            host.endsWith(".lan") ||
+            host.endsWith(".home") ||
+            host.endsWith(".internal") ||
+            !host.contains(".")
+    }
+
+    private fun readHttpProbe(wifiNetwork: Network, fullUrl: String): Pair<String, String>? {
         return runCatching {
-            Socket().use { socket ->
-                wifiNetwork?.let { runCatching { it.bindSocket(socket) } }
-                socket.connect(InetSocketAddress(host, port), 700)
-                true
+            val conn = (wifiNetwork.openConnection(URL(fullUrl)) as? HttpURLConnection) ?: return@runCatching null
+            try {
+                conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 900
+                conn.readTimeout = 900
+                conn.setRequestProperty("Accept", "application/json")
+                val code = conn.responseCode
+                if (code !in 200..401) return@runCatching null
+                val contentType = conn.contentType.orEmpty()
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText().take(4096) }.orEmpty()
+                contentType to body
+            } finally {
+                conn.disconnect()
             }
-        }.getOrDefault(false)
+        }.getOrNull()
+    }
+
+    private fun isPiHoleLanReachable(
+        baseUrl: String,
+        apiVersion: String,
+        wifiNetwork: Network? = null
+    ): Boolean {
+        val net = wifiNetwork ?: return false
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val uri = runCatching { URI(cleanBase) }.getOrNull() ?: return false
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        if (!isPrivateLanHost(host)) return false
+
+        return if (apiVersion.equals("v5", ignoreCase = true)) {
+            val verResp = readHttpProbe(net, "\$cleanBase/admin/api.php?version") ?: return false
+            if (!verResp.first.contains("json", ignoreCase = true)) return false
+            val verOk = runCatching { JSONObject(verResp.second).optInt("version", -1) >= 2 }.getOrDefault(false)
+            if (!verOk) return false
+            val statusResp = readHttpProbe(net, "\$cleanBase/admin/api.php?status") ?: return false
+            val statusVal = runCatching { JSONObject(statusResp.second).optString("status", "") }.getOrDefault("")
+            statusVal == "enabled" || statusVal == "disabled"
+        } else {
+            // Pi-hole v6: /api/auth restituisce sempre JSON con {"session":{"valid":...,"totp":...}}
+            val authResp = readHttpProbe(net, "\$cleanBase/api/auth")
+            if (authResp != null && authResp.first.contains("json", ignoreCase = true)) {
+                val authOk = runCatching {
+                    val session = JSONObject(authResp.second).optJSONObject("session")
+                    session != null && session.has("valid") && (session.has("totp") || session.has("sid"))
+                }.getOrDefault(false)
+                if (authOk) return true
+            }
+            val verResp = readHttpProbe(net, "\$cleanBase/api/info/version") ?: return false
+            if (!verResp.first.contains("json", ignoreCase = true)) return false
+            runCatching {
+                val root = JSONObject(verResp.second)
+                val vObj = root.optJSONObject("version")
+                vObj != null && (vObj.has("ftl") || vObj.has("core") || vObj.has("web"))
+            }.getOrDefault(false)
+        }
     }
 }
 `
@@ -5941,13 +6193,48 @@ object PiHoleSyncManager {
         if (base.isBlank() || !SecureSecretStore.isAllowedPiHoleBaseUrl(base)) return@withContext false
         runCatching {
             val probeClient = standardClient.newBuilder()
-                .connectTimeout(1500, TimeUnit.MILLISECONDS)
-                .readTimeout(1500, TimeUnit.MILLISECONDS)
+                .connectTimeout(1200, TimeUnit.MILLISECONDS)
+                .readTimeout(1200, TimeUnit.MILLISECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
-            val url = if (cfg.apiVersion == "v5") "\$base/admin/api.php?version" else "\$base/api/info/version"
-            val req = Request.Builder().url(url).get().build()
-            probeClient.newCall(req).execute().use { resp ->
-                resp.code in 200..403
+            if (cfg.apiVersion == "v5") {
+                val req = Request.Builder().url("\$base/admin/api.php?version").get().build()
+                val verOk = probeClient.newCall(req).execute().use { resp ->
+                    val ct = resp.header("Content-Type").orEmpty()
+                    val body = resp.body?.string().orEmpty()
+                    resp.code == 200 && ct.contains("json", ignoreCase = true) &&
+                        runCatching { JSONObject(body).optInt("version", -1) >= 2 }.getOrDefault(false)
+                }
+                if (!verOk) return@runCatching false
+                val stReq = Request.Builder().url("\$base/admin/api.php?status").get().build()
+                probeClient.newCall(stReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val st = runCatching { JSONObject(body).optString("status", "") }.getOrDefault("")
+                    resp.code == 200 && (st == "enabled" || st == "disabled")
+                }
+            } else {
+                val authReq = Request.Builder().url("\$base/api/auth").get().build()
+                val authOk = probeClient.newCall(authReq).execute().use { resp ->
+                    val ct = resp.header("Content-Type").orEmpty()
+                    val body = resp.body?.string().orEmpty()
+                    resp.code in 200..401 && ct.contains("json", ignoreCase = true) &&
+                        runCatching {
+                            val session = JSONObject(body).optJSONObject("session")
+                            session != null && session.has("valid") && (session.has("totp") || session.has("sid"))
+                        }.getOrDefault(false)
+                }
+                if (authOk) return@runCatching true
+                val verReq = Request.Builder().url("\$base/api/info/version").get().build()
+                probeClient.newCall(verReq).execute().use { resp ->
+                    val ct = resp.header("Content-Type").orEmpty()
+                    val body = resp.body?.string().orEmpty()
+                    resp.code == 200 && ct.contains("json", ignoreCase = true) &&
+                        runCatching {
+                            val vObj = JSONObject(body).optJSONObject("version")
+                            vObj != null && (vObj.has("ftl") || vObj.has("core") || vObj.has("web"))
+                        }.getOrDefault(false)
+                }
             }
         }.getOrDefault(false)
     }
@@ -9625,6 +9912,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ProtectionStateStore.setScreenInteractive(true)
+        lifecycleScope.launch(Dispatchers.IO) {
+            WifiAutomationManager.reevaluateCurrentNetwork(applicationContext, forceProbe = true)
+        }
     }
 
     override fun onPause() {
@@ -14017,6 +14307,103 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                // Card Anti-Bypass DNS/DoH delle app & Scudo SDK Pubblicitari Mobile
+                                Card(
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Anti-Bypass DNS & SDK Mobile",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Blocca bypass DNS/DoH delle app",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                Text(
+                                                    text = "Intercetta 8.8.8.8, 1.1.1.1 e 9.9.9.9 nel tunnel e blocca DoH di Chrome/SDK (escludi WARP se lo usi).",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            }
+                                            Switch(
+                                                checked = liveState.blockAppDnsBypass,
+                                                onCheckedChange = { enabled ->
+                                                    ProtectionStateStore.setAppDnsBypassAndSdkShield(
+                                                        this@MainActivity,
+                                                        blockAppDnsBypass = enabled
+                                                    )
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = SapphirePrimary,
+                                                    uncheckedThumbColor = SapphireMuted,
+                                                    uncheckedTrackColor = SapphireInputBg
+                                                )
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Scudo SDK Pubblicitari Mobile",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SapphireOnSurface
+                                                )
+                                                Text(
+                                                    text = "Blocca banner e video terze parti (AdMob, AppLovin, Unity, Ogury, InMobi, Criteo, Taboola).",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SapphireMuted
+                                                )
+                                            }
+                                            Switch(
+                                                checked = liveState.blockMobileAdSdks,
+                                                onCheckedChange = { enabled ->
+                                                    ProtectionStateStore.setAppDnsBypassAndSdkShield(
+                                                        this@MainActivity,
+                                                        blockMobileAdSdks = enabled
+                                                    )
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = SapphirePrimary,
+                                                    uncheckedThumbColor = SapphireMuted,
+                                                    uncheckedTrackColor = SapphireInputBg
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
                                 // Card Pulizia Link (Share Sheet) & Scudo Anti-CNAME Cloaking
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
@@ -14646,11 +15033,15 @@ class MainActivity : ComponentActivity() {
                                                         color = SapphireOnSurface
                                                     )
                                                     val serverLabel = piHoleConfig.baseUrl.ifBlank { "Non configurato" }
+                                                    val detectedSsid = WifiAutomationManager.readCurrentSsid(this@MainActivity)
                                                     Text(
-                                                        text = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
-                                                            "Wi-Fi Casa rilevato · \$serverLabel"
-                                                        } else {
-                                                            "Server: \$serverLabel"
+                                                        text = when {
+                                                            liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause ->
+                                                                "Connesso a Wi-Fi Casa · \$serverLabel"
+                                                            !detectedSsid.isNullOrBlank() ->
+                                                                "Fuori casa (Wi-Fi: \$detectedSsid) · \$serverLabel"
+                                                            else ->
+                                                                "Fuori casa · Server: \$serverLabel"
                                                         },
                                                         fontSize = 11.sp,
                                                         color = SapphirePillActive,
@@ -14668,8 +15059,12 @@ class MainActivity : ComponentActivity() {
                                                         val updatedWifi = wifiAutoConfig.copy(autoPauseOnHomeWifi = nextOn)
                                                         wifiAutoConfig = updatedWifi
                                                         WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
-                                                        if (liveState.pausedByHomeWifi) {
-                                                            ProtectionStateStore.setOverrideHomeWifiPause(!nextOn)
+                                                        if (!nextOn) {
+                                                            ProtectionStateStore.setHomeWifiStatus(false, null)
+                                                        } else {
+                                                            coroutineScope.launch(Dispatchers.IO) {
+                                                                WifiAutomationManager.reevaluateCurrentNetwork(applicationContext, forceProbe = true)
+                                                            }
                                                         }
                                                     },
                                                     colors = SwitchDefaults.colors(
@@ -15303,8 +15698,12 @@ class MainActivity : ComponentActivity() {
                                     val updatedWifi = wifiAutoConfig.copy(autoPauseOnHomeWifi = nextOn)
                                     wifiAutoConfig = updatedWifi
                                     WifiAutomationManager.saveConfig(this@MainActivity, updatedWifi)
-                                    if (liveState.pausedByHomeWifi) {
-                                        ProtectionStateStore.setOverrideHomeWifiPause(!nextOn)
+                                    if (!nextOn) {
+                                        ProtectionStateStore.setHomeWifiStatus(false, null)
+                                    } else {
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            WifiAutomationManager.reevaluateCurrentNetwork(applicationContext, forceProbe = true)
+                                        }
                                     }
                                 },
                                 colors = SwitchDefaults.colors(
@@ -15330,8 +15729,8 @@ class MainActivity : ComponentActivity() {
                             )
                             Text(
                                 text = when {
-                                    isOnHomeWifiNow -> "Attivo · Wi-Fi casa"
-                                    isPiHoleCasaOn -> "Attivo · Opzioni ›"
+                                    isOnHomeWifiNow -> "Connesso · Wi-Fi casa"
+                                    isPiHoleCasaOn -> "Pronto · Fuori casa"
                                     else -> "Spento · Opzioni ›"
                                 },
                                 fontSize = 11.sp,

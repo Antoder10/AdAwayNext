@@ -90,6 +90,75 @@ function deterministicLatency(domain: string, base: number): number {
   return base + (hash % 14);
 }
 
+export const DOH_BYPASS_DOMAINS: readonly string[] = [
+  'dns.google',
+  'dns.google.com',
+  'cloudflare-dns.com',
+  'mozilla.cloudflare-dns.com',
+  'one.one.one.one',
+  'dns.quad9.net',
+  'doh.opendns.com',
+  'dns.adguard-dns.com',
+  'dns.nextdns.io',
+  'doh.cleanbrowsing.org',
+  'doh.pub',
+  'dns.alidns.com'
+];
+
+export const MOBILE_AD_SDK_DOMAINS: readonly string[] = [
+  'applovin.com',
+  'applvn.com',
+  'unityads.unity3d.com',
+  'vungle.com',
+  'liftoff.io',
+  'ironsrc.com',
+  'supersonicads.com',
+  'ogury.co',
+  'ogury.io',
+  'presage.io',
+  'inmobi.com',
+  'inmobicdn.net',
+  'bidmachine.io',
+  'mintegral.com',
+  'rayjump.com',
+  'pangle.io',
+  'pangleglobal.com',
+  'fyber.com',
+  'inner-active.mobi',
+  'amazon-adsystem.com',
+  'criteo.com',
+  'criteo.net',
+  'pubmatic.com',
+  'rubiconproject.com',
+  'openx.net',
+  'casalemedia.com',
+  'taboola.com',
+  'outbrain.com',
+  'moloco.com',
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'adservice.google.com',
+  'app-measurement.com'
+];
+
+function matchesDomainSuffixList(normalizedDomain: string, list: readonly string[]): string | null {
+  for (const suffix of list) {
+    if (normalizedDomain === suffix || normalizedDomain.endsWith(`.${suffix}`)) {
+      return suffix;
+    }
+  }
+  return null;
+}
+
+export function matchDohBypassDomain(domain: string): string | null {
+  return matchesDomainSuffixList(normalizeDomain(domain), DOH_BYPASS_DOMAINS);
+}
+
+export function matchMobileAdSdkDomain(domain: string): string | null {
+  return matchesDomainSuffixList(normalizeDomain(domain), MOBILE_AD_SDK_DOMAINS);
+}
+
 export function getActiveRuleCount(config: AdAwayConfig): number {
   const sourceRules = config.sources
     .filter((s) => s.enabled)
@@ -265,6 +334,36 @@ export function evaluateDomain(
         matchedSource: source.label,
         resolvedIp: blockTarget,
         latencyMs: 2
+      };
+    }
+  }
+
+  if (config.proDnsEngine?.blockAppDnsBypass) {
+    const dohBypassMatch = matchDohBypassDomain(normalizedDomain);
+    if (dohBypassMatch) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: `Anti-Bypass DoH app (${dohBypassMatch}): forza il fallback al filtro NextShield`,
+        matchedSource: 'Anti-Bypass DNS/DoH',
+        resolvedIp: 'NXDOMAIN',
+        latencyMs: 1
+      };
+    }
+  }
+
+  if (config.proDnsEngine?.blockMobileAdSdks) {
+    const sdkMatch = matchMobileAdSdkDomain(normalizedDomain);
+    if (sdkMatch) {
+      return {
+        domain: rawDomain,
+        normalizedDomain,
+        verdict: 'blocked',
+        reason: `Scudo SDK Pubblicitari Mobile (${sdkMatch})`,
+        matchedSource: 'Scudo SDK Mobile',
+        resolvedIp: blockTarget,
+        latencyMs: 1
       };
     }
   }

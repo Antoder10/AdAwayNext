@@ -623,9 +623,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 >
                   {config.piHoleSync.enabled
                     ? wifiState.isPausedByHomeWifi
-                      ? 'Attivo · Wi-Fi casa · Opzioni LAN ›'
-                      : 'Attivo · Auto-sync · Opzioni LAN ›'
-                    : 'Spento · Tocca switch · Opzioni LAN ›'}
+                      ? 'Connesso · Wi-Fi casa · Opzioni ›'
+                      : 'Pronto · Fuori casa · Opzioni ›'
+                    : 'Spento · Tocca switch · Opzioni ›'}
                 </p>
               </div>
             </div>

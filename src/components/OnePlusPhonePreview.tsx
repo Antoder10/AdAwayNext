@@ -61,6 +61,7 @@ import type {
   EngineMode,
   PiHoleRemoteMaintenanceAction,
   PiHoleRemotePauseMinutes,
+  ProDnsEngineSettings,
   TemporaryAllowDurationMinutes,
   TrafficLogEntry,
   UpstreamDnsId,
@@ -108,6 +109,7 @@ interface OnePlusPhonePreviewProps {
   onStartSelfHealing?: (appId: string) => void;
   onDisableSimpleMode?: () => void;
   onSetAppFirewallMode?: (packageName: string, appName: string, mode: AppFirewallMode) => void;
+  onUpdateProDns?: (patch: Partial<ProDnsEngineSettings>) => void;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -157,7 +159,8 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
   onSimulatePhishingThreat,
   onStartSelfHealing,
   onDisableSimpleMode,
-  onSetAppFirewallMode
+  onSetAppFirewallMode,
+  onUpdateProDns
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>('shield');
   const [settingsSub, setSettingsSub] = useState<'system' | 'apps'>('system');
@@ -821,8 +824,8 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                           >
                             {config.piHoleSync.enabled
                               ? wifiState.isOnHomeWifi
-                                ? 'Attivo · Wi-Fi casa'
-                                : 'Attivo · Opzioni ›'
+                                ? 'Connesso · Wi-Fi casa'
+                                : 'Pronto · Fuori casa'
                               : 'Spento · Opzioni ›'}
                           </p>
                         </div>
@@ -3041,6 +3044,82 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
                               })}
                             </div>
                           )}
+                        </div>
+
+                        {/* Card 1.5: Anti-Bypass DNS/DoH & SDK Pubblicitari Mobile (1-tap toggles) */}
+                        <div
+                          data-testid="phone-anti-bypass-card"
+                          className="rounded-[24px] bg-[#142646] p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Shield
+                              className="w-3.5 h-3.5 text-[#93C5FD] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <h3 className="font-display text-[12.5px] font-semibold text-white break-words leading-snug">
+                              Anti-Bypass DNS &amp; SDK Mobile
+                            </h3>
+                          </div>
+
+                          <div className="rounded-[14px] bg-[#0E1B33] px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-[10.5px] font-semibold text-white break-words leading-snug">
+                                Blocca bypass DNS/DoH app
+                              </p>
+                              <p className="text-[9px] text-[#A3BBE0] break-words leading-snug">
+                                Intercetta 8.8.8.8 / 1.1.1.1 e blocca DoH
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              data-testid="phone-switch-dns-bypass"
+                              aria-checked={config.proDnsEngine.blockAppDnsBypass}
+                              aria-label="Blocca bypass DNS e DoH delle app"
+                              onClick={() =>
+                                onUpdateProDns?.({
+                                  blockAppDnsBypass: !config.proDnsEngine.blockAppDnsBypass
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                config.proDnsEngine.blockAppDnsBypass
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'bg-[#1E3764] text-[#A3BBE0]'
+                              }`}
+                            >
+                              {config.proDnsEngine.blockAppDnsBypass ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+
+                          <div className="rounded-[14px] bg-[#0E1B33] px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-[10.5px] font-semibold text-white break-words leading-snug">
+                                Scudo SDK Pubblicitari Mobile
+                              </p>
+                              <p className="text-[9px] text-[#A3BBE0] break-words leading-snug">
+                                AdMob, AppLovin, Unity, InMobi, Vungle
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              data-testid="phone-switch-mobile-sdks"
+                              aria-checked={config.proDnsEngine.blockMobileAdSdks}
+                              aria-label="Scudo SDK pubblicitari mobile"
+                              onClick={() =>
+                                onUpdateProDns?.({
+                                  blockMobileAdSdks: !config.proDnsEngine.blockMobileAdSdks
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer ${
+                                config.proDnsEngine.blockMobileAdSdks
+                                  ? 'bg-[#C7DDFE] text-[#0B1528]'
+                                  : 'bg-[#1E3764] text-[#A3BBE0]'
+                              }`}
+                            >
+                              {config.proDnsEngine.blockMobileAdSdks ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
                         </div>
 
                         {/* Card 2: Backup Completo & Importazione (Idea 05) */}

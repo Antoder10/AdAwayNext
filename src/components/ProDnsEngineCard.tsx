@@ -9,6 +9,8 @@ interface ProDnsEngineCardProps {
 }
 
 const PRO_DNS_TEST_PRESETS: Array<{ label: string; value: string; qType: 'A' | 'AAAA' | 'HTTPS' }> = [
+  { label: 'Bypass DoH (dns.google)', value: 'dns.google', qType: 'A' },
+  { label: 'SDK Mobile (AppLovin)', value: 'd.applovin.com', qType: 'A' },
   { label: 'Canary DoH (RFC 9462)', value: 'use-application-dns.net', qType: 'A' },
   { label: 'CNAME Multi-Hop', value: 'metrics.corriere.it', qType: 'A' },
   { label: 'HTTPS Type 65 QUIC', value: 'googleads.g.doubleclick.net', qType: 'HTTPS' },
@@ -20,7 +22,7 @@ export const ProDnsEngineCard: React.FC<ProDnsEngineCardProps> = ({
   config,
   onUpdateProDns
 }) => {
-  const [probeInput, setProbeInput] = useState<string>('use-application-dns.net');
+  const [probeInput, setProbeInput] = useState<string>('dns.google');
   const [queryType, setQueryType] = useState<'A' | 'AAAA' | 'HTTPS'>('A');
   const pro = config.proDnsEngine;
 
@@ -30,6 +32,8 @@ export const ProDnsEngineCard: React.FC<ProDnsEngineCardProps> = ({
   );
 
   const activeFeaturesCount = [
+    pro.blockAppDnsBypass,
+    pro.blockMobileAdSdks,
     pro.blockDohCanaries,
     pro.stripHttpsSvcbQuic,
     pro.deepMultiHopCname,
@@ -48,16 +52,16 @@ export const ProDnsEngineCard: React.FC<ProDnsEngineCardProps> = ({
           <div className="flex items-center gap-2 text-xs text-[#52698A] dark:text-[#93C5FD]">
             <span>Motore Kotlin API 36</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">{activeFeaturesCount}/5 moduli attivi</span>
+            <span className="font-mono tabular-nums">{activeFeaturesCount}/7 moduli attivi</span>
             <span aria-hidden="true">·</span>
             <span>Obiettivo 97%+ in 5G</span>
           </div>
           <h2 className="text-base font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">
-            Motore DNS Android Pro (Anti-Bypass 5G &amp; CNAME Multi-Hop)
+            Motore DNS Android Pro (Anti-Bypass 5G &amp; SDK Mobile)
           </h2>
           <p className="text-xs text-[#52698A] dark:text-[#A3BBE0] max-w-2xl">
-            Chiude i bypass moderni di Chrome/Android 16 (DoH canary, record HTTPS/SVCB HTTP/3,
-            CNAME nascosti e liste Adblock ||domain^) quando sei fuori casa senza Pi-hole.
+            Chiude i bypass moderni di Chrome e app Android 16 (DNS pubblici hardcoded, DoH, SDK
+            pubblicitari in-app, record HTTPS/SVCB HTTP/3 e CNAME nascosti) con toggle 1-tap.
           </p>
         </div>
 
@@ -67,8 +71,44 @@ export const ProDnsEngineCard: React.FC<ProDnsEngineCardProps> = ({
         </div>
       </div>
 
-      {/* 5 Pro Engine Toggles */}
+      {/* 7 Pro Engine Toggles */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="flex items-start justify-between gap-3 rounded-[16px] bg-[#F7FAFE] dark:bg-[#0E1B33] border border-[#E3ECF9] dark:border-[#1E3764] p-3.5 cursor-pointer">
+          <div className="space-y-0.5">
+            <span className="block text-xs font-semibold text-[#0F1C2E] dark:text-white">
+              Blocca bypass DNS/DoH delle app
+            </span>
+            <span className="block text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Intercetta 8.8.8.8 / 1.1.1.1 nel tunnel VPN e blocca DoH di app come Sofascore e Tinder.
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            data-testid="toggle-pro-app-dns-bypass"
+            checked={pro.blockAppDnsBypass}
+            onChange={(e) => onUpdateProDns({ blockAppDnsBypass: e.target.checked })}
+            className="mt-0.5 h-4 w-4 accent-[#3B82F6] cursor-pointer shrink-0"
+          />
+        </label>
+
+        <label className="flex items-start justify-between gap-3 rounded-[16px] bg-[#F7FAFE] dark:bg-[#0E1B33] border border-[#E3ECF9] dark:border-[#1E3764] p-3.5 cursor-pointer">
+          <div className="space-y-0.5">
+            <span className="block text-xs font-semibold text-[#0F1C2E] dark:text-white">
+              Scudo SDK Pubblicitari Mobile
+            </span>
+            <span className="block text-[11px] text-[#52698A] dark:text-[#A3BBE0]">
+              Blocca AdMob, AppLovin, Unity, InMobi, IronSource e Vungle senza toccare login o chat.
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            data-testid="toggle-pro-mobile-ad-sdks"
+            checked={pro.blockMobileAdSdks}
+            onChange={(e) => onUpdateProDns({ blockMobileAdSdks: e.target.checked })}
+            className="mt-0.5 h-4 w-4 accent-[#3B82F6] cursor-pointer shrink-0"
+          />
+        </label>
+
         <label className="flex items-start justify-between gap-3 rounded-[16px] bg-[#F7FAFE] dark:bg-[#0E1B33] border border-[#E3ECF9] dark:border-[#1E3764] p-3.5 cursor-pointer">
           <div className="space-y-0.5">
             <span className="block text-xs font-semibold text-[#0F1C2E] dark:text-white">

@@ -185,3 +185,67 @@ test('evaluateProDnsPipeline handles DoH canary NXDOMAIN, multi-hop CNAME cloaki
   assert.equal(adblockAllow.ruleKind, 'adblock_rule');
   assert.equal(adblockAllow.verdict, 'allowed');
 });
+
+test('Anti-Bypass DNS/DoH and Mobile Ad SDK Shield respect 1-tap toggles, whitelist, and never break app APIs', async () => {
+  const { evaluateDomain } = await import('./filterEngine');
+
+  const enabledCfg = cloneConfig({
+    proDnsEngine: {
+      ...DEFAULT_CONFIG.proDnsEngine,
+      blockAppDnsBypass: true,
+      blockMobileAdSdks: true
+    }
+  });
+
+  // DoH bypass endpoints blocked when ON
+  const dohPipe = evaluateProDnsPipeline('dns.google', enabledCfg, 'A');
+  assert.equal(dohPipe.ruleKind, 'doh_bypass');
+  assert.equal(dohPipe.verdict, 'blocked');
+  assert.match(dohPipe.dnsResponse, /NXDOMAIN/);
+
+  const dohEval = evaluateDomain('cloudflare-dns.com', enabledCfg);
+  assert.equal(dohEval.verdict, 'blocked');
+
+  // Mobile Ad SDK domains (Sofascore / Tinder ad mediation) blocked when ON
+  const sdkPipe = evaluateProDnsPipeline('d.applovin.com', enabledCfg, 'A');
+  assert.equal(sdkPipe.ruleKind, 'mobile_ad_sdk');
+  assert.equal(sdkPipe.verdict, 'blocked');
+
+  const inmobiEval = evaluateDomain('ads.inmobi.com', enabledCfg);
+  assert.equal(inmobiEval.verdict, 'blocked');
+
+  // Core app APIs (Sofascore scores, Tinder auth/chat) remain ALLOWED
+  assert.equal(evaluateDomain('api.sofascore.com', enabledCfg).verdict, 'allowed');
+  assert.equal(evaluateDomain('api.gotinder.com', enabledCfg).verdict, 'allowed');
+
+  // Turning toggles OFF immediately allows them (zero-risk fallback)
+  const disabledCfg = cloneConfig({
+    proDnsEngine: {
+      ...DEFAULT_CONFIG.proDnsEngine,
+      blockAppDnsBypass: false,
+      blockMobileAdSdks: false
+    }
+  });
+  assert.equal(evaluateProDnsPipeline('dns.google', disabledCfg, 'A').verdict, 'allowed');
+  assert.equal(evaluateDomain('dns.google', disabledCfg).verdict, 'allowed');
+  assert.equal(evaluateProDnsPipeline('d.applovin.com', disabledCfg, 'A').verdict, 'allowed');
+  assert.equal(evaluateDomain('ads.inmobi.com', disabledCfg).verdict, 'allowed');
+
+  // Explicit whitelist overrides Mobile Ad SDK shield even when ON
+  const whitelistedCfg = cloneConfig({
+    proDnsEngine: {
+      ...DEFAULT_CONFIG.proDnsEngine,
+      blockMobileAdSdks: true
+    },
+    whitelist: [
+      {
+        id: 'wl-sdk-test',
+        host: 'd.applovin.com',
+        addedAt: '2026-01-01T00:00:00Z',
+        note: 'Test override'
+      }
+    ]
+  });
+  assert.equal(evaluateDomain('d.applovin.com', whitelistedCfg).verdict, 'allowed');
+});
+

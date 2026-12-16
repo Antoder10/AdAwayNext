@@ -2685,6 +2685,7 @@ export default function App() {
             onStartSelfHealing={handleStartSelfHealing}
             onDisableSimpleMode={() => handleUpdateFamilyQr({ simpleModeEnabled: false })}
             onSetAppFirewallMode={handleSetAppFirewallMode}
+            onUpdateProDns={handleUpdateProDns}
           />
         </aside>
       </div>
@@ -2756,6 +2757,7 @@ export default function App() {
               onStartSelfHealing={handleStartSelfHealing}
               onDisableSimpleMode={() => handleUpdateFamilyQr({ simpleModeEnabled: false })}
               onSetAppFirewallMode={handleSetAppFirewallMode}
+              onUpdateProDns={handleUpdateProDns}
             />
           </aside>
         </div>

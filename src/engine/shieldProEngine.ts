@@ -1,4 +1,9 @@
-import { evaluateDomain, normalizeDomain } from './filterEngine';
+import {
+  evaluateDomain,
+  matchDohBypassDomain,
+  matchMobileAdSdkDomain,
+  normalizeDomain
+} from './filterEngine';
 import { normalizePiHoleBaseUrl } from './piholeSync';
 import { evaluateWifiAutomationState } from './statsEngine';
 import type {
@@ -22,7 +27,14 @@ export const DOH_CANARY_DOMAINS: readonly string[] = [
 export interface ProDnsProbeEvaluation {
   input: string;
   normalizedDomain: string;
-  ruleKind: 'doh_canary' | 'https_svcb_quic' | 'cname_multihop' | 'adblock_rule' | 'standard';
+  ruleKind:
+    | 'doh_canary'
+    | 'doh_bypass'
+    | 'mobile_ad_sdk'
+    | 'https_svcb_quic'
+    | 'cname_multihop'
+    | 'adblock_rule'
+    | 'standard';
   verdict: 'blocked' | 'allowed';
   dnsResponse: string;
   reason: string;
@@ -506,6 +518,21 @@ export function evaluateProDnsPipeline(
     };
   }
 
+  // 1b. App DNS/DoH Bypass Blocker
+  if (pro.blockAppDnsBypass) {
+    const dohBypass = matchDohBypassDomain(domain);
+    if (dohBypass) {
+      return {
+        input: trimmed,
+        normalizedDomain: domain,
+        ruleKind: 'doh_bypass',
+        verdict: 'blocked',
+        dnsResponse: 'NXDOMAIN (Anti-Bypass DoH)',
+        reason: `Endpoint DoH di bypass (${dohBypass}) bloccato: forza Chrome, WebView e SDK AdMob a usare il filtro NextShield.`
+      };
+    }
+  }
+
   // 2. Multi-Hop CNAME Cloaking Uncloaking
   const cnameChain = KNOWN_MULTIHOP_CNAME_CHAINS[domain];
   if (pro.deepMultiHopCname && config.linkCleaner.cnameCloakingShield && cnameChain) {
@@ -531,6 +558,21 @@ export function evaluateProDnsPipeline(
       dnsResponse: 'NOERROR (ANCOUNT=0 · Anti-QUIC)',
       reason: 'Record DNS HTTPS (Type 65) svuotato: impedisce al browser di aprire connessioni HTTP/3 QUIC pubblicitarie.'
     };
+  }
+
+  // 4. Mobile Ad SDK Shield (only when blocked — honors explicit whitelist/temp-allow)
+  if (pro.blockMobileAdSdks && standardEval.verdict === 'blocked') {
+    const sdkMatch = matchMobileAdSdkDomain(domain);
+    if (sdkMatch) {
+      return {
+        input: trimmed,
+        normalizedDomain: domain,
+        ruleKind: 'mobile_ad_sdk',
+        verdict: 'blocked',
+        dnsResponse: config.dnsBlockResponse === 'nxdomain' ? 'NXDOMAIN' : '0.0.0.0 / ::',
+        reason: `Scudo SDK Pubblicitari Mobile (${sdkMatch}): banner/video terze parti bloccati senza toccare i contenuti dell'app.`
+      };
+    }
   }
 
   return {

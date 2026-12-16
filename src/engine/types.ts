@@ -741,6 +741,8 @@ export interface ProDnsEngineSettings {
   deepMultiHopCname: boolean;
   adblockSyntaxIndex: boolean;
   fullIpv6Capture: boolean;
+  blockAppDnsBypass: boolean;
+  blockMobileAdSdks: boolean;
 }
 
 // Wave 2 — Proposta 02: Sblocco Lampo «5 Minuti» (Ultimi Domini Bloccati)

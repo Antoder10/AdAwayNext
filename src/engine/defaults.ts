@@ -644,7 +644,9 @@ export const DEFAULT_CONFIG: AdAwayConfig = {
     stripHttpsSvcbQuic: true,
     deepMultiHopCname: true,
     adblockSyntaxIndex: true,
-    fullIpv6Capture: true
+    fullIpv6Capture: true,
+    blockAppDnsBypass: true,
+    blockMobileAdSdks: true
   },
   quickUnblock: {
     enabled: true,

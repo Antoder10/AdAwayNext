@@ -683,8 +683,8 @@ test('Home Wi-Fi Auto-Pause prevents 97%->7% ad leak (no tun0 on Home Wi-Fi, Wi-
   const wifiKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'))?.content ?? '';
   assert.ok(wifiKt.includes('import android.net.Network'));
   assert.ok(wifiKt.includes('fun readCurrentSsid(context: Context, capabilities: NetworkCapabilities? = null): String?'));
-  assert.ok(wifiKt.includes('val currentSsid = readCurrentSsid(context, capabilities)'));
-  assert.ok(wifiKt.includes('wifiNetwork?.let { runCatching { it.bindSocket(socket) } }'));
+  assert.ok(wifiKt.includes('readCurrentSsid(context, capabilities)'));
+  assert.ok(wifiKt.includes('wifiNetwork.openConnection(URL(fullUrl))'));
 });
 
 test('Wave 6 Banking Vault (02) and AI/OEM Telemetry Shield (03) are generated cleanly in Kotlin state, DNS engine, and Compose UI', () => {
@@ -905,4 +905,103 @@ test('MainActivity.kt only accesses declared Kotlin data class properties and co
     `Unresolved Kotlin data class references in MainActivity.kt:\n${violations.join('\n')}`,
   );
 });
+
+test('WifiAutomationManager & PiHoleSyncManager prevent office Wi-Fi false positives for Home Pi-hole detection', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const wifiAutoKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'));
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(wifiAutoKt && piHoleKt && mainKt, 'Expected Kotlin source files to exist');
+
+  assert.ok(
+    !wifiAutoKt.content.includes('Socket().use'),
+    'WifiAutomationManager must NOT rely on blind TCP Socket.connect() probes that match office routers/printers',
+  );
+  assert.ok(
+    wifiAutoKt.content.includes('knownNonHomeSsid'),
+    'WifiAutomationManager must reject known non-home SSIDs (e.g. office Wi-Fi) without falling back to LAN probes',
+  );
+  assert.ok(
+    wifiAutoKt.content.includes('fun isPrivateLanHost('),
+    'WifiAutomationManager must restrict LAN Pi-hole probes to private RFC1918/local hosts',
+  );
+  assert.ok(
+    wifiAutoKt.content.includes('wifiNetwork.openConnection(URL(fullUrl))') &&
+      wifiAutoKt.content.includes('conn.instanceFollowRedirects = false') &&
+      wifiAutoKt.content.includes('/api/auth'),
+    'WifiAutomationManager must bind Pi-hole JSON fingerprint probe strictly to physical Wi-Fi without redirects',
+  );
+  assert.ok(
+    wifiAutoKt.content.includes('lastWifiNetworkHandle') &&
+      wifiAutoKt.content.includes('lastEvaluatedSsid'),
+    'WifiAutomationManager must invalidate cached home state when Wi-Fi network handle or SSID changes',
+  );
+  assert.ok(
+    !piHoleKt.content.includes('resp.code in 200..403'),
+    'PiHoleSyncManager.probePiHoleReachable must NOT treat arbitrary HTTP 200..403 responses as Pi-hole',
+  );
+  assert.ok(
+    piHoleKt.content.includes('.followRedirects(false)') &&
+      piHoleKt.content.includes('/api/auth'),
+    'PiHoleSyncManager.probePiHoleReachable must verify Pi-hole JSON API signature without redirects',
+  );
+  assert.ok(
+    mainKt.content.includes('WifiAutomationManager.reevaluateCurrentNetwork(') &&
+      mainKt.content.includes('"Pronto · Fuori casa"') &&
+      mainKt.content.includes('"Connesso · Wi-Fi casa"'),
+    'MainActivity must re-evaluate Wi-Fi on resume and distinguish Pronto · Fuori casa from Connesso · Wi-Fi casa',
+  );
+});
+
+test('Android project generator wires 1-tap Anti-Bypass DNS/DoH trap and Mobile Ad SDK Shield across VPN, DNS engine, store, and Compose Settings', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const storeKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(vpnKt && dnsKt && storeKt && mainKt, 'Expected core Kotlin files to exist');
+
+  // AdAwayVpnService: traps hardcoded public DNS only when toggle is ON + live tunnel rebuild
+  assert.ok(
+    vpnKt.content.includes('TRAPPED_PUBLIC_DNS_IPV4') &&
+      vpnKt.content.includes('"8.8.8.8"') &&
+      vpnKt.content.includes('"1.1.1.1"') &&
+      vpnKt.content.includes('TRAPPED_PUBLIC_DNS_IPV6'),
+    'AdAwayVpnService must define hardcoded public DNS trap routes for IPv4 & IPv6',
+  );
+  assert.ok(
+    vpnKt.content.includes('val trapBypass = ProtectionStateStore.state.value.blockAppDnsBypass') &&
+      vpnKt.content.includes('rebuildTunnelForSettingsChange()') &&
+      vpnKt.content.includes('lastTrapBypassSetting'),
+    'AdAwayVpnService must trap public DNS conditionally and rebuild tun0 when toggled',
+  );
+
+  // DnsPacketEngine: drops non-53 UDP/QUIC to trapped public DNS and enforces DoH + Mobile Ad SDK lists
+  assert.ok(
+    dnsKt.content.includes('if (dstPort != 53) return null') &&
+      dnsKt.content.includes('DOH_BYPASS_DOMAINS') &&
+      dnsKt.content.includes('MOBILE_AD_SDK_DOMAINS') &&
+      dnsKt.content.includes('matchesDomainSuffix('),
+    'DnsPacketEngine must drop non-53 QUIC/UDP packets to trapped DNS IPs and block DoH bypass + Mobile Ad SDK domains',
+  );
+
+  // ProtectionStateStore: persists both flags
+  assert.ok(
+    storeKt.content.includes('KEY_BLOCK_APP_DNS_BYPASS') &&
+      storeKt.content.includes('KEY_BLOCK_MOBILE_AD_SDKS') &&
+      storeKt.content.includes('fun setAppDnsBypassAndSdkShield('),
+    'ProtectionStateStore must persist and expose setAppDnsBypassAndSdkShield',
+  );
+
+  // MainActivity: 1-tap Compose Settings switches
+  assert.ok(
+    mainKt.content.includes('"Anti-Bypass DNS & SDK Mobile"') &&
+      mainKt.content.includes('"Blocca bypass DNS/DoH delle app"') &&
+      mainKt.content.includes('"Scudo SDK Pubblicitari Mobile"') &&
+      mainKt.content.includes('ProtectionStateStore.setAppDnsBypassAndSdkShield('),
+    'MainActivity Settings must expose 1-tap Compose switches for Anti-Bypass DNS/DoH and Mobile Ad SDK Shield',
+  );
+});
+
+
 
