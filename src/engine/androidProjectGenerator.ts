@@ -241,6 +241,15 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.testLogging {
+                events("failed")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showExceptions = true
+                showCauses = true
+                showStackTraces = true
+            }
+        }
     }
 
     packaging {
@@ -8901,6 +8910,10 @@ object AntiPhishingEngine {
         "work", "live", "rest", "sbs", "vip", "cyou", "tk", "ml", "ga", "cf", "gq", "club", "info", "loan"
     )
 
+    private val commercialGeneralTlds = setOf(
+        "shop", "online", "site", "live"
+    )
+
     private val shortenerDomains = setOf(
         "bit.ly", "tinyurl.com", "t.co", "cutt.ly", "rb.gy", "is.gd", "rebrand.ly", "ow.ly", "shorturl.at", "lnkd.in"
     )
@@ -9243,11 +9256,14 @@ object AntiPhishingEngine {
             if (hitBrand) break
         }
 
-        if (isHighRiskTld) {
+        // I TLD commerciali generici (.shop/.online/.site/.live) non vengono penalizzati senza imitazione di brand o NRD noto
+        val effectiveHighRiskTld = isHighRiskTld &&
+            (!commercialGeneralTlds.contains(tld) || impersonatedBrand != null || estimatedAge != null)
+        if (effectiveHighRiskTld) {
             score += 22
             signals += "TLD ad alto abuso phishing (.\$tld)"
         }
-        if (matchedLures.isNotEmpty()) {
+        if (matchedLures.isNotEmpty() && (impersonatedBrand != null || effectiveHighRiskTld || estimatedAge != null)) {
             score += min(32, matchedLures.size * 16)
             signals += "Esca SMS/urgenza: \${matchedLures.take(3).joinToString(", ")}"
         }
@@ -9683,18 +9699,19 @@ enum class AppFirewallMode {
 }
 
 object AppPrivacyXrayEngine {
-    private val _firewallModes = MutableStateFlow<Map<String, AppFirewallMode>>(
-        mapOf(
-            "com.puzzle.offline.free" to AppFirewallMode.OFFLINE,
-            "com.einnovation.temu" to AppFirewallMode.WIFI_ONLY
-        )
-    )
+    // Parte senza restrizioni demo fittizie così l'Inline TUN Fast-Path e lo Standby Zero-IPC sono attivi dal primo avvio
+    private val _firewallModes = MutableStateFlow<Map<String, AppFirewallMode>>(emptyMap())
     val firewallModes: StateFlow<Map<String, AppFirewallMode>> = _firewallModes.asStateFlow()
 
     @Volatile
-    private var hasRestrictedPackages: Boolean = _firewallModes.value.values.any { it != AppFirewallMode.SHIELD }
+    private var hasRestrictedPackages: Boolean = false
 
     fun hasActiveAppRestrictions(): Boolean = hasRestrictedPackages
+
+    fun clearAllRestrictions() {
+        _firewallModes.value = emptyMap()
+        hasRestrictedPackages = false
+    }
 
     fun calculatePrivacyGrade(trackersBlocked: Int, nightPingsBlocked: Int): String {
         val score = trackersBlocked + nightPingsBlocked * 2
@@ -11178,6 +11195,8 @@ class NextLevelShieldEngineTest {
 
         AppPrivacyXrayEngine.setAppFirewallMode("com.test.shop", AppFirewallMode.SHIELD)
         assertFalse(AppPrivacyXrayEngine.shouldBlockPackage("com.test.shop", isMeteredNetwork = true))
+        AppPrivacyXrayEngine.clearAllRestrictions()
+        assertFalse(AppPrivacyXrayEngine.hasActiveAppRestrictions())
     }
 }
 `
@@ -11450,6 +11469,7 @@ class CompactDomainSetTest {
       content: `package com.nextshield.adblock
 
 import com.nextshield.adblock.dns.DnsPacketEngine
+import com.nextshield.adblock.hosts.AppPrivacyXrayEngine
 import com.nextshield.adblock.hosts.HostsRuleEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -11590,6 +11610,7 @@ class DnsPacketEngineTest {
 
     @Test
     fun inlineFastPathHandlesLocalBlockAndQuicDropWithoutNetwork() {
+        AppPrivacyXrayEngine.clearAllRestrictions()
         val engine = HostsRuleEngine(setOf("ads.doubleclick.net"), emptySet(), emptyMap())
         val dns = DnsPacketEngine(
             ruleEngineProvider = { engine },
@@ -11629,6 +11650,7 @@ class DnsPacketEngineTest {
 
     @Test
     fun enforcesAdaptiveBlockTtlRfc2308SoaTransientErrorGuardAndFullInlineShields() {
+        AppPrivacyXrayEngine.clearAllRestrictions()
         val engine = HostsRuleEngine(emptySet(), emptySet(), emptyMap())
         val dns = DnsPacketEngine(
             ruleEngineProvider = { engine },
@@ -13452,7 +13474,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // 05. Raggi X Privacy App & Firewall 3-Stati
-                val puzzleMode = firewallModes["com.puzzle.offline.free"] ?: AppFirewallMode.OFFLINE
+                val puzzleMode = firewallModes["com.puzzle.offline.free"] ?: AppFirewallMode.SHIELD
                 val puzzleGrade = AppPrivacyXrayEngine.calculatePrivacyGrade(284, 96)
                 Row(
                     modifier = Modifier.fillMaxWidth(),

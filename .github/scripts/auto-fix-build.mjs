@@ -170,7 +170,27 @@ export function extractBuildErrors(logText, repoRoot = process.cwd(), gradleDir 
       continue;
     }
 
-    // 7. Generic Gradle failure & Lint fatal errors
+    // 7. JUnit 4 / Gradle test failure lines (e.g. "com.pkg.MyTest > testFoo FAILED" + stacktrace "(MyTest.kt:42)")
+    m = line.match(/^\s*([A-Za-z0-9_.$-]+)\s*>\s*([A-Za-z0-9_ ()[\]-]+?)\s+FAILED\s*$/);
+    if (m) {
+      const testClass = m[1];
+      const testMethod = m[2].trim();
+      const detailLines = lines.slice(i + 1, i + 12).map((l) => l.trim()).filter(Boolean);
+      const causeLine = detailLines.find((l) => /AssertionError|Exception|Error|expected:/i.test(l)) || detailLines[0] || '';
+      const frameMatch = detailLines
+        .map((l) => l.match(/\(([A-Za-z0-9_]+\.(?:kt|java)):(\d+)\)/))
+        .find(Boolean);
+      pushError({
+        kind: 'junit',
+        file: frameMatch ? resolveSourceFileByBaseName(frameMatch[1], repoRoot, gradleDir) : null,
+        line: frameMatch ? Number(frameMatch[2]) : null,
+        column: 1,
+        message: `${testClass}.${testMethod} FAILED${causeLine ? `: ${causeLine}` : ''}`
+      });
+      continue;
+    }
+
+    // 8. Generic Gradle failure & Lint fatal errors
     if (/^> Task :.+ FAILED$/.test(line.trim())) {
       pushError({ kind: 'gradle-task', file: null, line: null, column: null, message: line.trim() });
       continue;
@@ -197,6 +217,93 @@ export function extractBuildErrors(logText, repoRoot = process.cwd(), gradleDir 
   }
 
   return errors.slice(0, 40);
+}
+
+function resolveSourceFileByBaseName(baseName, repoRoot, gradleDir = '.') {
+  if (!baseName) return null;
+  const searchRoot = path.resolve(repoRoot, gradleDir);
+  const files = listModuleSourceFiles(searchRoot, 500);
+  const match = files.find((absPath) => path.basename(absPath) === baseName);
+  return match ? path.relative(repoRoot, match).replace(/\\/g, '/') : null;
+}
+
+function decodeXmlEntities(raw) {
+  return (raw || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Scans Gradle JUnit XML reports (<gradleDir>/<module>/build/test-results/<task>/TEST-*.xml)
+ * so unit test assertion failures always provide exact file, line, and assertion details to Gemini.
+ */
+export function extractJUnitXmlFailures(repoRoot = process.cwd(), gradleDir = '.') {
+  const results = [];
+  const baseRoot = path.resolve(repoRoot, gradleDir);
+  if (!fs.existsSync(baseRoot)) return results;
+
+  const xmlFiles = [];
+  function walkTestResults(dir, depth = 0) {
+    if (depth > 6 || xmlFiles.length >= 40) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.gradle') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'test-results' || dir.includes(`${path.sep}test-results`) || depth < 3) {
+          walkTestResults(full, depth + 1);
+        }
+      } else if (dir.includes(`${path.sep}test-results`) && /^TEST-.+\.xml$/.test(entry.name)) {
+        xmlFiles.push(full);
+      }
+    }
+  }
+  walkTestResults(baseRoot);
+
+  for (const xmlPath of xmlFiles) {
+    let xml;
+    try {
+      xml = fs.readFileSync(xmlPath, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const tcMatch of xml.matchAll(/<testcase\b([^>]*)>([\s\S]*?)<\/testcase>/g)) {
+      const attrs = tcMatch[1] || '';
+      const body = tcMatch[2] || '';
+      const failMatch = body.match(/<(?:failure|error)\b([^>]*)>([\s\S]*?)<\/(?:failure|error)>/);
+      if (!failMatch) continue;
+
+      const className = attrs.match(/classname="([^"]+)"/)?.[1] || path.basename(xmlPath, '.xml');
+      const testName = attrs.match(/name="([^"]+)"/)?.[1] || 'unknownTest';
+      const failAttrs = failMatch[1] || '';
+      const attrMessage = decodeXmlEntities(failAttrs.match(/message="([^"]*)"/)?.[1] || '');
+      const stackText = decodeXmlEntities(failMatch[2] || '').trim();
+      const firstLine = stackText.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+      const frameMatch = stackText.match(/\(([A-Za-z0-9_]+\.(?:kt|java)):(\d+)\)/);
+      const resolvedFile = frameMatch
+        ? resolveSourceFileByBaseName(frameMatch[1], repoRoot, gradleDir)
+        : resolveSourceFileByBaseName(`${className.split('.').pop()}.kt`, repoRoot, gradleDir);
+      const summaryMsg = attrMessage || firstLine || 'Assertion failed';
+
+      results.push({
+        kind: 'junit',
+        file: resolvedFile,
+        line: frameMatch ? Number(frameMatch[2]) : null,
+        column: 1,
+        message: `${className}.${testName} FAILED: ${summaryMsg.slice(0, 320)}`
+      });
+    }
+  }
+
+  return results.slice(0, 20);
 }
 
 /**
@@ -785,7 +892,9 @@ async function main() {
 
   for (let round = 1; round <= MAX_ROUNDS; round += 1) {
     console.log(`\n[auto-fix] === Round ${round}/${MAX_ROUNDS} ===`);
-    const errors = extractBuildErrors(currentLog, repoRoot, gradleDir);
+    const extracted = extractBuildErrors(currentLog, repoRoot, gradleDir);
+    const junitXmlErrors = extractJUnitXmlFailures(repoRoot, gradleDir);
+    const errors = [...junitXmlErrors, ...extracted].slice(0, 40);
     const errorDigest =
       errors.length > 0
         ? errors.map((e) => `- [${e.kind}] ${e.file ?? '<build>'}${e.line ? `:${e.line}` : ''}: ${e.message}`).join('\n')

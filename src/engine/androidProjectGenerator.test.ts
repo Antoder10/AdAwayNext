@@ -1500,5 +1500,62 @@ test('Android 16 native engine includes Wave 5 final DNS optimizations (Adaptive
   );
 });
 
+test('CI JUnit hardening: AppPrivacyXrayEngine starts unrestricted for Inline Fast-Path, AntiPhishingEngine exempts commercial TLDs without brand match, and Gradle/auto-fix log full JUnit failures', async () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const appGradle = files.find((f) => f.path === 'app/build.gradle.kts');
+  const nextLvlKt = files.find((f) => f.path.endsWith('NextLevelShieldEngine.kt'));
+  const phishKt = files.find((f) => f.path.endsWith('AntiPhishingEngine.kt'));
+  const dnsTestKt = files.find((f) => f.path.endsWith('DnsPacketEngineTest.kt'));
+  const nextLvlTestKt = files.find((f) => f.path.endsWith('NextLevelShieldEngineTest.kt'));
+  assert.ok(
+    appGradle && nextLvlKt && phishKt && dnsTestKt && nextLvlTestKt,
+    'Expected core Kotlin, Gradle, and JUnit files to exist',
+  );
+
+  // 1. AppPrivacyXrayEngine must start with emptyMap() & hasRestrictedPackages = false so Inline TUN Fast-Path runs by default
+  assert.ok(
+    nextLvlKt.content.includes('private val _firewallModes = MutableStateFlow<Map<String, AppFirewallMode>>(emptyMap())') &&
+      nextLvlKt.content.includes('private var hasRestrictedPackages: Boolean = false') &&
+      nextLvlKt.content.includes('fun clearAllRestrictions()') &&
+      nextLvlTestKt.content.includes('AppPrivacyXrayEngine.clearAllRestrictions()') &&
+      dnsTestKt.content.includes('AppPrivacyXrayEngine.clearAllRestrictions()'),
+    'AppPrivacyXrayEngine must start unrestricted by default and reset cleanly across JUnit tests',
+  );
+
+  // 2. AntiPhishingEngine.kt must exempt commercial general TLDs (.shop/.online/.site/.live) when no brand is impersonated
+  assert.ok(
+    phishKt.content.includes('private val commercialGeneralTlds = setOf(') &&
+      phishKt.content.includes('val effectiveHighRiskTld = isHighRiskTld &&') &&
+      phishKt.content.includes('if (matchedLures.isNotEmpty() && (impersonatedBrand != null || effectiveHighRiskTld || estimatedAge != null))'),
+    'AntiPhishingEngine.kt must keep legitimate login.mybrand.shop / account.stream.live domains safe without brand impersonation',
+  );
+
+  // 3. app/build.gradle.kts must emit full JUnit failure details on CI stdout
+  assert.ok(
+    appGradle.content.includes('it.testLogging {') &&
+      appGradle.content.includes('events("failed")') &&
+      appGradle.content.includes('TestExceptionFormat.FULL'),
+    'app/build.gradle.kts must configure FULL testLogging for failed unit tests',
+  );
+
+  // 4. auto-fix-build.mjs must extract JUnit failures from stdout
+  const autoFix = await import('../../.github/scripts/auto-fix-build.mjs');
+  const parsed = autoFix.extractBuildErrors(
+    [
+      'com.nextshield.adblock.AntiPhishingEngineTest > allowsLegitimateSubdomainsCdnsAndCommercialTldsWithoutFalsePositives FAILED',
+      '    org.junit.ComparisonFailure: Expected login.mybrand.shop to stay safe expected:<[safe]> but was:<[warning]>',
+      '        at com.nextshield.adblock.AntiPhishingEngineTest.allowsLegitimateSubdomainsCdnsAndCommercialTldsWithoutFalsePositives(AntiPhishingEngineTest.kt:91)',
+      '> Task :app:testDebugUnitTest FAILED',
+    ].join('\n'),
+  );
+  assert.ok(
+    parsed.some((e: { kind: string; line: number | null; message: string }) =>
+      e.kind === 'junit' && e.line === 91 && e.message.includes('ComparisonFailure'),
+    ),
+    'auto-fix-build.mjs must parse JUnit test failure class, assertion message, and line number',
+  );
+});
+
+
 
 
