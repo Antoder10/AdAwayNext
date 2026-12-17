@@ -150,3 +150,27 @@ test('createSimulatedPhishingThreat and feed count helpers return valid non-empt
   assert.ok(defangDomain(event.domain).includes('[.]'));
   assert.ok(event.riskScore >= 75);
 });
+
+test('inspectPhishingInput produces zero false positives on official CDNs, benign subdomains, and legitimate .shop/.live/.online logins', () => {
+  const benignDomains = [
+    'groups.google.com',
+    'verify-assets.s3.amazonaws.com',
+    'd12345.cloudfront.net',
+    'www.amazon.com',
+    'cdn.paypalobjects.com',
+    'cdn-apple.com',
+    'login.mybrand.shop',
+    'account.stream.live',
+    'support.company.online',
+    'posts.reddit.com',
+    'next.cloudflare.com',
+    'apply.jobs.online',
+    'peer.webrtc.live'
+  ];
+
+  for (const host of benignDomains) {
+    const res = inspectPhishingInput(host, DEFAULT_CONFIG.antiPhishing);
+    assert.equal(res.verdict, 'safe', `Expected ${host} to stay safe, got ${res.verdict} (${res.reason})`);
+  }
+});
+

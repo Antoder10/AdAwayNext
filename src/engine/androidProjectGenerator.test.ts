@@ -480,7 +480,9 @@ test('DnsPacketEngine forwards DNS to Home Wi-Fi LAN / Pi-hole DNS instead of Do
   assert.ok(dnsKt.content.includes('val pausedByHomeWifi = ProtectionStateStore.isPausedByHomeWifiNow()'));
   assert.ok(dnsKt.content.includes('dnsCache.clear()'));
   assert.ok(dnsKt.content.includes('val lanReply = forwardViaHomeWifiDns(dnsQuery)'));
-  assert.ok(dnsKt.content.includes('private fun discoverHomeWifiDnsServers(): List<Pair<Network?, InetAddress>>'));
+  assert.ok(
+    dnsKt.content.includes('private fun discoverHomeWifiDnsServers(includeConfiguredPiHole: Boolean = true): List<Pair<Network?, InetAddress>>')
+  );
   assert.ok(dnsKt.content.includes('NetworkCapabilities.TRANSPORT_WIFI'));
   assert.ok(dnsKt.content.includes('PiHoleSyncManager.loadConfig(ctx).baseUrl'));
 
@@ -1215,12 +1217,12 @@ test('Android 16 native engine includes Wave 3 next-frontier upgrades (Zero-Copy
     'DnsPacketEngine and AdAwayVpnService must run persistent TLS 1.3 DoT racing, HTTP/2 ping, and handoff transport eviction',
   );
 
-  // 3. Protected UDP Socket Pool + Wi-Fi LAN bound socket reuse with Transaction-ID validation
+  // 3. Protected UDP Socket Pool + parallel Wi-Fi LAN bound socket pool with Transaction-ID validation
   assert.ok(
     dnsKt.content.includes('udpFallbackPool = ArrayBlockingQueue<DatagramSocket>(4)') &&
-      dnsKt.content.includes('wifiBoundUdp: Pair<Long, DatagramSocket>? = null') &&
+      dnsKt.content.includes('wifiBoundUdpPool = ArrayBlockingQueue<Pair<Long, DatagramSocket>>(8)') &&
       dnsKt.content.includes('recvBuf[0] == dnsQuery[0] && recvBuf[1] == dnsQuery[1]'),
-    'DnsPacketEngine must pool protected fallback UDP and Wi-Fi LAN bound sockets with RFC 1035 Transaction-ID validation',
+    'DnsPacketEngine must pool protected fallback UDP and parallel Wi-Fi LAN bound sockets with RFC 1035 Transaction-ID validation',
   );
 
   // 4. Memory-Mapped CompactDomainSet (MappedByteBuffer READ_ONLY) + hashDomainBytes
@@ -1245,6 +1247,258 @@ test('Android 16 native engine includes Wave 3 next-frontier upgrades (Zero-Copy
   );
 });
 
+test('Home Wi-Fi auto-pause & Pi-hole whitelist precedence never leak local blocks on Home LAN', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const storeKt = files.find((f) => f.path.endsWith('ProtectionStateStore.kt'));
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const wifiAutoKt = files.find((f) => f.path.endsWith('WifiAutomationManager.kt'));
+  const piHoleKt = files.find((f) => f.path.endsWith('PiHoleSyncManager.kt'));
+  const mainKt = files.find((f) => f.path.endsWith('MainActivity.kt'));
+  assert.ok(
+    storeKt && vpnKt && dnsKt && wifiAutoKt && piHoleKt && mainKt,
+    'Expected core Kotlin files to exist',
+  );
+
+  // 1. resumeNow() must NEVER silently force overrideHomeWifiPause = true on Home Wi-Fi
+  assert.ok(
+    !storeKt.content.includes('overrideHomeWifiPause = if (it.pausedByHomeWifi) true'),
+    'ProtectionStateStore.resumeNow() must not silently enable overrideHomeWifiPause when a manual snooze ends on Home Wi-Fi',
+  );
+
+  // 2. WifiAutomationManager filters demo placeholder SSIDs until user saves real home SSIDs,
+  //    normalizes Pi-hole baseUrl, retries on NET_CAPABILITY_VALIDATED, and rejects 3xx redirects
+  assert.ok(
+    wifiAutoKt.content.includes('DEMO_PLACEHOLDER_SSIDS') &&
+      wifiAutoKt.content.includes('PiHoleSyncManager.normalizeBaseUrl(baseUrl)') &&
+      wifiAutoKt.content.includes('lastWifiValidated') &&
+      wifiAutoKt.content.includes('RETRY_DEBOUNCE_MS') &&
+      wifiAutoKt.content.includes('if (code != 200 && code != 401) return@runCatching null'),
+    'WifiAutomationManager must ignore unconfigured demo SSIDs, normalize Pi-hole URL, re-probe on Wi-Fi validation, and reject 3xx redirects',
+  );
+
+  // 3. AdAwayVpnService clears negative cache on Home Wi-Fi suspension and re-probes when Wi-Fi validates
+  assert.ok(
+    vpnKt.content.includes('dnsEngine.clearNegativeCache()') &&
+      vpnKt.content.includes('lastSuspendedForHomeWifi') &&
+      vpnKt.content.includes('wifiValidatedNow'),
+    'AdAwayVpnService must clear stale negative blocks on Home Wi-Fi suspension and trigger Home probe when Wi-Fi becomes validated',
+  );
+
+  // 4. DnsPacketEngine never falls through to local blocklists when pausedByHomeWifi,
+  //    prioritizes configured Pi-hole LAN IP, and exempts explicitlyAllowed from negativeBlockCache & CNAME shield
+  assert.ok(
+    dnsKt.content.includes('val explicitlyAllowed = engine.isExplicitlyAllowed(question.domain)') &&
+      dnsKt.content.includes('if (!bypassForQuery && !healedTemporarily && !explicitlyAllowed)') &&
+      dnsKt.content.includes('!bypassForQuery && !healedTemporarily && !explicitlyAllowed') &&
+      dnsKt.content.includes('PiHoleSyncManager.normalizeBaseUrl(PiHoleSyncManager.loadConfig(ctx).baseUrl)'),
+    'DnsPacketEngine must respect explicitlyAllowed before negativeBlockCache and CNAME cloaking, and normalize Pi-hole LAN IP first',
+  );
+  const homeWifiBlockStart = dnsKt.content.indexOf('if (pausedByHomeWifi) {');
+  const homeWifiBlockSnippet = dnsKt.content.slice(homeWifiBlockStart, homeWifiBlockStart + 560);
+  assert.ok(
+    homeWifiBlockSnippet.includes('return lanReply') &&
+      homeWifiBlockSnippet.includes('return null'),
+    'DnsPacketEngine must return null (never fall through to local blocklists) if Home Wi-Fi LAN DNS transiently fails during tunnel teardown',
+  );
+
+  // 5. PiHoleSyncManager strips Pi-hole v6/v5 wildcard regex prefix (\\.|^) so wildcard whitelists work
+  assert.ok(
+    piHoleKt.content.includes('.removePrefix("(\\\\.|^)")'),
+    'PiHoleSyncManager must strip Pi-hole wildcard regex prefix (\\.|^) for allow/deny domains',
+  );
+
+  // 6. MainActivity exposes Home Wi-Fi forced-override & auto-pause-OFF states clearly
+  assert.ok(
+    mainKt.content.includes('"Casa · Scudo forzato"') &&
+      mainKt.content.includes('"Sync ON · Auto-pausa OFF"'),
+    'MainActivity must clearly surface when Home Wi-Fi auto-pause is overridden or disabled',
+  );
+
+  // 7. No hardcoded example Wi-Fi SSIDs (Casa_5GHz, Casa_Mesh) ship in DEFAULT_CONFIG or WifiAutomationConfig defaults
+  assert.deepEqual(
+    DEFAULT_CONFIG.wifiAutomation.trustedSsids,
+    [],
+    'DEFAULT_CONFIG.wifiAutomation.trustedSsids must start empty without demo Wi-Fi names',
+  );
+  assert.ok(
+    !wifiAutoKt.content.includes('"Casa_5GHz"') && !wifiAutoKt.content.includes('"Casa_Mesh"'),
+    'WifiAutomationManager.kt must not embed Casa_5GHz or Casa_Mesh as default trustedSsids',
+  );
+});
+
+test('Android edge-case hardening: Banking Vault non-overblocking, Captive Portal Pass precedence, Pause/Heal cache hygiene, Anti-Phishing zero false positives, and manual VPN stop coexistence', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const phishKt = files.find((f) => f.path.endsWith('AntiPhishingEngine.kt'));
+  const phishTestKt = files.find((f) => f.path.endsWith('AntiPhishingEngineTest.kt'));
+  const vpnCoexKt = files.find((f) => f.path.endsWith('VpnCoexistenceManager.kt'));
+  assert.ok(
+    vpnKt && dnsKt && phishKt && phishTestKt && vpnCoexKt,
+    'Expected core Kotlin files for edge-case hardening test',
+  );
+
+  // 1. Banking Vault must NEVER block arbitrary non-whitelisted CDN/3DS/OTP domains just because package is a banking app
+  assert.ok(
+    !dnsKt.content.includes('PROTECTED_BANKING_PACKAGES') &&
+      !dnsKt.content.includes('isProtectedBankingPackage') &&
+      dnsKt.content.includes('if (currentSnapshot.bankingVaultEnabled && !isOfficialBankingOrOtp && isBankingThirdPartySdk)'),
+    'Banking Vault must block only third-party tracking SDKs without breaking CDN/3DS/reCAPTCHA domains for banking apps',
+  );
+
+  // 2. Captive Portal Pass (90s) must run BEFORE negativeBlockCache/shouldBlock in both inline fast-path and resolveDnsPayload, bypass local filters, and skip Home Pi-hole IP
+  const resolveStart = dnsKt.content.indexOf('internal fun resolveDnsPayload(');
+  const captiveIdx = dnsKt.content.indexOf('if (captivePortalPassActive) {', resolveStart);
+  const shouldBlockIdx = dnsKt.content.indexOf('if (engine.shouldBlock(question.domain))', resolveStart);
+  assert.ok(
+    resolveStart > 0 && captiveIdx > resolveStart && shouldBlockIdx > captiveIdx,
+    'Captive Portal Pass must execute BEFORE local blocklist/negativeBlockCache evaluation inside resolveDnsPayload',
+  );
+  assert.ok(
+    dnsKt.content.includes('ProtectionStateStore.isCaptivePortalPassActive()'),
+    'Inline TUN Fast-Path must also yield immediately when Captive Portal Pass is active',
+  );
+  assert.ok(
+    dnsKt.content.includes('forwardViaHomeWifiDns(dnsQuery, includeConfiguredPiHole = false)') &&
+      dnsKt.content.includes('val bypassForQuery = bypassLocalBlocking || captivePortalPassActive'),
+    'Captive Portal Pass must query public Wi-Fi DHCP directly (skipping unreachable Home Pi-hole IP) and bypass local filters',
+  );
+
+  // 3. Pause / Self-Healing cache hygiene: never poison dnsCache while blocking is bypassed or temporarily healed
+  assert.ok(
+    dnsKt.content.includes('if (!bypassForQuery && !healedTemporarily)') &&
+      dnsKt.content.includes('if ((currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) &&') &&
+      dnsKt.content.includes('!bypassForQuery && !healedTemporarily && !explicitlyAllowed'),
+    'DnsPacketEngine must avoid poisoning dnsCache during pause/self-healing and guard CNAME cloaking consistently',
+  );
+
+  // 4. AntiPhishingEngine zero false-positive guards (official CDNs, short brand exact-token match, SLD-only Levenshtein + benign exclusions, commercial TLD brand requirement)
+  assert.ok(
+    phishKt.content.includes('amazonaws.com') &&
+      phishKt.content.includes('paypalobjects.com') &&
+      phishKt.content.includes('cloudfront.net') &&
+      phishKt.content.includes('commonBenignTypoExclusions') &&
+      phishTestKt.content.includes('fun allowsLegitimateSubdomainsCdnsAndCommercialTldsWithoutFalsePositives()'),
+    'AntiPhishingEngine and its JUnit test must guard official CDNs, benign words, and legitimate .shop/.live/.online logins',
+  );
+
+  // 5. Manual VPN stop must clear VpnCoexistenceManager auto-resume flag so external VPN disconnect does not unexpectedly revive NextShield
+  assert.ok(
+    vpnKt.content.includes('VpnCoexistenceManager.onLocalVpnStoppedByUser()') &&
+      vpnCoexKt.content.includes('fun onLocalVpnStoppedByUser()'),
+    'AdAwayVpnService ACTION_STOP must notify VpnCoexistenceManager.onLocalVpnStoppedByUser()',
+  );
+});
+
+test('Android 16 native engine includes Wave 4 ultra-performance optimizations (Inline TUN Fast-Path, Multiplexed DoT RFC 7766 + TLS Session Cache, Lock-Free Cache, Standby Radio Guard + SCREEN_ON Prewarm, Elastic Pool, Zero-Alloc Rule Walk, Zero-Rebuild HTTP 304)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const vpnKt = files.find((f) => f.path.endsWith('AdAwayVpnService.kt'));
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const rulesKt = files.find((f) => f.path.endsWith('HostsRuleEngine.kt'));
+  const repoKt = files.find((f) => f.path.endsWith('HostsRepository.kt'));
+  const baselineProf = files.find((f) => f.path === 'app/src/main/baseline-prof.txt');
+  const dnsTestKt = files.find((f) => f.path.endsWith('DnsPacketEngineTest.kt'));
+
+  assert.ok(
+    vpnKt && dnsKt && rulesKt && repoKt && baselineProf && dnsTestKt,
+    'Expected all Wave 4 Kotlin modules, baseline profile, and JUnit tests to exist',
+  );
+
+  // 1. Inline TUN Fast-Path (zero coroutine dispatch for cache hits, local blocks, and QUIC drops)
+  assert.ok(
+    vpnKt.content.includes('val inlineResult = dnsEngine.tryProcessFastPathInline(packet, length)') &&
+      dnsKt.content.includes('fun tryProcessFastPathInline(ipPacket: ByteArray, packetLen: Int = ipPacket.size): ByteArray?') &&
+      dnsKt.content.includes('DROP_PACKET_SENTINEL') &&
+      dnsTestKt.content.includes('fun inlineFastPathHandlesLocalBlockAndQuicDropWithoutNetwork()'),
+    'AdAwayVpnService and DnsPacketEngine must execute Inline TUN Fast-Path with JUnit 4 coverage',
+  );
+
+  // 2. DoT Pipelining & Multiplexing (RFC 7766) + TLS 1.3 Session Cache + Multi-IP Bootstrap Rotation
+  assert.ok(
+    dnsKt.content.includes('private inner class MultiplexedDotChannel(') &&
+      dnsKt.content.includes('DOT_MAX_IN_FLIGHT = 32') &&
+      dnsKt.content.includes('clientSessionContext?.sessionCacheSize = 16') &&
+      dnsKt.content.includes('bootstrapCursor') &&
+      baselineProf.content.includes('DnsPacketEngine$DoTConnectionPool$MultiplexedDotChannel'),
+    'DoTConnectionPool must multiplex up to 32 concurrent queries with TLS session cache, multi-IP rotation, and ART Baseline Profile coverage',
+  );
+
+  // 3. 100% Lock-Free ConcurrentHashMap DNS Cache + Negative Cache (zero cacheLock)
+  assert.ok(
+    dnsKt.content.includes('private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>(512)') &&
+      dnsKt.content.includes('private val negativeBlockCache = ConcurrentHashMap<String, Long>(256)') &&
+      !dnsKt.content.includes('cacheLock'),
+    'DnsPacketEngine must use lock-free ConcurrentHashMap caches without global synchronized(cacheLock)',
+  );
+
+  // 4. Standby-Aware Radio Guard + System-Wide SCREEN_ON Prewarm + Elastic ThreadPoolExecutor
+  assert.ok(
+    vpnKt.content.includes('Intent.ACTION_SCREEN_ON') &&
+      vpnKt.content.includes('Intent.ACTION_SCREEN_OFF') &&
+      vpnKt.content.includes('registerScreenStateReceiver()') &&
+      dnsKt.content.includes('if (isPrefetch && !ProtectionStateStore.state.value.screenInteractive) return') &&
+      dnsKt.content.includes('allowCoreThreadTimeOut(true)'),
+    'AdAwayVpnService and DnsPacketEngine must guard radio prefetch in standby, prewarm on SCREEN_ON, and expire idle worker threads',
+  );
+
+  // 5. Zero-Allocation HostsRuleEngine local lookup + Primitive LongArray & Zero-Rebuild HTTP 304 Sync in HostsRepository
+  assert.ok(
+    rulesKt.content.includes('localBlockedCompact: CompactDomainSet = CompactDomainSet.fromDomains(normalizedBlockedHosts)') &&
+      rulesKt.content.includes('localAllowedCompact: CompactDomainSet = CompactDomainSet.fromDomains(normalizedAllowedHosts)') &&
+      repoKt.content.includes('val allUnchanged304 =') &&
+      !repoKt.content.includes('ArrayList<Long>'),
+    'HostsRuleEngine must perform zero-allocation local lookups and HostsRepository must avoid Long boxing and skip disk rebuild on all-304 ETag hits',
+  );
+});
+
+test('Android 16 native engine includes Wave 5 final DNS optimizations (Adaptive Block TTL + RFC 2308 SOA, SERVFAIL/REFUSED Anti-Poisoning + Instant Failover, Zero-Copy TUN Parse + Full Inline Shields, Pre-Allocated RR Templates + CompactDomainSet Suffixes)', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const dnsKt = files.find((f) => f.path.endsWith('DnsPacketEngine.kt'));
+  const dnsTestKt = files.find((f) => f.path.endsWith('DnsPacketEngineTest.kt'));
+  assert.ok(dnsKt && dnsTestKt, 'Expected DnsPacketEngine.kt and DnsPacketEngineTest.kt to exist');
+
+  // 1. Adaptive Block TTL (300s active / 900s standby) + RFC 2308 Authority SOA (NSCOUNT=1) on NXDOMAIN & NODATA
+  assert.ok(
+    dnsKt.content.includes('BLOCK_TTL_ACTIVE_SEC = 300') &&
+      dnsKt.content.includes('BLOCK_TTL_STANDBY_SEC = 900') &&
+      dnsKt.content.includes('private fun currentBlockTtlSeconds(): Int') &&
+      dnsKt.content.includes('NXDOMAIN_SOA_RR_TEMPLATE') &&
+      dnsKt.content.includes('clearAdditionalCounts(response, answerCount = 0, authorityCount = 1)'),
+    'DnsPacketEngine must emit adaptive 300s/900s block TTLs and RFC 2308 Authority SOA on NXDOMAIN/NODATA for Android netd caching',
+  );
+
+  // 2. Upstream SERVFAIL / REFUSED Anti-Poisoning + Instant 0ms Failover wake latch
+  assert.ok(
+    dnsKt.content.includes('internal fun isTransientUpstreamError(dnsReply: ByteArray): Boolean') &&
+      dnsKt.content.includes('RCODE_SERVFAIL = 2') &&
+      dnsKt.content.includes('RCODE_REFUSED = 5') &&
+      dnsKt.content.includes('if (!bypassForQuery && !healedTemporarily && !isTransientUpstreamError(upstreamReply))') &&
+      dnsKt.content.includes('if (fresh != null && fresh.size >= 12 && !isTransientUpstreamError(fresh))') &&
+      dnsKt.content.includes('val staggerWakeLatch = CountDownLatch(1)') &&
+      dnsKt.content.includes('staggerWakeLatch.await(dynamicStaggerMs, TimeUnit.MILLISECONDS)'),
+    'DnsPacketEngine must reject SERVFAIL/REFUSED from cache and racing winners and trigger instant failover',
+  );
+
+  // 3. Zero-Copy TUN parseQuestion(buf, offset, end) + Full Inline Shield Coverage
+  assert.ok(
+    dnsKt.content.includes('val question = parseQuestion(ipPacket, dnsOffset, safeLen) ?: return DROP_PACKET_SENTINEL') &&
+      dnsKt.content.includes('private fun evaluateLocalShieldBlock(') &&
+      dnsKt.content.includes('buildBlockedDnsResponse(ipPacket, question, nx, queryOffset = dnsOffset)'),
+    'tryProcessFastPathInline must parse directly on the TUN buffer with zero copyOfRange and evaluate all built-in shields inline',
+  );
+
+  // 4. Pre-Allocated Block RR Templates + Zero-Allocation CompactDomainSet Suffix Matching + JUnit 4 coverage
+  assert.ok(
+    dnsKt.content.includes('BLOCKED_A_RR_TEMPLATE') &&
+      dnsKt.content.includes('BLOCKED_AAAA_RR_TEMPLATE') &&
+      dnsKt.content.includes('MOBILE_AD_SDK_COMPACT: CompactDomainSet = CompactDomainSet.fromDomains(MOBILE_AD_SDK_DOMAINS)') &&
+      dnsKt.content.includes('DOH_BYPASS_COMPACT: CompactDomainSet = CompactDomainSet.fromDomains(DOH_BYPASS_DOMAINS)') &&
+      dnsKt.content.includes('private fun matchesDomainSuffix(hostLower: String, compactSet: CompactDomainSet): Boolean') &&
+      dnsTestKt.content.includes('fun enforcesAdaptiveBlockTtlRfc2308SoaTransientErrorGuardAndFullInlineShields()'),
+    'DnsPacketEngine must use pre-allocated block RR templates, CompactDomainSet suffix matchers, and JUnit 4 tests',
+  );
+});
 
 
 

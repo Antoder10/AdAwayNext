@@ -219,6 +219,46 @@ export const PROTECTED_BRAND_CATALOG: ProtectedBrandEntry[] = [
   }
 ];
 
+const OFFICIAL_PARTNER_DOMAINS: Record<string, string> = {
+  'amazonaws.com': 'Amazon AWS',
+  'cloudfront.net': 'Amazon CloudFront',
+  'amazon.com': 'Amazon',
+  'amazon.co.uk': 'Amazon UK',
+  'amazon.de': 'Amazon DE',
+  'amazon.fr': 'Amazon FR',
+  'amazon.es': 'Amazon ES',
+  'cdn-apple.com': 'Apple CDN',
+  'apple-cloudkit.com': 'Apple iCloud',
+  'apple-dns.net': 'Apple DNS',
+  'icloud.com': 'Apple iCloud',
+  'paypalobjects.com': 'PayPal CDN',
+  'braintreegateway.com': 'PayPal Braintree',
+  'whatsapp.net': 'WhatsApp',
+  'nflxvideo.net': 'Netflix Video',
+  'nflximg.net': 'Netflix Media',
+  'nflxso.net': 'Netflix CDN',
+  'revolut.me': 'Revolut',
+  'fineco.it': 'FinecoBank'
+};
+
+const BENIGN_TYPO_EXCLUSIONS = new Set([
+  'post',
+  'posts',
+  'paste',
+  'porte',
+  'piste',
+  'coste',
+  'foste',
+  'next',
+  'apply',
+  'peer',
+  'beer',
+  'spin',
+  'paid',
+  'said',
+  'ips'
+]);
+
 const HIGH_RISK_TLDS = new Set([
   'xyz',
   'top',
@@ -245,6 +285,8 @@ const HIGH_RISK_TLDS = new Set([
   'vip',
   'monster'
 ]);
+
+const COMMERCIAL_GENERAL_TLDS = new Set(['shop', 'online', 'site', 'live']);
 
 const PHISHING_LURE_KEYWORDS = [
   'verifica',
@@ -590,7 +632,7 @@ export function inspectPhishingInput(
 
   const catalog = getEffectiveBrandCatalog(settings.customProtectedBrands);
 
-  // Fast-path: legitimate official brand domain or subdomain
+  // Fast-path: legitimate official brand domain, partner CDN, or subdomain
   const officialBrand = catalog.find((b) => isOfficialDomainMatch(domain, b.officialDomain));
   if (officialBrand && !hasMixedOrNonAsciiScript(domain)) {
     return {
@@ -607,14 +649,38 @@ export function inspectPhishingInput(
     };
   }
 
+  const partnerMatch = Object.entries(OFFICIAL_PARTNER_DOMAINS).find(([partnerDomain]) =>
+    isOfficialDomainMatch(domain, partnerDomain)
+  );
+  if (partnerMatch && !hasMixedOrNonAsciiScript(domain)) {
+    const [partnerDomain, partnerLabel] = partnerMatch;
+    return {
+      input: rawInput,
+      domain,
+      defangedDomain: defanged,
+      verdict: 'safe',
+      category: 'safe',
+      riskScore: 0,
+      impersonatedBrand: null,
+      domainAgeLabel: 'Dominio ufficiale / CDN verificato',
+      reason: `Infrastruttura legittima di ${partnerLabel} (${partnerDomain})`,
+      matchedSignals: [`CDN/Partner verificato: ${partnerDomain}`]
+    };
+  }
+
   const labels = domain.split('.');
   const tld = labels[labels.length - 1] ?? '';
+  const sld = labels.length >= 2 ? labels[labels.length - 2] ?? '' : labels[0] ?? '';
   const hostBody = labels.slice(0, -1).join('.');
   const tokens = hostBody
     .split(/[.-]+/)
     .map((t) => t.trim())
     .filter(Boolean);
   const foldedTokens = tokens.map((t) => foldConfusables(t));
+  const sldTokens = sld
+    .split('-')
+    .map((t) => foldConfusables(t.trim()))
+    .filter(Boolean);
   const foldedBody = foldConfusables(hostBody.replace(/[.-]/g, ''));
 
   const signals: string[] = [];
@@ -683,10 +749,10 @@ export function inspectPhishingInput(
           matchKind = `Imita il nome "${alias}"`;
           break;
         }
-        // Damerau-Levenshtein typosquatting on individual tokens (e.g., revo1ut, paypa1, p0ste, un1credit)
+        // Damerau-Levenshtein typosquatting strictly on SLD tokens (prevents false positives on subdomains like posts.reddit.com)
         if (alias.length >= 5) {
-          for (const tok of foldedTokens) {
-            if (tok.length < 4) continue;
+          for (const tok of sldTokens) {
+            if (tok.length < 4 || BENIGN_TYPO_EXCLUSIONS.has(tok)) continue;
             const dist = damerauLevenshtein(tok, alias);
             const maxDist = alias.length >= 7 ? 2 : 1;
             if (dist > 0 && dist <= maxDist) {
@@ -712,8 +778,13 @@ export function inspectPhishingInput(
     }
   }
 
-  // 4. Heuristic NRD / Lure on disposable high-risk TLDs (even without a known brand)
-  if (isHighRiskTld && matchedLures.length > 0) {
+  // 4. Heuristic NRD / Lure on disposable high-risk TLDs
+  // Commercial general TLDs (.shop/.online/.site/.live) require an impersonated brand to avoid false positives on normal sites.
+  const canApplyHeuristicTld =
+    isHighRiskTld &&
+    matchedLures.length > 0 &&
+    (!COMMERCIAL_GENERAL_TLDS.has(tld) || impersonatedBrand !== null);
+  if (canApplyHeuristicTld) {
     signals.push(`TLD ad alto rischio (.${tld}) + parole esca (${matchedLures.slice(0, 3).join(', ')})`);
     const heuristicScore = matchedLures.length >= 2 ? 90 : 78;
     riskScore = Math.max(riskScore, heuristicScore);

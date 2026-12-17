@@ -1212,89 +1212,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     data-testid="saved-wifi-picker-list"
                     className="pt-2 space-y-2.5 border-t border-[#D3E0F4] dark:border-[#2B4675]"
                   >
-                    <div className="relative">
-                      <Search
-                        className="w-3.5 h-3.5 text-[#52698A] dark:text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="search"
-                        value={wifiSearchQuery}
-                        onChange={(e) => setWifiSearchQuery(e.target.value)}
-                        placeholder="Filtra reti Wi-Fi salvate..."
-                        aria-label="Filtra reti Wi-Fi salvate"
-                        className="w-full pl-8 pr-3 py-2 text-xs bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
-                      />
-                    </div>
+                    {allSelectableWifiNetworks.length > 0 ? (
+                      <>
+                        <div className="relative">
+                          <Search
+                            className="w-3.5 h-3.5 text-[#52698A] dark:text-[#8EA9D4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            value={wifiSearchQuery}
+                            onChange={(e) => setWifiSearchQuery(e.target.value)}
+                            placeholder="Filtra reti Wi-Fi salvate..."
+                            aria-label="Filtra reti Wi-Fi salvate"
+                            className="w-full pl-8 pr-3 py-2 text-xs bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
+                          />
+                        </div>
 
-                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
-                      {allSelectableWifiNetworks.map((net) => {
-                        const checked = config.wifiAutomation.trustedSsids.includes(net.ssid);
-                        return (
-                          <button
-                            key={net.ssid}
-                            type="button"
-                            role="checkbox"
-                            aria-checked={checked}
-                            onClick={() => handleToggleTrustedWifi(net.ssid)}
-                            className={`w-full px-3 py-2.5 rounded-[14px] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                              checked
-                                ? 'bg-[#C7DDFE] dark:bg-[#234378] ring-1 ring-[#3B82F6]'
-                                : 'bg-white dark:bg-[#142646] hover:bg-[#E8F0FB] dark:hover:bg-[#193058]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                aria-hidden="true"
-                                className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
+                        <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                          {allSelectableWifiNetworks.map((net) => {
+                            const checked = config.wifiAutomation.trustedSsids.includes(net.ssid);
+                            return (
+                              <button
+                                key={net.ssid}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                onClick={() => handleToggleTrustedWifi(net.ssid)}
+                                className={`w-full px-3 py-2.5 rounded-[14px] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                                   checked
-                                    ? 'bg-[#3B82F6] text-white'
-                                    : 'border border-[#8EA9D4] dark:border-[#4F6D9E] bg-transparent'
+                                    ? 'bg-[#C7DDFE] dark:bg-[#234378] ring-1 ring-[#3B82F6]'
+                                    : 'bg-white dark:bg-[#142646] hover:bg-[#E8F0FB] dark:hover:bg-[#193058]'
                                 }`}
                               >
-                                {checked && <Check className="w-3 h-3" />}
-                              </span>
-                              <div className="min-w-0">
-                                <p
-                                  className={`text-xs font-mono font-semibold break-all leading-snug ${
-                                    checked
-                                      ? 'text-[#0B1528] dark:text-white'
-                                      : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
-                                  }`}
-                                >
-                                  {net.ssid}
-                                </p>
-                                <p
-                                  className={`text-[11px] break-words leading-snug ${
-                                    checked
-                                      ? 'text-[#1E3A5F] dark:text-[#C7DDFE]'
-                                      : 'text-[#4B6384] dark:text-[#A3BBE0]'
-                                  }`}
-                                >
-                                  {net.band} · {net.security}
-                                  {net.hasPiHoleLan ? ' · Pi-hole LAN' : ''}
-                                </p>
-                              </div>
-                            </div>
-                            {net.isConnected && (
-                              <span className="text-[10px] font-semibold text-[#047857] dark:text-[#6EE7B7] shrink-0">
-                                Attuale
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
+                                      checked
+                                        ? 'bg-[#3B82F6] text-white'
+                                        : 'border border-[#8EA9D4] dark:border-[#4F6D9E] bg-transparent'
+                                    }`}
+                                  >
+                                    {checked && <Check className="w-3 h-3" />}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p
+                                      className={`text-xs font-mono font-semibold break-all leading-snug ${
+                                        checked
+                                          ? 'text-[#0B1528] dark:text-white'
+                                          : 'text-[#0F1C2E] dark:text-[#F1F5F9]'
+                                      }`}
+                                    >
+                                      {net.ssid}
+                                    </p>
+                                    <p
+                                      className={`text-[11px] break-words leading-snug ${
+                                        checked
+                                          ? 'text-[#1E3A5F] dark:text-[#C7DDFE]'
+                                          : 'text-[#4B6384] dark:text-[#A3BBE0]'
+                                      }`}
+                                    >
+                                      {net.band} · {net.security}
+                                      {net.hasPiHoleLan ? ' · Pi-hole LAN' : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                                {net.isConnected && (
+                                  <span className="text-[10px] font-semibold text-[#047857] dark:text-[#6EE7B7] shrink-0">
+                                    Attuale
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
+                        Nessun SSID fisso configurato: su Android il rilevamento LAN Pi-hole riconosce casa automaticamente senza dover inserire reti, oppure puoi aggiungere il tuo SSID qui sotto.
+                      </p>
+                    )}
 
                     <div className="pt-1">
-                      {!showManualSsidForm ? (
+                      {!showManualSsidForm && allSelectableWifiNetworks.length > 0 ? (
                         <button
                           type="button"
                           onClick={() => setShowManualSsidForm(true)}
                           className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] dark:text-[#93C5FD] hover:underline cursor-pointer"
                         >
                           <Plus className="w-3 h-3" aria-hidden="true" />
-                          Rete nascosta? Aggiungi SSID manualmente
+                          Aggiungi SSID Wi-Fi di casa
                         </button>
                       ) : (
                         <form onSubmit={handleAddTrustedSsid} className="flex gap-2">
@@ -1302,8 +1310,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="text"
                             value={newSsidInput}
                             onChange={(e) => setNewSsidInput(e.target.value)}
-                            placeholder="Nome SSID nascosto"
-                            aria-label="Nome SSID nascosto"
+                            placeholder="Nome SSID Wi-Fi di casa"
+                            aria-label="Nome SSID Wi-Fi di casa"
                             className="flex-1 px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#142646] rounded-full text-[#0F1C2E] dark:text-white placeholder:text-[#7D95B8] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]"
                           />
                           <button

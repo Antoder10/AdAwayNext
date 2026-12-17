@@ -22,7 +22,7 @@ import {
   Wand2,
   Wifi
 } from 'lucide-react';
-import { SAVED_WIFI_NETWORKS, UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
+import { UPSTREAM_DNS_PROVIDERS } from '../engine/defaults';
 import {
   formatRemainingDuration,
   getActiveRuleCount,
@@ -3005,43 +3005,37 @@ export const OnePlusPhonePreview: React.FC<OnePlusPhonePreviewProps> = ({
 
                           {phoneWifiPickerOpen && (
                             <div className="space-y-1.5 pt-1" data-testid="phone-wifi-picker-list">
-                              {SAVED_WIFI_NETWORKS.map((net) => {
-                                const selected = config.wifiAutomation.trustedSsids.includes(
-                                  net.ssid
-                                );
-                                return (
+                              {config.wifiAutomation.trustedSsids.length === 0 ? (
+                                <p className="text-[9.5px] text-[#8EA9D4] px-1 leading-relaxed">
+                                  Nessun SSID salvato: casa viene rilevata via Pi-hole LAN, oppure aggiungi il tuo Wi-Fi da Impostazioni.
+                                </p>
+                              ) : (
+                                config.wifiAutomation.trustedSsids.map((ssid) => (
                                   <button
-                                    key={net.ssid}
+                                    key={ssid}
                                     type="button"
                                     role="checkbox"
-                                    aria-checked={selected}
+                                    aria-checked={true}
                                     onClick={() => {
-                                      const cur = config.wifiAutomation.trustedSsids;
-                                      const next = selected
-                                        ? cur.filter((s) => s !== net.ssid)
-                                        : [...cur, net.ssid];
+                                      const next = config.wifiAutomation.trustedSsids.filter(
+                                        (s) => s !== ssid
+                                      );
                                       onUpdateWifiAutomation({ trustedSsids: next });
                                     }}
-                                    className={`w-full rounded-[12px] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer ${
-                                      selected ? 'bg-[#234378] ring-1 ring-[#3B82F6]' : 'bg-[#0E1B33]'
-                                    }`}
+                                    className="w-full rounded-[12px] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer bg-[#234378] ring-1 ring-[#3B82F6]"
                                   >
                                     <span className="text-[10px] font-mono text-white break-all leading-snug">
-                                      {net.ssid}
+                                      {ssid}
                                     </span>
                                     <span
                                       aria-hidden="true"
-                                      className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 ${
-                                        selected
-                                          ? 'bg-[#C7DDFE] text-[#0B1528]'
-                                          : 'border border-[#4F6D9E]'
-                                      }`}
+                                      className="w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 bg-[#C7DDFE] text-[#0B1528]"
                                     >
-                                      {selected && <Check className="w-2.5 h-2.5" />}
+                                      <Check className="w-2.5 h-2.5" />
                                     </span>
                                   </button>
-                                );
-                              })}
+                                ))
+                              )}
                             </div>
                           )}
                         </div>
