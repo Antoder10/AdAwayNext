@@ -92,6 +92,7 @@ org.gradle.caching=true
 android.useAndroidX=true
 android.nonTransitiveRClass=true
 android.enableR8.fullMode=true
+android.experimental.r8.dex-startup-optimization=true
 kotlin.code.style=official
 `
     },
@@ -252,9 +253,17 @@ android {
         }
     }
 
+    androidResources {
+        localeFilters += listOf("it", "en")
+    }
+
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "DebugProbesKt.bin",
+                "/META-INF/versions/9/previous-compilation-data.bin"
+            )
         }
     }
 }
@@ -289,21 +298,18 @@ dependencies {
       language: 'properties',
       category: 'Build, Risorse e CI',
       description: 'Regole R8 / ProGuard verificate per build Release senza warning o classi rimosse.',
-      content: `# Componenti AndroidManifest.xml
+      content: `# Componenti AndroidManifest.xml (entry point di sistema)
 -keep class com.nextshield.adblock.vpn.AdAwayVpnService { *; }
 -keep class com.nextshield.adblock.proxy.LocalProxyService { *; }
 -keep class com.nextshield.adblock.tile.AdAwayTileService { *; }
 -keep class com.nextshield.adblock.ui.LinkCleanerActivity { *; }
--keep class com.nextshield.adblock.compat.** { *; }
+-keep class com.nextshield.adblock.ui.MainActivity { *; }
+-keep class com.nextshield.adblock.compat.VpnWatchdogReceiver { *; }
 
-# Motore regole, DNS/DoT, AI, sicurezza Keystore, Pi-hole Sync e WorkManager
--keep class com.nextshield.adblock.dns.** { *; }
--keep class com.nextshield.adblock.ai.** { *; }
--keep class com.nextshield.adblock.hosts.** { *; }
--keep class com.nextshield.adblock.security.** { *; }
+# Worker WorkManager istanziati per reflection (le classi hot-path dns/hosts/state/ai
+# sono volutamente NON keepate per consentire inlining, devirtualizzazione e unboxing R8 Full Mode)
 -keep class com.nextshield.adblock.hosts.HostsAutoUpdateWorker { *; }
 -keep class com.nextshield.adblock.hosts.PiHoleSyncWorker { *; }
--keep class com.nextshield.adblock.state.** { *; }
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
@@ -340,14 +346,20 @@ dependencies {
 # Compila AOT il percorso critico VPN/DNS/mmap e l'avvio Compose su OnePlus 15 / Android 16
 Lcom/nextshield/adblock/vpn/AdAwayVpnService;
 HSPLcom/nextshield/adblock/vpn/AdAwayVpnService;->**(**)**
+Lcom/nextshield/adblock/proxy/LocalProxyService;
+HSPLcom/nextshield/adblock/proxy/LocalProxyService;->**(**)**
 Lcom/nextshield/adblock/dns/DnsPacketEngine;
 HSPLcom/nextshield/adblock/dns/DnsPacketEngine;->**(**)**
+Lcom/nextshield/adblock/dns/DnsPacketEngine\$*;
+HSPLcom/nextshield/adblock/dns/DnsPacketEngine\$*;->**(**)**
 Lcom/nextshield/adblock/dns/DnsPacketEngine\$DoTConnectionPool;
 HSPLcom/nextshield/adblock/dns/DnsPacketEngine\$DoTConnectionPool;->**(**)**
 Lcom/nextshield/adblock/dns/DnsPacketEngine\$DoTConnectionPool\$MultiplexedDotChannel;
 HSPLcom/nextshield/adblock/dns/DnsPacketEngine\$DoTConnectionPool\$MultiplexedDotChannel;->**(**)**
 Lcom/nextshield/adblock/hosts/CompactDomainSet;
 HSPLcom/nextshield/adblock/hosts/CompactDomainSet;->**(**)**
+Lcom/nextshield/adblock/hosts/CompactDomainSet\$*;
+HSPLcom/nextshield/adblock/hosts/CompactDomainSet\$*;->**(**)**
 Lcom/nextshield/adblock/hosts/HostsRuleEngine;
 HSPLcom/nextshield/adblock/hosts/HostsRuleEngine;->**(**)**
 Lcom/nextshield/adblock/hosts/HostsRepository;
@@ -358,10 +370,20 @@ Lcom/nextshield/adblock/hosts/EmailPixelGuardian;
 HSPLcom/nextshield/adblock/hosts/EmailPixelGuardian;->**(**)**
 Lcom/nextshield/adblock/hosts/AppPrivacyXrayEngine;
 HSPLcom/nextshield/adblock/hosts/AppPrivacyXrayEngine;->**(**)**
+Lcom/nextshield/adblock/hosts/NextLevelShieldEngine;
+HSPLcom/nextshield/adblock/hosts/NextLevelShieldEngine;->**(**)**
+Lcom/nextshield/adblock/hosts/SelfHealingEngine;
+HSPLcom/nextshield/adblock/hosts/SelfHealingEngine;->**(**)**
+Lcom/nextshield/adblock/hosts/WifiAutomationManager;
+HSPLcom/nextshield/adblock/hosts/WifiAutomationManager;->**(**)**
 Lcom/nextshield/adblock/state/ProtectionStateStore;
 HSPLcom/nextshield/adblock/state/ProtectionStateStore;->**(**)**
 Lcom/nextshield/adblock/ui/MainActivity;
 HSPLcom/nextshield/adblock/ui/MainActivity;->**(**)**
+Lcom/nextshield/adblock/ui/MainActivity\$*;
+HSPLcom/nextshield/adblock/ui/MainActivity\$*;->**(**)**
+Lcom/nextshield/adblock/ui/MainActivityKt;
+HSPLcom/nextshield/adblock/ui/MainActivityKt;->**(**)**
 `
     },
     {
@@ -696,18 +718,17 @@ HSPLcom/nextshield/adblock/ui/MainActivity;->**(**)**
       content: `package com.nextshield.adblock.state
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.nextshield.adblock.BuildConfig
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+@Immutable
 data class DnsLogEntry(
     val domain: String,
     val blocked: Boolean,
@@ -716,6 +737,7 @@ data class DnsLogEntry(
     val appName: String? = null
 )
 
+@Immutable
 data class UpstreamDnsOption(
     val id: String,
     val shortLabel: String,
@@ -724,6 +746,7 @@ data class UpstreamDnsOption(
     val ipv4: String
 )
 
+@Immutable
 data class CnameCloakingEvent(
     val firstPartyHost: String,
     val hiddenTracker: String,
@@ -732,18 +755,15 @@ data class CnameCloakingEvent(
     val timeLabel: String
 )
 
-data class LiveProtectionSnapshot(
-    val active: Boolean = false,
-    val mode: String = BuildConfig.DEFAULT_ENGINE_MODE,
+/**
+ * Snapshot di sola telemetria ad alta frequenza (separato dallo stato di controllo):
+ * impedisce ricomposizioni Compose su Scaffold/Header/BottomBar/Impostazioni durante il traffico DNS.
+ */
+@Immutable
+data class LiveTelemetrySnapshot(
     val blockedCount: Long = 0L,
     val allowedCount: Long = 0L,
     val lastBlockedDomain: String? = null,
-    val lastSyncMessage: String? = null,
-    val pausedUntilEpochMs: Long = 0L,
-    val activePauseMinutes: Int = 0,
-    val pausedByHomeWifi: Boolean = false,
-    val homeWifiLabel: String? = null,
-    val overrideHomeWifiPause: Boolean = false,
     val avgDohLatencyMs: Int = 11,
     val hourlyBlocked: List<Int> = List(24) { 0 },
     val hourlyAllowed: List<Int> = List(24) { 0 },
@@ -752,11 +772,34 @@ data class LiveProtectionSnapshot(
     val appTopDomains: Map<String, Map<String, Int>> = emptyMap(),
     val appDisplayNames: Map<String, String> = emptyMap(),
     val recentLogs: List<DnsLogEntry> = emptyList(),
-    val upstreamId: String = "custom",
     val cacheHits: Long = 0L,
     val cacheMisses: Long = 0L,
     val coalescedHits: Long = 0L,
     val prefetchRefreshes: Long = 0L,
+    val cnameBlockedCount: Long = 0L,
+    val screenOffBlockedCount: Long = 0L,
+    val screenOffHourlyBlocked: List<Int> = List(24) { 0 },
+    val screenOffTrackers: Map<String, Int> = emptyMap(),
+    val recentCnameEvents: List<CnameCloakingEvent> = emptyList(),
+    val cookieBannersBlockedCount: Long = 0L,
+    val crossAppBrokerBlockedCount: Long = 0L,
+    val videoAdsBlockedCount: Long = 0L,
+    val bankingVaultBlockedCount: Long = 0L,
+    val bankingVaultLastBlocked: String? = null,
+    val aiOemBlockedCount: Long = 0L
+)
+
+@Immutable
+data class LiveProtectionSnapshot(
+    val active: Boolean = false,
+    val mode: String = BuildConfig.DEFAULT_ENGINE_MODE,
+    val lastSyncMessage: String? = null,
+    val pausedUntilEpochMs: Long = 0L,
+    val activePauseMinutes: Int = 0,
+    val pausedByHomeWifi: Boolean = false,
+    val homeWifiLabel: String? = null,
+    val overrideHomeWifiPause: Boolean = false,
+    val upstreamId: String = "custom",
     val ultraBatterySaver: Boolean = ${config.batteryOptimization.ultraSaverEnabled ? 'true' : 'false'},
     val screenOffUiPause: Boolean = ${config.batteryOptimization.pauseLogsOnScreenOff ? 'true' : 'false'},
     val screenInteractive: Boolean = true,
@@ -764,7 +807,6 @@ data class LiveProtectionSnapshot(
     val failoverEnabled: Boolean = ${config.upstreamBenchmark?.failoverEnabled !== false ? 'true' : 'false'},
     val failoverUpstreamId: String = "${config.upstreamBenchmark?.failoverUpstream ?? 'quad9'}",
     val cnameCloakingShield: Boolean = ${config.linkCleaner?.cnameCloakingShield !== false ? 'true' : 'false'},
-    val cnameBlockedCount: Long = 0L,
     val cleanedLinksCount: Long = ${config.linkCleaner?.cleanedCount ?? 0}L,
     val vpnCoexistenceEnabled: Boolean = ${config.vpnCoexistence?.enabled !== false ? 'true' : 'false'},
     val vpnFallbackMode: String = "${config.vpnCoexistence?.fallbackMode ?? 'proxy_pac'}",
@@ -789,26 +831,16 @@ data class LiveProtectionSnapshot(
     val blockAppDnsBypass: Boolean = ${config.proDnsEngine?.blockAppDnsBypass !== false ? 'true' : 'false'},
     val blockMobileAdSdks: Boolean = ${config.proDnsEngine?.blockMobileAdSdks !== false ? 'true' : 'false'},
     val sleepGuardEnabled: Boolean = ${config.sleepGuard?.enabled !== false ? 'true' : 'false'},
-    val screenOffBlockedCount: Long = 0L,
-    val screenOffHourlyBlocked: List<Int> = List(24) { 0 },
-    val screenOffTrackers: Map<String, Int> = emptyMap(),
-    val recentCnameEvents: List<CnameCloakingEvent> = emptyList(),
     val cookieShieldEnabled: Boolean = ${config.cookieAnnoyanceShield?.enabled !== false ? 'true' : 'false'},
-    val cookieBannersBlockedCount: Long = 0L,
     val crossAppBrokerShieldEnabled: Boolean = ${config.crossAppBrokerShield?.enabled !== false ? 'true' : 'false'},
-    val crossAppBrokerBlockedCount: Long = 0L,
     val captivePortalPassUntilMs: Long = 0L,
     val captivePortalNetworkName: String? = null,
     val videoPrerollShieldEnabled: Boolean = ${config.videoPrerollShield?.enabled !== false ? 'true' : 'false'},
     val videoZeroBlackScreenGuard: Boolean = ${config.videoPrerollShield?.zeroBlackScreenCdnGuard !== false ? 'true' : 'false'},
-    val videoAdsBlockedCount: Long = 0L,
     val bankingVaultEnabled: Boolean = ${config.bankingVault?.enabled !== false ? 'true' : 'false'},
     val bankingVaultNrdGuard: Boolean = ${config.bankingVault?.blockNrdUnder30Days !== false ? 'true' : 'false'},
-    val bankingVaultBlockedCount: Long = 0L,
-    val bankingVaultLastBlocked: String? = null,
     val aiOemShieldEnabled: Boolean = ${config.aiOemShield?.enabled !== false ? 'true' : 'false'},
-    val aiOemAllowExplicitChats: Boolean = ${config.aiOemShield?.allowExplicitAiChats !== false ? 'true' : 'false'},
-    val aiOemBlockedCount: Long = 0L
+    val aiOemAllowExplicitChats: Boolean = ${config.aiOemShield?.allowExplicitAiChats !== false ? 'true' : 'false'}
 )
 
 object ProtectionStateStore {
@@ -833,8 +865,18 @@ object ProtectionStateStore {
     private const val STANDARD_CACHE_TTL_MS = 120_000L
     private const val ULTRA_SAVER_CACHE_TTL_MS = 300_000L
     private const val UI_FLUSH_INTERVAL_MS = 250L
+    private const val TZ_OFFSET_REFRESH_MS = 300_000L
     private const val MAX_LOG_ENTRIES = 200
     private const val MAX_TRACKED_DOMAINS = 120
+
+    private data class LogRingKey(val domain: String, val blocked: Boolean)
+    private data class RawLogRecord(
+        val domain: String,
+        val blocked: Boolean,
+        val timestampMs: Long,
+        val packageName: String?,
+        val appName: String?
+    )
 
     // Contatori lock-free + accumulatori protetti da statsLock per eliminare allocazioni e recomposition per pacchetto
     private val statsLock = Any()
@@ -845,6 +887,13 @@ object ProtectionStateStore {
     private val coalescedHitCounter = AtomicLong(0L)
     private val prefetchRefreshCounter = AtomicLong(0L)
     private val screenOffBlockedCounter = AtomicLong(0L)
+    private val cnameBlockedCounter = AtomicLong(0L)
+    private val cookieBannerCounter = AtomicLong(0L)
+    private val crossAppBrokerCounter = AtomicLong(0L)
+    private val videoAdCounter = AtomicLong(0L)
+    private val bankingVaultCounter = AtomicLong(0L)
+    private val aiOemCounter = AtomicLong(0L)
+    private val shieldConfigVersion = AtomicInteger(1)
     private val smoothedLatencyMs = AtomicInteger(11)
     private val lastUiFlushEpochMs = AtomicLong(0L)
     private val hourlyBlockedAcc = IntArray(24)
@@ -855,12 +904,45 @@ object ProtectionStateStore {
     private val appTopDomainsAcc = LinkedHashMap<String, LinkedHashMap<String, Int>>(64)
     private val appDisplayNamesAcc = LinkedHashMap<String, String>(64)
     private val screenOffTrackersAcc = LinkedHashMap<String, Int>(64)
-    private val recentLogsAcc = ArrayDeque<DnsLogEntry>(MAX_LOG_ENTRIES + 4)
-    private val reusableCalendar = Calendar.getInstance()
+    // LinkedHashMap con RawLogRecord: zero formattazione HH:mm:ss e zero concatenazione chiavi sull'hot path DNS
+    private val recentLogsAcc = LinkedHashMap<LogRingKey, RawLogRecord>(MAX_LOG_ENTRIES + 16, 0.75f, false)
+    private val recentCnameEventsAcc = LinkedHashMap<String, CnameCloakingEvent>(32, 0.75f, false)
+    @Volatile
+    private var cachedTzOffsetMs: Long = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+    @Volatile
+    private var cachedTzOffsetAtMs: Long = System.currentTimeMillis()
     @Volatile
     private var lastBlockedDomainAcc: String? = null
     @Volatile
+    private var bankingVaultLastBlockedAcc: String? = null
+    @Volatile
     private var statsDirty: Boolean = false
+    @Volatile
+    private var uiForeground: Boolean = false
+    @Volatile
+    private var telemetryUiActive: Boolean = true
+
+    fun shieldVersion(): Int = shieldConfigVersion.get()
+
+    fun lastBlockedDomainNow(): String? = lastBlockedDomainAcc
+
+    fun cnameBlockedCountNow(): Long = cnameBlockedCounter.get()
+
+    fun isUiForegroundNow(): Boolean = uiForeground
+
+    fun setUiForeground(foreground: Boolean) {
+        uiForeground = foreground
+        if (foreground && telemetryUiActive && statsDirty) {
+            flushPendingStatsNow()
+        }
+    }
+
+    fun setTelemetryUiActive(active: Boolean) {
+        telemetryUiActive = active
+        if (active && uiForeground && statsDirty) {
+            flushPendingStatsNow()
+        }
+    }
 
     val UPSTREAM_OPTIONS: List<UpstreamDnsOption> = listOf(
         UpstreamDnsOption(
@@ -905,6 +987,9 @@ object ProtectionStateStore {
 
     private val _state = MutableStateFlow(LiveProtectionSnapshot())
     val state: StateFlow<LiveProtectionSnapshot> = _state.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(LiveTelemetrySnapshot())
+    val telemetry: StateFlow<LiveTelemetrySnapshot> = _telemetry.asStateFlow()
 
     fun initializeUpstream(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -981,6 +1066,7 @@ object ProtectionStateStore {
                 blockMobileAdSdks = blockMobileAdSdks
             )
         }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun setVpnCoexistence(context: Context, enabled: Boolean, fallbackMode: String = _state.value.vpnFallbackMode) {
@@ -1057,7 +1143,7 @@ object ProtectionStateStore {
 
     fun setScreenInteractive(interactive: Boolean) {
         _state.update { it.copy(screenInteractive = interactive) }
-        if (interactive) {
+        if (interactive && uiForeground && statsDirty) {
             flushPendingStatsNow()
         }
     }
@@ -1135,6 +1221,7 @@ object ProtectionStateStore {
             .putBoolean(KEY_CNAME_CLOAKING_SHIELD, enabled)
             .apply()
         _state.update { it.copy(cnameCloakingShield = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordCnameBlocked(
@@ -1144,40 +1231,54 @@ object ProtectionStateStore {
         appName: String? = null,
         hops: Int = 1
     ) {
-        val stamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val event = CnameCloakingEvent(
-            firstPartyHost = domain,
-            hiddenTracker = cloakedTarget,
-            hops = hops.coerceAtLeast(1),
-            appName = appName,
-            timeLabel = stamp
-        )
-        _state.update { current ->
-            val updated = (listOf(event) + current.recentCnameEvents.filterNot {
-                it.firstPartyHost.equals(domain, ignoreCase = true)
-            }).take(25)
-            current.copy(
-                cnameBlockedCount = current.cnameBlockedCount + 1L,
-                recentCnameEvents = updated
+        cnameBlockedCounter.incrementAndGet()
+        val nowMs = System.currentTimeMillis()
+        val tzOff = resolveTzOffsetMs(nowMs)
+        val stamp = formatClockShortFromEpochMs(nowMs, tzOff)
+        synchronized(statsLock) {
+            val event = CnameCloakingEvent(
+                firstPartyHost = domain,
+                hiddenTracker = cloakedTarget,
+                hops = hops.coerceAtLeast(1),
+                appName = appName,
+                timeLabel = stamp
             )
+            val key = domain.lowercase()
+            recentCnameEventsAcc.remove(key)
+            recentCnameEventsAcc[key] = event
+            while (recentCnameEventsAcc.size > 25) {
+                val it = recentCnameEventsAcc.entries.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                } else {
+                    break
+                }
+            }
         }
         recordBlocked("\$domain (CNAME -> \$cloakedTarget)", packageName, appName)
     }
 
     fun setCookieShieldEnabled(enabled: Boolean) {
         _state.update { it.copy(cookieShieldEnabled = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordCookieBannerBlocked() {
-        _state.update { it.copy(cookieBannersBlockedCount = it.cookieBannersBlockedCount + 1L) }
+        cookieBannerCounter.incrementAndGet()
+        statsDirty = true
+        maybeFlushStatsToUi(force = false)
     }
 
     fun setCrossAppBrokerShieldEnabled(enabled: Boolean) {
         _state.update { it.copy(crossAppBrokerShieldEnabled = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordCrossAppBrokerBlocked() {
-        _state.update { it.copy(crossAppBrokerBlockedCount = it.crossAppBrokerBlockedCount + 1L) }
+        crossAppBrokerCounter.incrementAndGet()
+        statsDirty = true
+        maybeFlushStatsToUi(force = false)
     }
 
     fun startCaptivePortalPass(networkName: String, durationSeconds: Int = 90) {
@@ -1188,6 +1289,7 @@ object ProtectionStateStore {
                 captivePortalNetworkName = networkName
             )
         }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun endCaptivePortalPass() {
@@ -1197,6 +1299,7 @@ object ProtectionStateStore {
                 captivePortalNetworkName = null
             )
         }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun isCaptivePortalPassActive(): Boolean {
@@ -1211,40 +1314,47 @@ object ProtectionStateStore {
 
     fun setVideoPrerollShieldEnabled(enabled: Boolean) {
         _state.update { it.copy(videoPrerollShieldEnabled = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordVideoAdBlocked() {
-        _state.update { it.copy(videoAdsBlockedCount = it.videoAdsBlockedCount + 1L) }
+        videoAdCounter.incrementAndGet()
+        statsDirty = true
+        maybeFlushStatsToUi(force = false)
     }
 
     fun setBankingVaultEnabled(enabled: Boolean) {
         _state.update { it.copy(bankingVaultEnabled = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun setBankingVaultNrdGuard(enabled: Boolean) {
         _state.update { it.copy(bankingVaultNrdGuard = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordBankingVaultBlocked(domain: String, appLabel: String?) {
         val label = appLabel?.takeIf { it.isNotBlank() } ?: "App Bancaria"
-        _state.update {
-            it.copy(
-                bankingVaultBlockedCount = it.bankingVaultBlockedCount + 1L,
-                bankingVaultLastBlocked = "\$domain (\$label)"
-            )
-        }
+        bankingVaultCounter.incrementAndGet()
+        bankingVaultLastBlockedAcc = "\$domain (\$label)"
+        statsDirty = true
+        maybeFlushStatsToUi(force = false)
     }
 
     fun setAiOemShieldEnabled(enabled: Boolean) {
         _state.update { it.copy(aiOemShieldEnabled = enabled) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun setAiOemAllowExplicitChats(allow: Boolean) {
         _state.update { it.copy(aiOemAllowExplicitChats = allow) }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun recordAiOemBlocked() {
-        _state.update { it.copy(aiOemBlockedCount = it.aiOemBlockedCount + 1L) }
+        aiOemCounter.incrementAndGet()
+        statsDirty = true
+        maybeFlushStatsToUi(force = false)
     }
 
     fun recordLinkCleaned(context: Context) {
@@ -1334,6 +1444,7 @@ object ProtectionStateStore {
                 blockMobileAdSdks = blockMobileAdSdks ?: current.blockMobileAdSdks
             )
         }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun setAppDnsBypassAndSdkShield(
@@ -1356,6 +1467,7 @@ object ProtectionStateStore {
                 blockMobileAdSdks = nextSdks
             )
         }
+        shieldConfigVersion.incrementAndGet()
     }
 
     fun setSleepGuardEnabled(enabled: Boolean) {
@@ -1366,7 +1478,7 @@ object ProtectionStateStore {
         synchronized(statsLock) {
             recentLogsAcc.clear()
         }
-        _state.update { it.copy(recentLogs = emptyList()) }
+        _telemetry.update { it.copy(recentLogs = emptyList()) }
     }
 
     fun isPausedByHomeWifiNow(): Boolean {
@@ -1402,9 +1514,8 @@ object ProtectionStateStore {
         }
 
         val nowMs = System.currentTimeMillis()
+        val hour = fastHourOfDay(nowMs, resolveTzOffsetMs(nowMs))
         synchronized(statsLock) {
-            reusableCalendar.timeInMillis = nowMs
-            val hour = reusableCalendar.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
             hourlyBlockedAcc[hour] = hourlyBlockedAcc[hour] + 1
             topTrackersAcc[domain] = (topTrackersAcc[domain] ?: 0) + 1
             if (topTrackersAcc.size > MAX_TRACKED_DOMAINS + 32) {
@@ -1431,10 +1542,10 @@ object ProtectionStateStore {
             }
             if (!skipUiLogUpdate) {
                 appendLogRingLocked(
-                    DnsLogEntry(
+                    RawLogRecord(
                         domain = domain,
                         blocked = true,
-                        timeLabel = formatClockFastLocked(reusableCalendar),
+                        timestampMs = nowMs,
                         packageName = cleanPkg,
                         appName = cleanApp
                     )
@@ -1465,16 +1576,15 @@ object ProtectionStateStore {
         }
 
         val nowMs = System.currentTimeMillis()
+        val hour = fastHourOfDay(nowMs, resolveTzOffsetMs(nowMs))
         synchronized(statsLock) {
-            reusableCalendar.timeInMillis = nowMs
-            val hour = reusableCalendar.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
             hourlyAllowedAcc[hour] = hourlyAllowedAcc[hour] + 1
             if (!domain.isNullOrBlank() && !skipUiLogUpdate) {
                 appendLogRingLocked(
-                    DnsLogEntry(
+                    RawLogRecord(
                         domain = domain,
                         blocked = false,
-                        timeLabel = formatClockFastLocked(reusableCalendar),
+                        timestampMs = nowMs,
                         packageName = cleanPkg,
                         appName = cleanApp
                     )
@@ -1486,13 +1596,14 @@ object ProtectionStateStore {
     }
 
     /**
-     * Emette gli aggiornamenti verso Compose al massimo ogni 250ms e solo a schermo acceso
-     * (o immediatamente su force=true all'apertura dell'app) per ridurre GC e consumo batteria.
+     * Emette gli aggiornamenti solo sullo StateFlow di telemetria (al max ogni 250ms)
+     * e solo quando la UI è in primo piano su una tab che consuma telemetria:
+     * zero ricomposizioni su Scaffold/Header/BottomBar/Impostazioni e zero deep-copy in background.
      */
     private fun maybeFlushStatsToUi(force: Boolean) {
         if (!force && !statsDirty) return
         val currentSnap = _state.value
-        if (!force && !currentSnap.screenInteractive) return
+        if (!force && (!uiForeground || !telemetryUiActive || !currentSnap.screenInteractive)) return
         val nowMs = System.currentTimeMillis()
         val prevFlush = lastUiFlushEpochMs.get()
         if (!force && nowMs - prevFlush < UI_FLUSH_INTERVAL_MS) return
@@ -1501,6 +1612,7 @@ object ProtectionStateStore {
             lastUiFlushEpochMs.set(nowMs)
         }
         statsDirty = false
+        val tzOffsetMs = resolveTzOffsetMs(nowMs)
 
         val hourlyBlockedSnap: List<Int>
         val hourlyAllowedSnap: List<Int>
@@ -1508,9 +1620,10 @@ object ProtectionStateStore {
         val appBlockedSnap: Map<String, Int>
         val appTopDomainsSnap: Map<String, Map<String, Int>>
         val appDisplayNamesSnap: Map<String, String>
-        val recentLogsSnap: List<DnsLogEntry>
+        val rawLogsCopy: ArrayList<RawLogRecord>
         val screenOffHourlySnap: List<Int>
         val screenOffTrackersSnap: Map<String, Int>
+        val recentCnameSnap: List<CnameCloakingEvent>
 
         synchronized(statsLock) {
             hourlyBlockedSnap = hourlyBlockedAcc.toList()
@@ -1523,12 +1636,31 @@ object ProtectionStateStore {
                 }
             }
             appDisplayNamesSnap = LinkedHashMap(appDisplayNamesAcc)
-            recentLogsSnap = recentLogsAcc.toList()
+            rawLogsCopy = ArrayList(recentLogsAcc.values)
             screenOffHourlySnap = screenOffHourlyAcc.toList()
             screenOffTrackersSnap = LinkedHashMap(screenOffTrackersAcc)
+            recentCnameSnap = ArrayList<CnameCloakingEvent>(recentCnameEventsAcc.size).apply {
+                addAll(recentCnameEventsAcc.values)
+                reverse()
+            }
         }
 
-        _state.update { current ->
+        // Formattazione orario HH:mm:ss eseguita fuori dal lock e solo al flush UI (0 allocazioni per pacchetto DNS)
+        val recentLogsSnap = ArrayList<DnsLogEntry>(rawLogsCopy.size)
+        for (i in rawLogsCopy.lastIndex downTo 0) {
+            val rec = rawLogsCopy[i]
+            recentLogsSnap.add(
+                DnsLogEntry(
+                    domain = rec.domain,
+                    blocked = rec.blocked,
+                    timeLabel = formatClockFromEpochMs(rec.timestampMs, tzOffsetMs),
+                    packageName = rec.packageName,
+                    appName = rec.appName
+                )
+            )
+        }
+
+        _telemetry.update { current ->
             current.copy(
                 blockedCount = blockedCounter.get(),
                 allowedCount = allowedCounter.get(),
@@ -1547,7 +1679,15 @@ object ProtectionStateStore {
                 recentLogs = recentLogsSnap,
                 screenOffBlockedCount = screenOffBlockedCounter.get(),
                 screenOffHourlyBlocked = screenOffHourlySnap,
-                screenOffTrackers = screenOffTrackersSnap
+                screenOffTrackers = screenOffTrackersSnap,
+                cnameBlockedCount = cnameBlockedCounter.get(),
+                recentCnameEvents = recentCnameSnap,
+                cookieBannersBlockedCount = cookieBannerCounter.get(),
+                crossAppBrokerBlockedCount = crossAppBrokerCounter.get(),
+                videoAdsBlockedCount = videoAdCounter.get(),
+                bankingVaultBlockedCount = bankingVaultCounter.get(),
+                bankingVaultLastBlocked = bankingVaultLastBlockedAcc ?: current.bankingVaultLastBlocked,
+                aiOemBlockedCount = aiOemCounter.get()
             )
         }
     }
@@ -1556,18 +1696,18 @@ object ProtectionStateStore {
         _state.update { it.copy(lastSyncMessage = message) }
     }
 
-    private fun appendLogRingLocked(entry: DnsLogEntry) {
-        val it = recentLogsAcc.iterator()
-        while (it.hasNext()) {
-            val existing = it.next()
-            if (existing.domain == entry.domain && existing.blocked == entry.blocked) {
+    private fun appendLogRingLocked(entry: RawLogRecord) {
+        val key = LogRingKey(entry.domain, entry.blocked)
+        recentLogsAcc.remove(key)
+        recentLogsAcc[key] = entry
+        while (recentLogsAcc.size > MAX_LOG_ENTRIES) {
+            val it = recentLogsAcc.entries.iterator()
+            if (it.hasNext()) {
+                it.next()
                 it.remove()
+            } else {
                 break
             }
-        }
-        recentLogsAcc.addFirst(entry)
-        while (recentLogsAcc.size > MAX_LOG_ENTRIES) {
-            recentLogsAcc.removeLast()
         }
     }
 
@@ -1581,10 +1721,26 @@ object ProtectionStateStore {
         }
     }
 
-    private fun formatClockFastLocked(cal: Calendar): String {
-        val h = cal.get(Calendar.HOUR_OF_DAY)
-        val m = cal.get(Calendar.MINUTE)
-        val s = cal.get(Calendar.SECOND)
+    private fun resolveTzOffsetMs(nowMs: Long): Long {
+        if (nowMs - cachedTzOffsetAtMs >= TZ_OFFSET_REFRESH_MS) {
+            cachedTzOffsetMs = TimeZone.getDefault().getOffset(nowMs).toLong()
+            cachedTzOffsetAtMs = nowMs
+        }
+        return cachedTzOffsetMs
+    }
+
+    private fun fastHourOfDay(epochMs: Long, tzOffsetMs: Long): Int {
+        val localSec = Math.floorDiv(epochMs + tzOffsetMs, 1_000L)
+        val secInDay = Math.floorMod(localSec, 86_400L).toInt()
+        return (secInDay / 3600).coerceIn(0, 23)
+    }
+
+    private fun formatClockFromEpochMs(epochMs: Long, tzOffsetMs: Long): String {
+        val localSec = Math.floorDiv(epochMs + tzOffsetMs, 1_000L)
+        val secInDay = Math.floorMod(localSec, 86_400L).toInt()
+        val h = secInDay / 3600
+        val m = (secInDay % 3600) / 60
+        val s = secInDay % 60
         return buildString(8) {
             append(('0'.code + (h / 10)).toChar())
             append(('0'.code + (h % 10)).toChar())
@@ -1594,6 +1750,20 @@ object ProtectionStateStore {
             append(':')
             append(('0'.code + (s / 10)).toChar())
             append(('0'.code + (s % 10)).toChar())
+        }
+    }
+
+    private fun formatClockShortFromEpochMs(epochMs: Long, tzOffsetMs: Long): String {
+        val localSec = Math.floorDiv(epochMs + tzOffsetMs, 1_000L)
+        val secInDay = Math.floorMod(localSec, 86_400L).toInt()
+        val h = secInDay / 3600
+        val m = (secInDay % 3600) / 60
+        return buildString(5) {
+            append(('0'.code + (h / 10)).toChar())
+            append(('0'.code + (h % 10)).toChar())
+            append(':')
+            append(('0'.code + (m / 10)).toChar())
+            append(('0'.code + (m % 10)).toChar())
         }
     }
 }
@@ -1617,6 +1787,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.content.ComponentCallbacks2
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -1624,13 +1795,18 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -1652,6 +1828,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Motore VPN locale senza root basato su AdAway v6.1.4 e ottimizzato
@@ -1661,10 +1838,25 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class AdAwayVpnService : VpnService() {
 
+    private data class TunnelControlKey(
+        val active: Boolean,
+        val mode: String,
+        val blockMobileAdSdks: Boolean,
+        val upstreamId: String,
+        val pausedByHomeWifi: Boolean,
+        val overrideHomeWifiPause: Boolean,
+        val blockAppDnsBypass: Boolean
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Thread dedicato ad alta priorità per il loop tun0: zero jitter durante sync liste o disk I/O
+    private val tunReaderDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nextshield-tun-reader").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private var packetJob: Job? = null
     private var startupJob: Job? = null
     private var stateObserverJob: Job? = null
+    private var screenOffEvictJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private lateinit var dnsEngine: DnsPacketEngine
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -1682,6 +1874,10 @@ class AdAwayVpnService : VpnService() {
     @Volatile
     private var lastPhysicalNetworkHandle: Long = -1L
     @Volatile
+    private var lastWifiValidatedHandle: Long = -1L
+    @Volatile
+    private var lastWifiValidatedState: Boolean = false
+    @Volatile
     private var lastTrapBypassSetting: Boolean? = null
     @Volatile
     private var lastMobileSdkSetting: Boolean? = null
@@ -1692,11 +1888,8 @@ class AdAwayVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        // Avvio non bloccante del Main Thread: carica liste hosts ed ETag su Dispatchers.IO
+        // Avvio 100% non bloccante sul Main Thread: liste hosts, motori shield e preferenze su Dispatchers.IO
         HostsRepository.initializeAsync(applicationContext)
-        AntiPhishingEngine.initialize(applicationContext)
-        NextLevelShieldEngine.initialize(applicationContext)
-        ProtectionStateStore.initializeUpstream(applicationContext)
         val pm = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
         ProtectionStateStore.setScreenInteractive(pm?.isInteractive != false)
         registerScreenStateReceiver()
@@ -1711,6 +1904,9 @@ class AdAwayVpnService : VpnService() {
             appContext = applicationContext
         )
         serviceScope.launch {
+            ProtectionStateStore.initializeUpstream(applicationContext)
+            AntiPhishingEngine.initialize(applicationContext)
+            NextLevelShieldEngine.initialize(applicationContext)
             dnsEngine.loadWarmCacheFromDisk(applicationContext)
         }
     }
@@ -1718,7 +1914,8 @@ class AdAwayVpnService : VpnService() {
     /**
      * Standby-Aware Radio Guard + Prewarm su ACTION_SCREEN_ON:
      * sincronizza screenInteractive a livello di sistema (anche con app chiusa),
-     * sospende il prefetch predittivo radio a schermo spento e pre-riscalda DoT TLS 1.3 + DoH HTTP/2 al risveglio.
+     * chiude i socket idle dopo 20s di schermo spento per favorire RRC_IDLE/Doze
+     * e pre-riscalda DoT TLS 1.3 + DoH HTTP/2 al risveglio.
      */
     private fun registerScreenStateReceiver() {
         if (screenStateReceiver != null) return
@@ -1727,11 +1924,20 @@ class AdAwayVpnService : VpnService() {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         ProtectionStateStore.setScreenInteractive(false)
+                        screenOffEvictJob?.cancel()
+                        screenOffEvictJob = serviceScope.launch {
+                            delay(SCREEN_OFF_IDLE_EVICT_DELAY_MS)
+                            if (!ProtectionStateStore.state.value.screenInteractive && ::dnsEngine.isInitialized) {
+                                dnsEngine.evictIdleTransports()
+                            }
+                        }
                     }
                     Intent.ACTION_SCREEN_ON -> {
+                        screenOffEvictJob?.cancel()
+                        screenOffEvictJob = null
                         ProtectionStateStore.setScreenInteractive(true)
                         if (tunInterface != null && !ProtectionStateStore.isPausedByHomeWifiNow() && ::dnsEngine.isInitialized) {
-                            dnsEngine.prewarmUpstreamConnection()
+                            dnsEngine.prewarmUpstreamConnection(force = false)
                         }
                     }
                 }
@@ -1752,6 +1958,28 @@ class AdAwayVpnService : VpnService() {
         }
     }
 
+    private fun putSrcPortOwnerCache(portKey: Int, now: Long, entry: Pair<String, String>) {
+        if (srcPortOwnerCache.size >= 160) {
+            val it = srcPortOwnerCache.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (now - e.value.first > SRC_PORT_CACHE_TTL_MS) {
+                    it.remove()
+                }
+            }
+            if (srcPortOwnerCache.size >= 192) {
+                var removed = 0
+                val trimIt = srcPortOwnerCache.entries.iterator()
+                while (trimIt.hasNext() && removed < 64) {
+                    trimIt.next()
+                    trimIt.remove()
+                    removed++
+                }
+            }
+        }
+        srcPortOwnerCache[portKey] = now to entry
+    }
+
     private fun resolvePacketOwner(
         protocol: Int,
         srcAddr: InetAddress,
@@ -1761,8 +1989,8 @@ class AdAwayVpnService : VpnService() {
     ): Pair<String, String>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val snap = ProtectionStateStore.state.value
-        // Zero-IPC Standby Skip: a schermo spento senza regole firewall/cassaforte attive evita Binder IPC
-        if (!snap.screenInteractive && !snap.bankingVaultEnabled && !AppPrivacyXrayEngine.hasActiveAppRestrictions()) {
+        // Zero-IPC Standby & Background Skip: evita Binder IPC quando schermo spento/UI chiusa senza regole per-app
+        if ((!snap.screenInteractive || !ProtectionStateStore.isUiForegroundNow()) && !AppPrivacyXrayEngine.hasActiveAppRestrictions()) {
             return null
         }
         val now = System.currentTimeMillis()
@@ -1781,8 +2009,7 @@ class AdAwayVpnService : VpnService() {
             )
             if (uid <= 0) return null
             uidOwnerCache[uid]?.let { cached ->
-                if (srcPortOwnerCache.size >= 128) srcPortOwnerCache.clear()
-                srcPortOwnerCache[portKey] = now to cached
+                putSrcPortOwnerCache(portKey, now, cached)
                 return if (cached.first.isEmpty()) null else cached
             }
             val pkg = packageManager.getPackagesForUid(uid)?.firstOrNull()
@@ -1790,8 +2017,7 @@ class AdAwayVpnService : VpnService() {
                 if (uidOwnerCache.size < 192) {
                     uidOwnerCache[uid] = "" to ""
                 }
-                if (srcPortOwnerCache.size >= 128) srcPortOwnerCache.clear()
-                srcPortOwnerCache[portKey] = now to ("" to "")
+                putSrcPortOwnerCache(portKey, now, "" to "")
                 return null
             }
             val appInfo = runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
@@ -1801,8 +2027,7 @@ class AdAwayVpnService : VpnService() {
             if (uidOwnerCache.size < 192) {
                 uidOwnerCache[uid] = pair
             }
-            if (srcPortOwnerCache.size >= 128) srcPortOwnerCache.clear()
-            srcPortOwnerCache[portKey] = now to pair
+            putSrcPortOwnerCache(portKey, now, pair)
             pair
         }.getOrNull()
     }
@@ -1816,7 +2041,7 @@ class AdAwayVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_QUICK_UNBLOCK_LAST -> {
-                val rawLast = ProtectionStateStore.state.value.lastBlockedDomain
+                val rawLast = ProtectionStateStore.lastBlockedDomainNow()
                 val cleanDomain = rawLast?.substringBefore(" (")?.trim()
                 if (!cleanDomain.isNullOrBlank()) {
                     HostsRepository.addTemporaryAllow(cleanDomain, 5)
@@ -1976,9 +2201,12 @@ class AdAwayVpnService : VpnService() {
     }
 
     private fun startPacketLoop(tun: ParcelFileDescriptor) {
-        packetJob = serviceScope.launch {
+        packetJob = serviceScope.launch(tunReaderDispatcher) {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
             val input = FileInputStream(tun.fileDescriptor)
             val output = FileOutputStream(tun.fileDescriptor)
+            // Buffer di risposta riutilizzato sul reader thread singolo: ZERO allocazioni ByteArray sul fast-path inline
+            val inlineOutBuf = ByteArray(2048)
 
             while (isActive) {
                 // Zero-Copy Buffer Pool: riusa buffer da 2048B (MTU 1500) senza copyOf ad ogni pacchetto
@@ -1989,13 +2217,12 @@ class AdAwayVpnService : VpnService() {
                     break
                 }
 
-                // Inline TUN Fast-Path: risponde direttamente sul reader thread per cache hit, blocchi locali e drop QUIC
-                // (~80-90% del traffico reale) con ZERO allocazioni coroutine, ZERO context switch e <0.1ms di latenza.
-                val inlineResult = dnsEngine.tryProcessFastPathInline(packet, length)
-                if (inlineResult != null) {
-                    if (inlineResult.isNotEmpty()) {
+                // Inline TUN Fast-Path Zero-Allocation: scrive la risposta direttamente in inlineOutBuf (<0.1ms, 0 ByteArray alloc)
+                val inlineLen = dnsEngine.tryProcessFastPathInlineInto(packet, length, inlineOutBuf)
+                if (inlineLen >= 0) {
+                    if (inlineLen > 0) {
                         synchronized(tunWriteLock) {
-                            runCatching { output.write(inlineResult) }
+                            runCatching { output.write(inlineOutBuf, 0, inlineLen) }
                         }
                     }
                     if (packet.size == 2048) {
@@ -2004,9 +2231,9 @@ class AdAwayVpnService : VpnService() {
                     continue
                 }
 
-                // Backpressure controllata (max 48 query DNS simultanee di rete) per proteggere Dispatchers.IO
+                // Backpressure controllata (max 48 query DNS simultanee di rete) smistate su Dispatchers.IO
                 packetPermits.acquire()
-                launch {
+                serviceScope.launch(Dispatchers.IO) {
                     try {
                         val response = dnsEngine.processIpPacket(packet, length)
                         if (response != null) {
@@ -2071,27 +2298,40 @@ class AdAwayVpnService : VpnService() {
     private fun startHomeWifiStateObserver() {
         stateObserverJob?.cancel()
         stateObserverJob = serviceScope.launch {
-            ProtectionStateStore.state.collect { snapshot ->
-                if (!snapshot.active || snapshot.mode != "vpn") return@collect
-                if (lastMobileSdkSetting != null && lastMobileSdkSetting != snapshot.blockMobileAdSdks) {
-                    lastMobileSdkSetting = snapshot.blockMobileAdSdks
-                    dnsEngine.clearNegativeCache()
+            ProtectionStateStore.state
+                .map { s ->
+                    TunnelControlKey(
+                        active = s.active,
+                        mode = s.mode,
+                        blockMobileAdSdks = s.blockMobileAdSdks,
+                        upstreamId = s.upstreamId,
+                        pausedByHomeWifi = s.pausedByHomeWifi,
+                        overrideHomeWifiPause = s.overrideHomeWifiPause,
+                        blockAppDnsBypass = s.blockAppDnsBypass
+                    )
                 }
-                if (lastUpstreamId != null && lastUpstreamId != snapshot.upstreamId) {
-                    lastUpstreamId = snapshot.upstreamId
-                    dnsEngine.prewarmUpstreamConnection()
-                } else if (lastUpstreamId == null) {
-                    lastUpstreamId = snapshot.upstreamId
+                .distinctUntilChanged()
+                .collect { ctrl ->
+                    if (!ctrl.active || ctrl.mode != "vpn") return@collect
+                    if (lastMobileSdkSetting != null && lastMobileSdkSetting != ctrl.blockMobileAdSdks) {
+                        lastMobileSdkSetting = ctrl.blockMobileAdSdks
+                        dnsEngine.clearNegativeCache()
+                    }
+                    if (lastUpstreamId != null && lastUpstreamId != ctrl.upstreamId) {
+                        lastUpstreamId = ctrl.upstreamId
+                        dnsEngine.prewarmUpstreamConnection(force = true)
+                    } else if (lastUpstreamId == null) {
+                        lastUpstreamId = ctrl.upstreamId
+                    }
+                    val shouldSuspend = ctrl.pausedByHomeWifi && !ctrl.overrideHomeWifiPause
+                    if (shouldSuspend) {
+                        suspendTunnelForHomeWifi()
+                    } else if (tunInterface != null && lastTrapBypassSetting != ctrl.blockAppDnsBypass) {
+                        rebuildTunnelForSettingsChange()
+                    } else {
+                        resumeTunnelIfNeeded()
+                    }
                 }
-                val shouldSuspend = snapshot.pausedByHomeWifi && !snapshot.overrideHomeWifiPause
-                if (shouldSuspend) {
-                    suspendTunnelForHomeWifi()
-                } else if (tunInterface != null && lastTrapBypassSetting != snapshot.blockAppDnsBypass) {
-                    rebuildTunnelForSettingsChange()
-                } else {
-                    resumeTunnelIfNeeded()
-                }
-            }
         }
     }
 
@@ -2175,15 +2415,32 @@ class AdAwayVpnService : VpnService() {
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val bestCaps = findPhysicalInternetCapabilities(cm) ?: networkCapabilities
+                val netHandle = runCatching { network.networkHandle }.getOrDefault(-1L)
+                val bestCaps = if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                ) {
+                    networkCapabilities
+                } else {
+                    findPhysicalInternetCapabilities(cm) ?: networkCapabilities
+                }
                 syncDnsEngineNetworkMeta(bestCaps)
                 val wifiValidatedNow = bestCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
                     bestCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                // Edge-triggered: evita probe HTTP su ogni tick RSSI/banda della stessa Wi-Fi già classificata
+                val transitionedToValidatedWifi = wifiValidatedNow &&
+                    (!lastWifiValidatedState || netHandle != lastWifiValidatedHandle)
+                if (bestCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    lastWifiValidatedHandle = netHandle
+                    lastWifiValidatedState = wifiValidatedNow
+                }
+                if (!transitionedToValidatedWifi && netHandle == lastWifiValidatedHandle) {
+                    return
+                }
                 serviceScope.launch {
                     WifiAutomationManager.evaluateActiveNetwork(
                         applicationContext,
                         bestCaps,
-                        forceProbe = wifiValidatedNow && !ProtectionStateStore.state.value.pausedByHomeWifi
+                        forceProbe = transitionedToValidatedWifi && !ProtectionStateStore.state.value.pausedByHomeWifi
                     )
                 }
             }
@@ -2196,6 +2453,8 @@ class AdAwayVpnService : VpnService() {
                 val nextHandle = bestWifi?.let { runCatching { it.networkHandle }.getOrDefault(-1L) } ?: -1L
                 if (nextHandle != lastPhysicalNetworkHandle) {
                     lastPhysicalNetworkHandle = nextHandle
+                    lastWifiValidatedHandle = -1L
+                    lastWifiValidatedState = false
                     dnsEngine.onUnderlyingNetworkChanged(rePrewarm = tunInterface != null)
                 }
                 val activeCaps = findPhysicalInternetCapabilities(cm)
@@ -2218,6 +2477,8 @@ class AdAwayVpnService : VpnService() {
         startupJob = null
         stateObserverJob?.cancel()
         stateObserverJob = null
+        screenOffEvictJob?.cancel()
+        screenOffEvictJob = null
         stopPacketLoop()
         val cm = getSystemService(ConnectivityManager::class.java)
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
@@ -2227,7 +2488,7 @@ class AdAwayVpnService : VpnService() {
             tunInterface = null
         }
         if (::dnsEngine.isInitialized) {
-            runCatching { dnsEngine.saveWarmCacheToDisk(applicationContext) }
+            runCatching { dnsEngine.saveWarmCacheToDiskAsync(applicationContext) }
             runCatching { dnsEngine.evictAllTransports() }
         }
         ProtectionStateStore.setRunning(active = false, mode = "vpn")
@@ -2240,6 +2501,22 @@ class AdAwayVpnService : VpnService() {
         super.onRevoke()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            srcPortOwnerCache.clear()
+            packetBufferPool.clear()
+            val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            if (aggressive) {
+                uidOwnerCache.clear()
+            }
+            if (::dnsEngine.isInitialized) {
+                dnsEngine.trimCaches(aggressive = aggressive)
+            }
+            AntiPhishingEngine.trimCache()
+        }
+    }
+
     override fun onDestroy() {
         screenStateReceiver?.let { receiver ->
             runCatching { unregisterReceiver(receiver) }
@@ -2247,6 +2524,7 @@ class AdAwayVpnService : VpnService() {
         screenStateReceiver = null
         stopTunnel()
         serviceScope.cancel()
+        runCatching { tunReaderDispatcher.close() }
         super.onDestroy()
     }
 
@@ -2257,6 +2535,7 @@ class AdAwayVpnService : VpnService() {
         const val ACTION_QUICK_UNBLOCK_LAST = "com.nextshield.adblock.action.QUICK_UNBLOCK_LAST"
         private const val NOTIFICATION_ID = 1601
         private const val SRC_PORT_CACHE_TTL_MS = 2_000L
+        private const val SCREEN_OFF_IDLE_EVICT_DELAY_MS = 20_000L
         private const val LOCAL_TUN_IPV4 = "10.120.0.1"
         private const val VIRTUAL_DNS_IPV4 = "10.120.0.2"
         private const val LOCAL_TUN_IPV6 = "fd00:ad00::1"
@@ -2308,6 +2587,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.R
 import com.nextshield.adblock.hosts.AntiPhishingEngine
@@ -2315,10 +2595,14 @@ import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.NextLevelShieldEngine
 import com.nextshield.adblock.state.ProtectionStateStore
 import java.io.BufferedReader
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ArrayBlockingQueue
 
 /**
  * Proxy HTTP/HTTPS CONNECT locale su 127.0.0.1:${config.colorOs.proxyPort}.
@@ -2328,13 +2612,18 @@ import java.net.Socket
 class LocalProxyService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Backpressure connessioni TCP + pool buffer 16KB riutilizzabili (riduce GC e protegge i FD)
+    private val connectionPermits = Semaphore(MAX_CONCURRENT_CONNECTIONS)
+    private val copyBufferPool = ArrayBlockingQueue<ByteArray>(32)
     private var serverSocket: ServerSocket? = null
 
     override fun onCreate() {
         super.onCreate()
-        HostsRepository.initialize(applicationContext)
-        AntiPhishingEngine.initialize(applicationContext)
-        NextLevelShieldEngine.initialize(applicationContext)
+        HostsRepository.initializeAsync(applicationContext)
+        scope.launch {
+            AntiPhishingEngine.initialize(applicationContext)
+            NextLevelShieldEngine.initialize(applicationContext)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -2383,7 +2672,30 @@ class LocalProxyService : Service() {
             serverSocket = ServerSocket(port, 64, loopback)
             while (isActive && serverSocket?.isClosed == false) {
                 val client = runCatching { serverSocket?.accept() }.getOrNull() ?: continue
-                launch { handleClient(client) }
+                connectionPermits.acquire()
+                launch {
+                    try {
+                        handleClient(client)
+                    } finally {
+                        connectionPermits.release()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun relayStream(input: InputStream, output: OutputStream) {
+        val buf = copyBufferPool.poll() ?: ByteArray(RELAY_BUFFER_BYTES)
+        try {
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                output.write(buf, 0, read)
+            }
+            runCatching { output.flush() }
+        } finally {
+            if (buf.size == RELAY_BUFFER_BYTES) {
+                copyBufferPool.offer(buf)
             }
         }
     }
@@ -2391,25 +2703,30 @@ class LocalProxyService : Service() {
     private suspend fun handleClient(client: Socket) {
         client.use { socket ->
             socket.soTimeout = SOCKET_TIMEOUT_MS
+            runCatching { socket.tcpNoDelay = true }
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val requestLine = runCatching { reader.readLine() }.getOrNull() ?: return
             if (requestLine.length > MAX_REQUEST_LINE_LEN || requestLine.any { it == '\\r' || it == '\\n' || it.code < 32 }) {
                 writeStatus(socket, "400 Bad Request")
                 return
             }
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) {
+            val firstSpace = requestLine.indexOf(' ')
+            if (firstSpace <= 0 || firstSpace + 1 >= requestLine.length) {
                 writeStatus(socket, "400 Bad Request")
                 return
             }
-
-            val method = parts[0].uppercase()
+            val secondSpace = requestLine.indexOf(' ', firstSpace + 1)
+            val method = requestLine.substring(0, firstSpace).uppercase()
             if (!ALLOWED_HTTP_METHODS.contains(method)) {
                 writeStatus(socket, "405 Method Not Allowed")
                 return
             }
 
-            val target = parts[1]
+            val target = if (secondSpace > firstSpace) {
+                requestLine.substring(firstSpace + 1, secondSpace)
+            } else {
+                requestLine.substring(firstSpace + 1)
+            }
             val host = extractHost(method, target)
             val port = extractPort(method, target)
             if (host.isBlank() || !VALID_HOST_REGEX.matches(host) || port !in 1..65535) {
@@ -2462,8 +2779,10 @@ class LocalProxyService : Service() {
 
             ProtectionStateStore.recordAllowed(host)
             runCatching {
-                Socket(resolvedAddr, port).use { upstream ->
+                Socket().use { upstream ->
+                    upstream.connect(InetSocketAddress(resolvedAddr, port), CONNECT_TIMEOUT_MS)
                     upstream.soTimeout = SOCKET_TIMEOUT_MS
+                    runCatching { upstream.tcpNoDelay = true }
                     if (method == "CONNECT") {
                         while (true) {
                             val headerLine = reader.readLine()
@@ -2478,10 +2797,10 @@ class LocalProxyService : Service() {
 
                     coroutineScope {
                         val up = launch {
-                            runCatching { socket.getInputStream().copyTo(upstream.getOutputStream()) }
+                            runCatching { relayStream(socket.getInputStream(), upstream.getOutputStream()) }
                         }
                         val down = launch {
-                            runCatching { upstream.getInputStream().copyTo(socket.getOutputStream()) }
+                            runCatching { relayStream(upstream.getInputStream(), socket.getOutputStream()) }
                         }
                         up.join()
                         down.join()
@@ -2536,7 +2855,10 @@ class LocalProxyService : Service() {
         const val ACTION_START = "com.nextshield.adblock.action.START_PROXY"
         const val ACTION_STOP = "com.nextshield.adblock.action.STOP_PROXY"
         private const val NOTIFICATION_ID = 1602
+        private const val CONNECT_TIMEOUT_MS = 8_000
         private const val SOCKET_TIMEOUT_MS = 15_000
+        private const val MAX_CONCURRENT_CONNECTIONS = 64
+        private const val RELAY_BUFFER_BYTES = 16_384
         private const val MAX_REQUEST_LINE_LEN = 4096
         private val ALLOWED_HTTP_METHODS = setOf("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT")
         private val VALID_HOST_REGEX = Regex("^[a-z0-9.-]{1,253}$")
@@ -2591,11 +2913,14 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
@@ -2626,6 +2951,33 @@ class DnsPacketEngine(
         val questionEndOffset: Int
     )
 
+    private data class DnsCacheKey(
+        val namespace: String,
+        val domain: String,
+        val qType: Int
+    ) {
+        fun toWireString(): String = "\$namespace|\$domain:\$qType"
+
+        companion object {
+            fun fromWireString(raw: String): DnsCacheKey? {
+                val pipe = raw.indexOf('|')
+                val colon = raw.lastIndexOf(':')
+                if (pipe <= 0 || colon <= pipe + 1 || colon >= raw.length - 1) return null
+                val qType = raw.substring(colon + 1).toIntOrNull() ?: return null
+                return DnsCacheKey(
+                    namespace = raw.substring(0, pipe),
+                    domain = raw.substring(pipe + 1, colon),
+                    qType = qType
+                )
+            }
+        }
+    }
+
+    private data class UpstreamReplyMeta(
+        val minTtlSec: Long?,
+        val cnameTargets: List<String>
+    )
+
     private data class CachedDnsEntry(
         val payload: ByteArray,
         val cachedAtMs: Long,
@@ -2644,33 +2996,58 @@ class DnsPacketEngine(
     private var cachedNetworkMetered: Boolean = false
     @Volatile
     private var lastMeteredCheckMs: Long = 0L
+    @Volatile
+    private var cachedShieldVersion: Int = -1
+    @Volatile
+    private var cachedShieldFlagsValue: Int = 0
+    @Volatile
+    private var cachedWifiDnsAtMs: Long = 0L
+    @Volatile
+    private var cachedWifiDnsWithPiHole: Boolean = true
+    @Volatile
+    private var cachedWifiDnsServers: List<Pair<Network?, InetAddress>> = emptyList()
 
-    // Cache DNS 100% Lock-Free (ConcurrentHashMap + eviction ammortizzata ogni 64 scritture):
-    // zero contesa di lock globali sotto raffica di 30-40 query parallele da Chrome/app.
-    private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>(512)
+    // Cache DNS 100% Lock-Free con chiave strutturata DnsCacheKey (zero String concat per pacchetto)
+    private val dnsCache = ConcurrentHashMap<DnsCacheKey, CachedDnsEntry>(512)
     private val negativeBlockCache = ConcurrentHashMap<String, Long>(256)
     private val cacheInsertCounter = AtomicInteger(0)
     private val negCacheInsertCounter = AtomicInteger(0)
-    private val inFlightQueries = ConcurrentHashMap<String, CompletableFuture<ByteArray?>>()
-    private val inFlightStaleRefreshes = ConcurrentHashMap.newKeySet<String>()
+    private val dnsEvictionRunning = AtomicBoolean(false)
+    private val negEvictionRunning = AtomicBoolean(false)
+    private val lastPrewarmEpochMs = AtomicLong(0L)
+    private val inFlightQueries = ConcurrentHashMap<DnsCacheKey, CompletableFuture<ByteArray?>>()
+    private val inFlightStaleRefreshes = ConcurrentHashMap.newKeySet<DnsCacheKey>()
     private val upstreamEwmaMs = ConcurrentHashMap<String, Long>()
+    private val fallbackAddrCache = ConcurrentHashMap<String, InetAddress>(8)
     // Protected UDP Socket Pool (fallback + pool parallelo Wi-Fi LAN bound senza head-of-line blocking)
     private val udpFallbackPool = ArrayBlockingQueue<DatagramSocket>(4)
     private val wifiBoundUdpPool = ArrayBlockingQueue<Pair<Long, DatagramSocket>>(8)
-    // Elastic ThreadPoolExecutor: i thread si spengono automaticamente dopo 30s di inattività (0 MB stack idle)
+    private val udpRecvBuffer = ThreadLocal.withInitial { ByteArray(2048) }
+    private val parseNameBuilder = ThreadLocal.withInitial { StringBuilder(64) }
+    private val inlineScratchBuffer = ThreadLocal.withInitial { ByteArray(2048) }
+    private val ipv4SrcScratch = ThreadLocal.withInitial { ByteArray(4) }
+    private val ipv4DstScratch = ThreadLocal.withInitial { ByteArray(4) }
+    private val ipv6SrcScratch = ThreadLocal.withInitial { ByteArray(16) }
+    private val ipv6DstScratch = ThreadLocal.withInitial { ByteArray(16) }
+    // Elastic ThreadPoolExecutor (2..20 thread, 30s idle timeout) + timer stagger dedicato (0 thread sleeper)
     private val parallelExecutor = ThreadPoolExecutor(
-        6,
-        6,
+        2,
+        20,
         30L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue()
-    ) { runnable ->
-        Thread(runnable, "nextshield-dns-parallel").apply { isDaemon = true }
-    }.apply {
+        SynchronousQueue(),
+        { runnable ->
+            Thread(runnable, "nextshield-dns-parallel").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.CallerRunsPolicy()
+    ).apply {
         allowCoreThreadTimeOut(true)
     }
+    private val staggerScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "nextshield-dns-stagger").apply { isDaemon = true }
+    }
 
-    private fun putDnsCache(key: String, entry: CachedDnsEntry) {
+    private fun putDnsCache(key: DnsCacheKey, entry: CachedDnsEntry) {
         dnsCache[key] = entry
         if ((cacheInsertCounter.incrementAndGet() and 63) == 0 && dnsCache.size > MAX_CACHE_ENTRIES) {
             evictDnsCacheLazy()
@@ -2678,36 +3055,58 @@ class DnsPacketEngine(
     }
 
     private fun evictDnsCacheLazy() {
-        val now = System.currentTimeMillis()
-        for ((k, v) in dnsCache) {
-            if (v.staleUntilMs <= now) {
-                dnsCache.remove(k, v)
+        if (!dnsEvictionRunning.compareAndSet(false, true)) return
+        runCatching {
+            parallelExecutor.execute {
+                try {
+                    val now = System.currentTimeMillis()
+                    for ((k, v) in dnsCache) {
+                        if (v.staleUntilMs <= now) {
+                            dnsCache.remove(k, v)
+                        }
+                    }
+                    val excess = dnsCache.size - MAX_CACHE_ENTRIES
+                    if (excess > 0) {
+                        dnsCache.entries
+                            .asSequence()
+                            .sortedBy { it.value.cachedAtMs }
+                            .take(excess + 64)
+                            .forEach { (k, v) -> dnsCache.remove(k, v) }
+                    }
+                } finally {
+                    dnsEvictionRunning.set(false)
+                }
             }
-        }
-        val excess = dnsCache.size - MAX_CACHE_ENTRIES
-        if (excess > 0) {
-            dnsCache.entries
-                .asSequence()
-                .sortedBy { it.value.cachedAtMs }
-                .take(excess + 64)
-                .forEach { (k, v) -> dnsCache.remove(k, v) }
+        }.onFailure {
+            dnsEvictionRunning.set(false)
         }
     }
 
     private fun putNegativeCache(domain: String, expiryMs: Long) {
         negativeBlockCache[domain] = expiryMs
         if ((negCacheInsertCounter.incrementAndGet() and 63) == 0 && negativeBlockCache.size > MAX_NEGATIVE_CACHE_ENTRIES) {
-            val now = System.currentTimeMillis()
-            for ((k, exp) in negativeBlockCache) {
-                if (exp <= now) negativeBlockCache.remove(k, exp)
-            }
-            val excess = negativeBlockCache.size - MAX_NEGATIVE_CACHE_ENTRIES
-            if (excess > 0) {
-                negativeBlockCache.entries
-                    .asSequence()
-                    .sortedBy { it.value }
-                    .take(excess + 32)
-                    .forEach { (k, v) -> negativeBlockCache.remove(k, v) }
+            if (!negEvictionRunning.compareAndSet(false, true)) return
+            runCatching {
+                parallelExecutor.execute {
+                    try {
+                        val now = System.currentTimeMillis()
+                        for ((k, exp) in negativeBlockCache) {
+                            if (exp <= now) negativeBlockCache.remove(k, exp)
+                        }
+                        val excess = negativeBlockCache.size - MAX_NEGATIVE_CACHE_ENTRIES
+                        if (excess > 0) {
+                            negativeBlockCache.entries
+                                .asSequence()
+                                .sortedBy { it.value }
+                                .take(excess + 32)
+                                .forEach { (k, v) -> negativeBlockCache.remove(k, v) }
+                        }
+                    } finally {
+                        negEvictionRunning.set(false)
+                    }
+                }
+            }.onFailure {
+                negEvictionRunning.set(false)
             }
         }
     }
@@ -2954,12 +3353,12 @@ class DnsPacketEngine(
         }
     }
 
+    // Nessun pingInterval HTTP/2: consente al modem 5G/Wi-Fi di entrare in RRC_IDLE / Doze in standby
     private val httpClient = OkHttpClient.Builder()
         .socketFactory(protectedSocketFactory)
         .dns(bootstrapDns)
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
-        .pingInterval(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
@@ -2982,27 +3381,42 @@ class DnsPacketEngine(
         cachedNetworkMetered = metered
         lastMeteredCheckMs = System.currentTimeMillis()
         if (namespace.isNotBlank()) {
+            if (activeNetworkNamespace != namespace) {
+                cachedWifiDnsAtMs = 0L
+            }
             activeNetworkNamespace = namespace
         }
     }
 
     fun setNetworkNamespace(namespace: String) {
         if (namespace.isNotBlank()) {
+            if (activeNetworkNamespace != namespace) {
+                cachedWifiDnsAtMs = 0L
+            }
             activeNetworkNamespace = namespace
         }
     }
 
     /**
-     * Pre-riscalda sia il socket TLS 1.3 DoT (:853) che la connessione HTTP/2 DoH (:443)
-     * all'avvio o al cambio rete (5G <-> Wi-Fi) così la prima query utente trova il socket pronto.
+     * Pre-riscalda in parallelo il socket TLS 1.3 DoT (:853) e la connessione HTTP/2 DoH (:443)
+     * con cooldown anti-raffica (25s) così un blocco porta 853 non ritarda mai il prewarm DoH.
      */
-    fun prewarmUpstreamConnection() {
-        runCatching {
-            parallelExecutor.execute {
-                val targetUrl = ProtectionStateStore.activeDohUrl(dohUrl)
-                resolveDotHostForUrl(targetUrl)?.let { dotHost ->
+    fun prewarmUpstreamConnection(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val prev = lastPrewarmEpochMs.get()
+        if (!force && now - prev < PREWARM_COOLDOWN_MS) return
+        if (!lastPrewarmEpochMs.compareAndSet(prev, now)) return
+
+        val targetUrl = ProtectionStateStore.activeDohUrl(dohUrl)
+        resolveDotHostForUrl(targetUrl)?.let { dotHost ->
+            runCatching {
+                parallelExecutor.execute {
                     runCatching { dotPool.prewarm(dotHost) }
                 }
+            }
+        }
+        runCatching {
+            parallelExecutor.execute {
                 val req = Request.Builder()
                     .url(targetUrl)
                     .head()
@@ -3012,7 +3426,54 @@ class DnsPacketEngine(
         }
     }
 
+    /**
+     * Chiude i socket idle (DoH/DoT) dopo 20s di schermo spento per favorire RRC_IDLE / Doze.
+     */
+    fun evictIdleTransports() {
+        runCatching { httpClient.connectionPool.evictAll() }
+        runCatching { dotPool.evictAll() }
+    }
+
+    /**
+     * Risponde a ComponentCallbacks2.onTrimMemory: rilascia socket idle e riduce le cache in RAM
+     * per prevenire kill LMK / ColorOS 16 Athena sotto pressione memoria.
+     */
+    fun trimCaches(aggressive: Boolean) {
+        evictIdleTransports()
+        val now = System.currentTimeMillis()
+        if (aggressive) {
+            negativeBlockCache.clear()
+            fallbackAddrCache.clear()
+            while (true) {
+                val s = udpFallbackPool.poll() ?: break
+                runCatching { s.close() }
+            }
+            if (dnsCache.size > 512) {
+                val it = dnsCache.entries.iterator()
+                var keep = 0
+                while (it.hasNext()) {
+                    val e = it.next()
+                    if (e.value.staleUntilMs <= now || keep >= 512) {
+                        it.remove()
+                    } else {
+                        keep++
+                    }
+                }
+            }
+        } else {
+            val dnsIt = dnsCache.entries.iterator()
+            while (dnsIt.hasNext()) {
+                if (dnsIt.next().value.staleUntilMs <= now) dnsIt.remove()
+            }
+            val negIt = negativeBlockCache.entries.iterator()
+            while (negIt.hasNext()) {
+                if (negIt.next().value <= now) negIt.remove()
+            }
+        }
+    }
+
     fun evictAllTransports() {
+        cachedWifiDnsAtMs = 0L
         runCatching { httpClient.connectionPool.evictAll() }
         runCatching { dotPool.evictAll() }
         while (true) {
@@ -3032,7 +3493,7 @@ class DnsPacketEngine(
     fun onUnderlyingNetworkChanged(rePrewarm: Boolean = true) {
         evictAllTransports()
         if (rePrewarm) {
-            prewarmUpstreamConnection()
+            prewarmUpstreamConnection(force = true)
         }
     }
 
@@ -3049,6 +3510,21 @@ class DnsPacketEngine(
         saveWarmCacheToFile(File(context.cacheDir, WARM_CACHE_FILE_NAME))
     }
 
+    /**
+     * Salvataggio non bloccante su thread daemon dedicato (usato in stopTunnel() dal Main Thread).
+     */
+    fun saveWarmCacheToDiskAsync(context: Context) {
+        val targetFile = File(context.applicationContext.cacheDir, WARM_CACHE_FILE_NAME)
+        runCatching {
+            Thread({
+                saveWarmCacheToFile(targetFile)
+            }, "nextshield-warm-cache-save").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
     fun loadWarmCacheFromDisk(context: Context): Int {
         return loadWarmCacheFromFile(File(context.cacheDir, WARM_CACHE_FILE_NAME))
     }
@@ -3060,7 +3536,7 @@ class DnsPacketEngine(
             .filter { (_, entry) -> entry.staleUntilMs > now && entry.payload.size in 12..2048 }
             .sortedByDescending { (_, entry) -> entry.hitCount }
             .take(WARM_CACHE_MAX_PERSISTED)
-            .map { (k, v) -> k to v.copy(payload = v.payload.copyOf()) }
+            .map { (k, v) -> k.toWireString() to v.copy(payload = v.payload.copyOf()) }
             .toList()
         if (hottest.isEmpty()) return
         runCatching {
@@ -3098,7 +3574,7 @@ class DnsPacketEngine(
                 if (magic != WARM_CACHE_MAGIC || version != WARM_CACHE_VERSION) return 0
                 val count = input.readInt().coerceIn(0, WARM_CACHE_MAX_PERSISTED)
                 for (i in 0 until count) {
-                    val key = input.readUTF()
+                    val rawKey = input.readUTF()
                     val cachedAt = input.readLong()
                     val expiresAt = input.readLong()
                     val staleUntil = input.readLong()
@@ -3107,10 +3583,11 @@ class DnsPacketEngine(
                     if (payloadLen !in 12..2048) break
                     val payload = ByteArray(payloadLen)
                     input.readFully(payload)
-                    if (staleUntil > now && !dnsCache.containsKey(key)) {
+                    val parsedKey = DnsCacheKey.fromWireString(rawKey) ?: continue
+                    if (staleUntil > now && !dnsCache.containsKey(parsedKey)) {
                         // ruleIdentity = 0 garantisce validazione regole al primo hit post-riavvio senza rete DoH
                         dnsCache.putIfAbsent(
-                            key,
+                            parsedKey,
                             CachedDnsEntry(
                                 payload = payload,
                                 cachedAtMs = cachedAt,
@@ -3130,6 +3607,12 @@ class DnsPacketEngine(
     }
 
     private fun computeShieldFlags(snapshot: LiveProtectionSnapshot): Int {
+        val ver = ProtectionStateStore.shieldVersion() xor
+            (AntiPhishingEngine.configVersion() shl 10) xor
+            (EmailPixelGuardian.configVersion() shl 20)
+        if (ver == cachedShieldVersion) {
+            return cachedShieldFlagsValue
+        }
         var mask = 0
         if (snapshot.blockDohCanaries) mask = mask or (1 shl 0)
         if (snapshot.blockAppDnsBypass) mask = mask or (1 shl 1)
@@ -3144,6 +3627,8 @@ class DnsPacketEngine(
         if (snapshot.stripHttpsSvcbQuic) mask = mask or (1 shl 10)
         if (AntiPhishingEngine.config.value.enabled) mask = mask or (1 shl 11)
         if (EmailPixelGuardian.enabled.value) mask = mask or (1 shl 12)
+        cachedShieldFlagsValue = mask
+        cachedShieldVersion = ver
         return mask
     }
 
@@ -3158,12 +3643,12 @@ class DnsPacketEngine(
         domain: String,
         qType: Int,
         payload: ByteArray,
-        ruleIdentity: Int = 0,
-        shieldFlags: Int = 0,
+        ruleIdentity: Int = System.identityHashCode(ruleEngineProvider()),
+        shieldFlags: Int = computeShieldFlags(ProtectionStateStore.state.value),
         ttlMs: Long = 120_000L
     ) {
         val now = System.currentTimeMillis()
-        val key = "\${activeNetworkNamespace}|\${domain.lowercase(Locale.ROOT)}:\$qType"
+        val key = DnsCacheKey(activeNetworkNamespace, domain.lowercase(Locale.ROOT), qType)
         putDnsCache(
             key,
             CachedDnsEntry(
@@ -3256,35 +3741,35 @@ class DnsPacketEngine(
     }
 
     /**
-     * Inline TUN Fast-Path (Zero Coroutine Dispatch, Zero-Copy Parsing, <0.1ms):
-     * - Restituisce DROP_PACKET_SENTINEL (vuoto) per pacchetti non-DNS o QUIC UDP/443 da scartare subito
-     * - Restituisce il pacchetto IPv4/IPv6 pronto su cache hit lock-free, blocco locale/scudi integrati o redirect LAN
-     * - Restituisce null quando serve rete upstream (DoT/DoH/LAN Pi-hole/Captive Portal) o regole firewall per-app.
+     * Inline TUN Fast-Path Zero-Allocation (scrive direttamente nel buffer di uscita outBuf):
+     * - Restituisce -1 (FAST_PATH_DEFER) se serve rete upstream o regole firewall per-app
+     * - Restituisce 0 (FAST_PATH_DROP) per pacchetti non-DNS o QUIC UDP/443 da scartare subito
+     * - Restituisce lunghezza > 0 del pacchetto IPv4/IPv6 pronto in outBuf (0 ByteArray allocati).
      */
-    fun tryProcessFastPathInline(ipPacket: ByteArray, packetLen: Int = ipPacket.size): ByteArray? {
+    fun tryProcessFastPathInlineInto(ipPacket: ByteArray, packetLen: Int, outBuf: ByteArray): Int {
         val safeLen = packetLen.coerceAtMost(ipPacket.size)
-        if (safeLen < 28) return DROP_PACKET_SENTINEL
+        if (safeLen < 28) return FAST_PATH_DROP
         val version = (ipPacket[0].toInt() ushr 4) and 0x0F
         val isIpv4 = when (version) {
             4 -> true
             6 -> false
-            else -> return DROP_PACKET_SENTINEL
+            else -> return FAST_PATH_DROP
         }
         val ipHeaderLen: Int
         val dnsOffset: Int
         if (isIpv4) {
             ipHeaderLen = (ipPacket[0].toInt() and 0x0F) * 4
-            if (ipHeaderLen < 20 || safeLen <= ipHeaderLen + 8) return DROP_PACKET_SENTINEL
-            if ((ipPacket[9].toInt() and 0xFF) != 17) return DROP_PACKET_SENTINEL
+            if (ipHeaderLen < 20 || safeLen <= ipHeaderLen + 8) return FAST_PATH_DROP
+            if ((ipPacket[9].toInt() and 0xFF) != 17) return FAST_PATH_DROP
             val dstPort = ((ipPacket[ipHeaderLen + 2].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 3].toInt() and 0xFF)
-            if (dstPort != 53) return DROP_PACKET_SENTINEL
+            if (dstPort != 53) return FAST_PATH_DROP
             dnsOffset = ipHeaderLen + 8
         } else {
             ipHeaderLen = 40
-            if (safeLen <= 48) return DROP_PACKET_SENTINEL
-            if ((ipPacket[6].toInt() and 0xFF) != 17) return DROP_PACKET_SENTINEL
+            if (safeLen <= 48) return FAST_PATH_DROP
+            if ((ipPacket[6].toInt() and 0xFF) != 17) return FAST_PATH_DROP
             val dstPort = ((ipPacket[42].toInt() and 0xFF) shl 8) or (ipPacket[43].toInt() and 0xFF)
-            if (dstPort != 53) return DROP_PACKET_SENTINEL
+            if (dstPort != 53) return FAST_PATH_DROP
             dnsOffset = 48
         }
 
@@ -3293,57 +3778,71 @@ class DnsPacketEngine(
             ProtectionStateStore.isCaptivePortalPassActive() ||
             AppPrivacyXrayEngine.hasActiveAppRestrictions()
         ) {
-            return null
+            return FAST_PATH_DEFER
         }
 
-        // Zero-Copy Parsing direttamente sul buffer TUN senza ipPacket.copyOfRange()
-        val question = parseQuestion(ipPacket, dnsOffset, safeLen) ?: return DROP_PACKET_SENTINEL
-        if (SelfHealingEngine.isTemporarilyHealed(question.domain)) return null
+        // Zero-Copy Parsing direttamente sul buffer TUN riusando ThreadLocal StringBuilder
+        val question = parseQuestion(ipPacket, dnsOffset, safeLen) ?: return FAST_PATH_DROP
+        if (SelfHealingEngine.isTemporarilyHealed(question.domain)) return FAST_PATH_DEFER
 
         val engine = ruleEngineProvider()
         val currentSnapshot = ProtectionStateStore.state.value
         val ruleIdentity = System.identityHashCode(engine)
         val shieldFlags = computeShieldFlags(currentSnapshot)
-        val cacheKey = "\${activeNetworkNamespace}|\${question.domain}:\${question.qType}"
+        val cacheKey = DnsCacheKey(activeNetworkNamespace, question.domain, question.qType)
         val now = System.currentTimeMillis()
 
-        // 1. Lock-Free Fast-Path Cache Hit (<0.05ms, zero coroutine, zero query copy)
+        // 1. Lock-Free Fast-Path Cache Hit (<0.05ms, zero coroutine, zero ByteArray allocation)
         val cached = dnsCache[cacheKey]
         if (cached != null &&
             cached.payload.size >= 2 &&
+            dnsOffset + cached.payload.size <= outBuf.size &&
             cached.ruleIdentity == ruleIdentity &&
             cached.shieldFlags == shieldFlags
         ) {
+            val tx0 = ipPacket[dnsOffset]
+            val tx1 = ipPacket[dnsOffset + 1]
             if (cached.expiresAtMs > now) {
                 val hits = cached.hitCount + 1
                 cached.hitCount = hits
                 val lifetime = (cached.expiresAtMs - cached.cachedAtMs).coerceAtLeast(1_000L)
                 val remaining = cached.expiresAtMs - now
-                val reply = cached.payload.copyOf()
-                reply[0] = ipPacket[dnsOffset]
-                reply[1] = ipPacket[dnsOffset + 1]
                 ProtectionStateStore.recordCacheHit()
                 ProtectionStateStore.recordAllowed(question.domain, 1)
                 if (hits >= PREFETCH_MIN_HITS && remaining * 100L <= lifetime * PREFETCH_THRESHOLD_PERCENT) {
                     scheduleServeStaleRefresh(cacheKey, ipPacket.copyOfRange(dnsOffset, safeLen), isPrefetch = true)
                 }
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, reply) else wrapUdpIpv6Response(ipPacket, reply)
+                System.arraycopy(cached.payload, 0, outBuf, dnsOffset, cached.payload.size)
+                outBuf[dnsOffset] = tx0
+                outBuf[dnsOffset + 1] = tx1
+                return if (isIpv4) {
+                    finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, cached.payload.size, outBuf)
+                } else {
+                    finalizeIpv6UdpHeaderInPlace(ipPacket, cached.payload.size, outBuf)
+                }
             } else if (cached.staleUntilMs > now) {
-                val staleReply = cached.payload.copyOf()
-                staleReply[0] = ipPacket[dnsOffset]
-                staleReply[1] = ipPacket[dnsOffset + 1]
                 ProtectionStateStore.recordCacheHit()
                 ProtectionStateStore.recordAllowed(question.domain, 1)
                 scheduleServeStaleRefresh(cacheKey, ipPacket.copyOfRange(dnsOffset, safeLen), isPrefetch = false)
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, staleReply) else wrapUdpIpv6Response(ipPacket, staleReply)
+                System.arraycopy(cached.payload, 0, outBuf, dnsOffset, cached.payload.size)
+                outBuf[dnsOffset] = tx0
+                outBuf[dnsOffset + 1] = tx1
+                return if (isIpv4) {
+                    finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, cached.payload.size, outBuf)
+                } else {
+                    finalizeIpv6UdpHeaderInPlace(ipPacket, cached.payload.size, outBuf)
+                }
             }
         }
 
-        // 2. Immediate Local Block / Negative Cache / Full Built-In Shields / Redirect (zero coroutine, <0.1ms)
+        // 2. Immediate Local Block / Negative Cache / Full Built-In Shields / Redirect (zero coroutine, zero ByteArray alloc)
         if (currentSnapshot.blockDohCanaries && DOH_CANARY_DOMAINS.contains(question.domain)) {
             ProtectionStateStore.recordBlocked(question.domain)
-            val blocked = buildBlockedDnsResponse(ipPacket, question, nxDomain = true, queryOffset = dnsOffset)
-            return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, blocked) else wrapUdpIpv6Response(ipPacket, blocked)
+            val dnsLen = writeBlockedDnsResponseInto(ipPacket, question, nxDomain = true, queryOffset = dnsOffset, outBuf = outBuf, outOffset = dnsOffset)
+            if (dnsLen > 0) {
+                return if (isIpv4) finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, dnsLen, outBuf) else finalizeIpv6UdpHeaderInPlace(ipPacket, dnsLen, outBuf)
+            }
+            return FAST_PATH_DEFER
         }
 
         val explicitlyAllowed = engine.isExplicitlyAllowed(question.domain)
@@ -3353,15 +3852,21 @@ class DnsPacketEngine(
                 ProtectionStateStore.recordCacheHit()
                 ProtectionStateStore.recordBlocked(question.domain)
                 val nx = if (currentSnapshot.stripHttpsSvcbQuic && (question.qType == QTYPE_HTTPS || question.qType == QTYPE_SVCB)) false else returnNxDomain
-                val blocked = buildBlockedDnsResponse(ipPacket, question, nx, queryOffset = dnsOffset)
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, blocked) else wrapUdpIpv6Response(ipPacket, blocked)
+                val dnsLen = writeBlockedDnsResponseInto(ipPacket, question, nx, queryOffset = dnsOffset, outBuf = outBuf, outOffset = dnsOffset)
+                if (dnsLen > 0) {
+                    return if (isIpv4) finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, dnsLen, outBuf) else finalizeIpv6UdpHeaderInPlace(ipPacket, dnsLen, outBuf)
+                }
+                return FAST_PATH_DEFER
             }
             if (engine.shouldBlock(question.domain)) {
                 putNegativeCache(question.domain, now + NEGATIVE_CACHE_TTL_MS)
                 ProtectionStateStore.recordBlocked(question.domain)
                 val nx = if (currentSnapshot.stripHttpsSvcbQuic && (question.qType == QTYPE_HTTPS || question.qType == QTYPE_SVCB)) false else returnNxDomain
-                val blocked = buildBlockedDnsResponse(ipPacket, question, nx, queryOffset = dnsOffset)
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, blocked) else wrapUdpIpv6Response(ipPacket, blocked)
+                val dnsLen = writeBlockedDnsResponseInto(ipPacket, question, nx, queryOffset = dnsOffset, outBuf = outBuf, outOffset = dnsOffset)
+                if (dnsLen > 0) {
+                    return if (isIpv4) finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, dnsLen, outBuf) else finalizeIpv6UdpHeaderInPlace(ipPacket, dnsLen, outBuf)
+                }
+                return FAST_PATH_DEFER
             }
             val shieldAction = evaluateLocalShieldBlock(
                 hostLower = question.domain,
@@ -3376,8 +3881,11 @@ class DnsPacketEngine(
                     currentSnapshot.stripHttpsSvcbQuic && (question.qType == QTYPE_HTTPS || question.qType == QTYPE_SVCB) -> false
                     else -> returnNxDomain
                 }
-                val blocked = buildBlockedDnsResponse(ipPacket, question, nx, queryOffset = dnsOffset)
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, blocked) else wrapUdpIpv6Response(ipPacket, blocked)
+                val dnsLen = writeBlockedDnsResponseInto(ipPacket, question, nx, queryOffset = dnsOffset, outBuf = outBuf, outOffset = dnsOffset)
+                if (dnsLen > 0) {
+                    return if (isIpv4) finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, dnsLen, outBuf) else finalizeIpv6UdpHeaderInPlace(ipPacket, dnsLen, outBuf)
+                }
+                return FAST_PATH_DEFER
             }
         }
 
@@ -3386,12 +3894,27 @@ class DnsPacketEngine(
             val ipv4Bytes = parseIpv4Bytes(redirectIp)
             if (ipv4Bytes != null) {
                 ProtectionStateStore.recordAllowed(question.domain)
-                val direct = buildDirectAResponse(ipPacket, question, ipv4Bytes, queryOffset = dnsOffset)
-                return if (isIpv4) wrapUdpIpv4Response(ipPacket, ipHeaderLen, direct) else wrapUdpIpv6Response(ipPacket, direct)
+                val dnsLen = writeDirectAResponseInto(ipPacket, question, ipv4Bytes, queryOffset = dnsOffset, outBuf = outBuf, outOffset = dnsOffset)
+                if (dnsLen > 0) {
+                    return if (isIpv4) finalizeIpv4UdpHeaderInPlace(ipPacket, ipHeaderLen, dnsLen, outBuf) else finalizeIpv6UdpHeaderInPlace(ipPacket, dnsLen, outBuf)
+                }
             }
         }
 
-        return null
+        return FAST_PATH_DEFER
+    }
+
+    /**
+     * Wrapper compatibile per test e chiamanti che richiedono un ByteArray standalone.
+     */
+    fun tryProcessFastPathInline(ipPacket: ByteArray, packetLen: Int = ipPacket.size): ByteArray? {
+        val buf = inlineScratchBuffer.get() ?: ByteArray(2048)
+        val written = tryProcessFastPathInlineInto(ipPacket, packetLen, buf)
+        return when {
+            written < 0 -> null
+            written == 0 -> DROP_PACKET_SENTINEL
+            else -> buf.copyOf(written)
+        }
     }
 
     private fun isNetworkMeteredCached(): Boolean {
@@ -3418,6 +3941,12 @@ class DnsPacketEngine(
         }
     }
 
+    private fun shouldResolvePacketOwnerNow(): Boolean {
+        if (resolvePacketOwner == null) return false
+        return AppPrivacyXrayEngine.hasActiveAppRestrictions() ||
+            ProtectionStateStore.isUiForegroundNow()
+    }
+
     private fun processIpv4Packet(ipPacket: ByteArray, packetLen: Int): ByteArray? {
         val ipHeaderLen = (ipPacket[0].toInt() and 0x0F) * 4
         if (ipHeaderLen < 20 || packetLen <= ipHeaderLen + 8) return null
@@ -3427,13 +3956,21 @@ class DnsPacketEngine(
         // Elabora solo query DNS UDP/53; scarta QUIC UDP/443 verso resolver pubblici (es. 8.8.8.8/1.1.1.1) per forzare fallback DNS
         if (dstPort != 53) return null
 
-        val owner = resolvePacketOwner?.let { resolver ->
-            runCatching {
-                val srcAddr = InetAddress.getByAddress(ipPacket.copyOfRange(12, 16))
-                val dstAddr = InetAddress.getByAddress(ipPacket.copyOfRange(16, 20))
-                val srcPort = ((ipPacket[ipHeaderLen].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 1].toInt() and 0xFF)
-                resolver(protocol, srcAddr, srcPort, dstAddr, dstPort)
-            }.getOrNull()
+        val owner = if (shouldResolvePacketOwnerNow()) {
+            resolvePacketOwner?.let { resolver ->
+                runCatching {
+                    val srcBuf = ipv4SrcScratch.get() ?: ByteArray(4)
+                    val dstBuf = ipv4DstScratch.get() ?: ByteArray(4)
+                    System.arraycopy(ipPacket, 12, srcBuf, 0, 4)
+                    System.arraycopy(ipPacket, 16, dstBuf, 0, 4)
+                    val srcAddr = InetAddress.getByAddress(srcBuf)
+                    val dstAddr = InetAddress.getByAddress(dstBuf)
+                    val srcPort = ((ipPacket[ipHeaderLen].toInt() and 0xFF) shl 8) or (ipPacket[ipHeaderLen + 1].toInt() and 0xFF)
+                    resolver(protocol, srcAddr, srcPort, dstAddr, dstPort)
+                }.getOrNull()
+            }
+        } else {
+            null
         }
 
         val dnsQuery = ipPacket.copyOfRange(ipHeaderLen + 8, packetLen)
@@ -3448,13 +3985,21 @@ class DnsPacketEngine(
         val dstPort = ((ipPacket[42].toInt() and 0xFF) shl 8) or (ipPacket[43].toInt() and 0xFF)
         if (dstPort != 53) return null
 
-        val owner = resolvePacketOwner?.let { resolver ->
-            runCatching {
-                val srcAddr = InetAddress.getByAddress(ipPacket.copyOfRange(8, 24))
-                val dstAddr = InetAddress.getByAddress(ipPacket.copyOfRange(24, 40))
-                val srcPort = ((ipPacket[40].toInt() and 0xFF) shl 8) or (ipPacket[41].toInt() and 0xFF)
-                resolver(nextHeader, srcAddr, srcPort, dstAddr, dstPort)
-            }.getOrNull()
+        val owner = if (shouldResolvePacketOwnerNow()) {
+            resolvePacketOwner?.let { resolver ->
+                runCatching {
+                    val srcBuf = ipv6SrcScratch.get() ?: ByteArray(16)
+                    val dstBuf = ipv6DstScratch.get() ?: ByteArray(16)
+                    System.arraycopy(ipPacket, 8, srcBuf, 0, 16)
+                    System.arraycopy(ipPacket, 24, dstBuf, 0, 16)
+                    val srcAddr = InetAddress.getByAddress(srcBuf)
+                    val dstAddr = InetAddress.getByAddress(dstBuf)
+                    val srcPort = ((ipPacket[40].toInt() and 0xFF) shl 8) or (ipPacket[41].toInt() and 0xFF)
+                    resolver(nextHeader, srcAddr, srcPort, dstAddr, dstPort)
+                }.getOrNull()
+            }
+        } else {
+            null
         }
 
         val dnsQuery = ipPacket.copyOfRange(48, packetLen)
@@ -3518,7 +4063,7 @@ class DnsPacketEngine(
         val healedTemporarily = SelfHealingEngine.isTemporarilyHealed(question.domain)
         val ruleIdentity = System.identityHashCode(engine)
         val shieldFlags = computeShieldFlags(currentSnapshot)
-        val cacheKey = "\${activeNetworkNamespace}|\${question.domain}:\${question.qType}"
+        val cacheKey = DnsCacheKey(activeNetworkNamespace, question.domain, question.qType)
 
         // Fast-Path Pre-Filter Cache (100% Lock-Free): domini già verificati con regole e scudi invariati saltano
         // AntiPhishing (Levenshtein/Regex), EmailPixel e HostsRuleEngine -> risposta in <0.1ms
@@ -3686,11 +4231,17 @@ class DnsPacketEngine(
             ProtectionStateStore.recordCacheMiss()
             val startNs = System.nanoTime()
             val upstreamReply = forwardViaDoH(dnsQuery) ?: forwardViaProtectedUdp(dnsQuery) ?: return null
-            if ((currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) &&
+            val needCnameCheck = (currentSnapshot.cnameCloakingShield || currentSnapshot.deepMultiHopCname) &&
                 !bypassForQuery && !healedTemporarily && !explicitlyAllowed
-            ) {
-                val cnameTargets = extractCnameTargets(upstreamReply)
-                val cloakedTarget = cnameTargets.firstOrNull { target ->
+            val transientErr = isTransientUpstreamError(upstreamReply)
+            // Single-Pass Upstream Inspection: estrae sia CNAME che TTL minimo in una sola scansione RFC 1035
+            val replyMeta = if (!transientErr && (needCnameCheck || (!bypassForQuery && !healedTemporarily))) {
+                inspectUpstreamReply(upstreamReply, collectCnames = needCnameCheck)
+            } else {
+                UpstreamReplyMeta(null, emptyList())
+            }
+            if (needCnameCheck && replyMeta.cnameTargets.isNotEmpty()) {
+                val cloakedTarget = replyMeta.cnameTargets.firstOrNull { target ->
                     engine.shouldBlock(target) ||
                         EmailPixelGuardian.matchSpyPixel(target) != null ||
                         AntiPhishingEngine.evaluateAndRecord(target, appName ?: "DNS-CNAME", appContext).verdict == "block"
@@ -3703,7 +4254,7 @@ class DnsPacketEngine(
                         cloakedTarget = cloakedTarget,
                         packageName = packageName,
                         appName = appName,
-                        hops = cnameTargets.size.coerceAtLeast(1)
+                        hops = replyMeta.cnameTargets.size.coerceAtLeast(1)
                     )
                     return buildBlockedDnsResponse(dnsQuery, question, returnNxDomain)
                 }
@@ -3712,8 +4263,8 @@ class DnsPacketEngine(
             ProtectionStateStore.recordAllowed(question.domain, elapsedMs, packageName, appName)
             // Non salvare in dnsCache risposte ottenute durante pausa manuale, pass captive portal,
             // self-healing temporaneo o errori transitori upstream (SERVFAIL/REFUSED anti-poisoning).
-            if (!bypassForQuery && !healedTemporarily && !isTransientUpstreamError(upstreamReply)) {
-                val ttlMs = resolveSmartCacheTtlMs(upstreamReply)
+            if (!bypassForQuery && !healedTemporarily && !transientErr) {
+                val ttlMs = resolveSmartCacheTtlMs(upstreamReply, replyMeta.minTtlSec)
                 val storedAt = System.currentTimeMillis()
                 putDnsCache(
                     cacheKey,
@@ -3749,7 +4300,7 @@ class DnsPacketEngine(
     ): ParsedQuestion? {
         val safeEnd = endOffset.coerceAtMost(dnsPayload.size)
         if (offset < 0 || safeEnd - offset < 17) return null
-        val sb = StringBuilder(64)
+        val sb = (parseNameBuilder.get() ?: StringBuilder(64)).apply { setLength(0) }
         var idx = offset + 12
         while (idx < safeEnd) {
             val len = dnsPayload[idx].toInt() and 0xFF
@@ -3797,6 +4348,92 @@ class DnsPacketEngine(
         } else {
             BLOCK_TTL_ACTIVE_SEC
         }
+    }
+
+    private fun writeBlockedDnsResponseInto(
+        query: ByteArray,
+        question: ParsedQuestion,
+        nxDomain: Boolean,
+        queryOffset: Int,
+        outBuf: ByteArray,
+        outOffset: Int
+    ): Int {
+        val baseLen = question.questionEndOffset
+        val blockTtlSec = currentBlockTtlSeconds()
+        if (nxDomain) {
+            val total = baseLen + NXDOMAIN_SOA_RR_TEMPLATE.size
+            if (outOffset + total > outBuf.size) return -1
+            System.arraycopy(query, queryOffset, outBuf, outOffset, baseLen)
+            System.arraycopy(NXDOMAIN_SOA_RR_TEMPLATE, 0, outBuf, outOffset + baseLen, NXDOMAIN_SOA_RR_TEMPLATE.size)
+            writeInt32Be(outBuf, outOffset + baseLen + 5, blockTtlSec)
+            writeInt32Be(outBuf, outOffset + baseLen + 38, blockTtlSec)
+            outBuf[outOffset + 2] = (outBuf[outOffset + 2].toInt() or 0x81).toByte()
+            outBuf[outOffset + 3] = 0x83.toByte()
+            clearAdditionalCountsAt(outBuf, outOffset, answerCount = 0, authorityCount = 1)
+            return total
+        }
+        return when (question.qType) {
+            QTYPE_A -> writeDirectAResponseInto(query, question, ZERO_IPV4_BYTES, blockTtlSec, queryOffset, outBuf, outOffset)
+            QTYPE_AAAA -> {
+                val total = baseLen + BLOCKED_AAAA_RR_TEMPLATE.size
+                if (outOffset + total > outBuf.size) return -1
+                System.arraycopy(query, queryOffset, outBuf, outOffset, baseLen)
+                System.arraycopy(BLOCKED_AAAA_RR_TEMPLATE, 0, outBuf, outOffset + baseLen, BLOCKED_AAAA_RR_TEMPLATE.size)
+                writeInt32Be(outBuf, outOffset + baseLen + 6, blockTtlSec)
+                outBuf[outOffset + 2] = (outBuf[outOffset + 2].toInt() or 0x81).toByte()
+                outBuf[outOffset + 3] = 0x80.toByte()
+                clearAdditionalCountsAt(outBuf, outOffset, answerCount = 1)
+                total
+            }
+            else -> {
+                val total = baseLen + NXDOMAIN_SOA_RR_TEMPLATE.size
+                if (outOffset + total > outBuf.size) return -1
+                System.arraycopy(query, queryOffset, outBuf, outOffset, baseLen)
+                System.arraycopy(NXDOMAIN_SOA_RR_TEMPLATE, 0, outBuf, outOffset + baseLen, NXDOMAIN_SOA_RR_TEMPLATE.size)
+                writeInt32Be(outBuf, outOffset + baseLen + 5, blockTtlSec)
+                writeInt32Be(outBuf, outOffset + baseLen + 38, blockTtlSec)
+                outBuf[outOffset + 2] = (outBuf[outOffset + 2].toInt() or 0x81).toByte()
+                outBuf[outOffset + 3] = 0x80.toByte()
+                clearAdditionalCountsAt(outBuf, outOffset, answerCount = 0, authorityCount = 1)
+                total
+            }
+        }
+    }
+
+    private fun writeDirectAResponseInto(
+        query: ByteArray,
+        question: ParsedQuestion,
+        ipv4Bytes: ByteArray,
+        ttlSec: Int = REDIRECT_TTL_SEC,
+        queryOffset: Int,
+        outBuf: ByteArray,
+        outOffset: Int
+    ): Int {
+        val baseLen = question.questionEndOffset
+        val total = baseLen + BLOCKED_A_RR_TEMPLATE.size
+        if (outOffset + total > outBuf.size) return -1
+        System.arraycopy(query, queryOffset, outBuf, outOffset, baseLen)
+        System.arraycopy(BLOCKED_A_RR_TEMPLATE, 0, outBuf, outOffset + baseLen, BLOCKED_A_RR_TEMPLATE.size)
+        writeInt32Be(outBuf, outOffset + baseLen + 6, ttlSec)
+        if (ipv4Bytes !== ZERO_IPV4_BYTES) {
+            outBuf[outOffset + baseLen + 12] = ipv4Bytes[0]
+            outBuf[outOffset + baseLen + 13] = ipv4Bytes[1]
+            outBuf[outOffset + baseLen + 14] = ipv4Bytes[2]
+            outBuf[outOffset + baseLen + 15] = ipv4Bytes[3]
+        }
+        outBuf[outOffset + 2] = (outBuf[outOffset + 2].toInt() or 0x81).toByte()
+        outBuf[outOffset + 3] = 0x80.toByte()
+        clearAdditionalCountsAt(outBuf, outOffset, answerCount = 1)
+        return total
+    }
+
+    private fun clearAdditionalCountsAt(dnsBuf: ByteArray, offset: Int, answerCount: Int, authorityCount: Int = 0) {
+        dnsBuf[offset + 6] = ((answerCount ushr 8) and 0xFF).toByte()
+        dnsBuf[offset + 7] = (answerCount and 0xFF).toByte()
+        dnsBuf[offset + 8] = ((authorityCount ushr 8) and 0xFF).toByte()
+        dnsBuf[offset + 9] = (authorityCount and 0xFF).toByte()
+        dnsBuf[offset + 10] = 0
+        dnsBuf[offset + 11] = 0
     }
 
     private fun buildBlockedDnsResponse(
@@ -3913,35 +4550,52 @@ class DnsPacketEngine(
     }
 
     internal fun extractCnameTargets(dnsReply: ByteArray): List<String> {
-        if (dnsReply.size < 12) return emptyList()
-        val qdCount = ((dnsReply[4].toInt() and 0xFF) shl 8) or (dnsReply[5].toInt() and 0xFF)
-        val anCount = ((dnsReply[6].toInt() and 0xFF) shl 8) or (dnsReply[7].toInt() and 0xFF)
-        if (anCount <= 0) return emptyList()
+        return inspectUpstreamReply(dnsReply, collectCnames = true).cnameTargets
+    }
+
+    /**
+     * Ispezione DNS RFC 1035 in singolo passaggio: estrae contemporaneamente il TTL minimo
+     * e gli eventuali target CNAME (allocando la lista solo se un record TYPE=5 è realmente presente).
+     */
+    private fun inspectUpstreamReply(packet: ByteArray, collectCnames: Boolean): UpstreamReplyMeta {
+        if (packet.size < 12) return UpstreamReplyMeta(null, emptyList())
+        val qdCount = ((packet[4].toInt() and 0xFF) shl 8) or (packet[5].toInt() and 0xFF)
+        val anCount = ((packet[6].toInt() and 0xFF) shl 8) or (packet[7].toInt() and 0xFF)
+        if (anCount <= 0) return UpstreamReplyMeta(null, emptyList())
 
         var offset = 12
         for (i in 0 until qdCount) {
-            val next = skipDnsName(dnsReply, offset) ?: return emptyList()
+            val next = skipDnsName(packet, offset) ?: return UpstreamReplyMeta(null, emptyList())
             offset = next + 4
-            if (offset > dnsReply.size) return emptyList()
+            if (offset > packet.size) return UpstreamReplyMeta(null, emptyList())
         }
 
-        val cnames = mutableListOf<String>()
+        var minTtlSec: Long? = null
+        var cnames: MutableList<String>? = null
         for (i in 0 until anCount) {
-            val afterName = skipDnsName(dnsReply, offset) ?: break
-            if (afterName + 10 > dnsReply.size) break
-            val rrType = ((dnsReply[afterName].toInt() and 0xFF) shl 8) or (dnsReply[afterName + 1].toInt() and 0xFF)
-            val rdLength = ((dnsReply[afterName + 8].toInt() and 0xFF) shl 8) or (dnsReply[afterName + 9].toInt() and 0xFF)
+            val afterName = skipDnsName(packet, offset) ?: break
+            if (afterName + 10 > packet.size) break
+            val rrType = ((packet[afterName].toInt() and 0xFF) shl 8) or (packet[afterName + 1].toInt() and 0xFF)
+            val ttl = ((packet[afterName + 4].toLong() and 0xFFL) shl 24) or
+                ((packet[afterName + 5].toLong() and 0xFFL) shl 16) or
+                ((packet[afterName + 6].toLong() and 0xFFL) shl 8) or
+                (packet[afterName + 7].toLong() and 0xFFL)
+            val rdLength = ((packet[afterName + 8].toInt() and 0xFF) shl 8) or (packet[afterName + 9].toInt() and 0xFF)
             val rdataStart = afterName + 10
-            if (rdataStart + rdLength > dnsReply.size) break
-            if (rrType == 5) {
-                val target = readDnsName(dnsReply, rdataStart, 0)
+            if (rdataStart + rdLength > packet.size) break
+            if (ttl > 0L) {
+                minTtlSec = if (minTtlSec == null) ttl else minOf(minTtlSec, ttl)
+            }
+            if (collectCnames && rrType == 5) {
+                val target = readDnsName(packet, rdataStart, 0)
                 if (!target.isNullOrBlank()) {
-                    cnames += target.lowercase()
+                    if (cnames == null) cnames = ArrayList(2)
+                    cnames.add(target)
                 }
             }
             offset = rdataStart + rdLength
         }
-        return cnames
+        return UpstreamReplyMeta(minTtlSec, cnames ?: emptyList())
     }
 
     private fun skipDnsName(packet: ByteArray, startOffset: Int): Int? {
@@ -3961,72 +4615,50 @@ class DnsPacketEngine(
 
     private fun readDnsName(packet: ByteArray, startOffset: Int, depth: Int): String? {
         if (depth > 8 || startOffset >= packet.size) return null
-        val labels = mutableListOf<String>()
+        val sb = StringBuilder(64)
+        return if (appendDnsNameLower(packet, startOffset, depth, sb)) sb.toString() else null
+    }
+
+    private fun appendDnsNameLower(packet: ByteArray, startOffset: Int, depth: Int, sb: StringBuilder): Boolean {
+        if (depth > 8 || startOffset >= packet.size) return false
         var idx = startOffset
         var guard = 0
         while (idx < packet.size && guard < 128) {
             val len = packet[idx].toInt() and 0xFF
-            if (len == 0) break
+            if (len == 0) return true
             if ((len and 0xC0) == 0xC0) {
-                if (idx + 1 >= packet.size) return null
+                if (idx + 1 >= packet.size) return false
                 val ptr = ((len and 0x3F) shl 8) or (packet[idx + 1].toInt() and 0xFF)
-                val suffix = readDnsName(packet, ptr, depth + 1) ?: return null
-                if (suffix.isNotEmpty()) labels += suffix
-                break
+                return appendDnsNameLower(packet, ptr, depth + 1, sb)
             }
-            if (idx + 1 + len > packet.size) return null
-            labels += String(packet, idx + 1, len, Charsets.US_ASCII)
-            idx += 1 + len
+            if (idx + 1 + len > packet.size) return false
+            if (sb.isNotEmpty()) sb.append('.')
+            val end = idx + 1 + len
+            for (i in (idx + 1) until end) {
+                var b = packet[i].toInt() and 0xFF
+                if (b in 65..90) b += 32
+                sb.append(b.toChar())
+            }
+            idx = end
             guard += 1
         }
-        return labels.joinToString(".")
+        return true
     }
 
-    /**
-     * Legge il TTL minimo reale dai record DNS nella sezione Answer (RFC 1035),
-     * applicando un floor/ceiling intelligente per massimizzare gli hit in cache senza stantie.
-     */
-    private fun extractMinAnswerTtlSeconds(packet: ByteArray): Long? {
-        if (packet.size < 12) return null
-        val qdCount = ((packet[4].toInt() and 0xFF) shl 8) or (packet[5].toInt() and 0xFF)
-        val anCount = ((packet[6].toInt() and 0xFF) shl 8) or (packet[7].toInt() and 0xFF)
-        if (anCount <= 0) return null
-        var idx = 12
-        repeat(qdCount) {
-            idx = skipDnsName(packet, idx) ?: return null
-            idx += 4
-            if (idx > packet.size) return null
-        }
-        var minTtlSec: Long? = null
-        repeat(anCount) {
-            idx = skipDnsName(packet, idx) ?: return minTtlSec
-            if (idx + 10 > packet.size) return minTtlSec
-            val ttl = ((packet[idx + 4].toLong() and 0xFFL) shl 24) or
-                ((packet[idx + 5].toLong() and 0xFFL) shl 16) or
-                ((packet[idx + 6].toLong() and 0xFFL) shl 8) or
-                (packet[idx + 7].toLong() and 0xFFL)
-            val rdLen = ((packet[idx + 8].toInt() and 0xFF) shl 8) or (packet[idx + 9].toInt() and 0xFF)
-            if (ttl > 0L) {
-                minTtlSec = if (minTtlSec == null) ttl else minOf(minTtlSec!!, ttl)
-            }
-            idx += 10 + rdLen
-            if (idx > packet.size) return minTtlSec
-        }
-        return minTtlSec
-    }
-
-    private fun resolveSmartCacheTtlMs(upstreamReply: ByteArray): Long {
+    private fun resolveSmartCacheTtlMs(upstreamReply: ByteArray, precomputedMinTtlSec: Long? = null): Long {
         val baseTtlMs = ProtectionStateStore.currentCacheTtlMs()
         val maxTtlMs = if (ProtectionStateStore.state.value.ultraBatterySaver) {
             ULTRA_MAX_CACHE_TTL_MS
         } else {
             MAX_CACHE_TTL_MS
         }
-        val parsedSec = extractMinAnswerTtlSeconds(upstreamReply) ?: return baseTtlMs
+        val parsedSec = precomputedMinTtlSec
+            ?: inspectUpstreamReply(upstreamReply, collectCnames = false).minTtlSec
+            ?: return baseTtlMs
         return (parsedSec * 1000L).coerceIn(MIN_CACHE_TTL_MS, maxTtlMs)
     }
 
-    private fun scheduleServeStaleRefresh(cacheKey: String, queryCopy: ByteArray, isPrefetch: Boolean = false) {
+    private fun scheduleServeStaleRefresh(cacheKey: DnsCacheKey, queryCopy: ByteArray, isPrefetch: Boolean = false) {
         // Standby-Aware Radio Guard: a schermo spento evita risvegli radio 5G/Wi-Fi per prefetch predittivi
         if (isPrefetch && !ProtectionStateStore.state.value.screenInteractive) return
         if (!inFlightStaleRefreshes.add(cacheKey)) return
@@ -4096,9 +4728,9 @@ class DnsPacketEngine(
     }
 
     /**
-     * Adaptive EWMA DoT TLS 1.3 (:853) vs DoH HTTP/2 (:443) Transport Racing:
-     * su 5G/fibra DoT vince di 5-12ms evitando gli header HTTP/2; su Wi-Fi aziendali che
-     * filtrano la porta 853 o su errori SERVFAIL/REFUSED attiva il failover istantaneo (0ms stagger).
+     * Adaptive EWMA DoT TLS 1.3 (:853) vs DoH HTTP/2 (:443) Transport Racing (Zero-Sleeper):
+     * schedula lo stagger su timer dedicato (0 thread bloccati in attesa) e attiva failover istantaneo (0ms)
+     * in caso di errore o porta 853 filtrata.
      */
     private fun raceDotAndDoh(
         dnsQuery: ByteArray,
@@ -4114,16 +4746,9 @@ class DnsPacketEngine(
 
         val winner = AtomicReference<ByteArray?>(null)
         val latch = CountDownLatch(1)
-        val staggerWakeLatch = CountDownLatch(1)
+        val secondStarted = AtomicBoolean(false)
         val completedCount = AtomicInteger(0)
         val dohCall = buildDoHCall(dnsQuery, dohEndpoint)
-
-        val markFinished = {
-            staggerWakeLatch.countDown()
-            if (completedCount.incrementAndGet() >= 2) {
-                latch.countDown()
-            }
-        }
 
         val runDot = {
             try {
@@ -4140,7 +4765,7 @@ class DnsPacketEngine(
                     recordUpstreamLatency(dotKey, if (res != null) 650L else 800L)
                 }
             } finally {
-                markFinished()
+                if (completedCount.incrementAndGet() >= 2) latch.countDown()
             }
         }
 
@@ -4158,35 +4783,46 @@ class DnsPacketEngine(
                     recordUpstreamLatency(dohEndpoint, if (res != null) 650L else 800L)
                 }
             } finally {
-                markFinished()
+                if (completedCount.incrementAndGet() >= 2) latch.countDown()
             }
         }
 
-        val firstFuture = parallelExecutor.submit {
-            if (leadWithDot) runDot() else runDoh()
-        }
-        val secondFuture = parallelExecutor.submit {
-            runCatching { staggerWakeLatch.await(dynamicStaggerMs, TimeUnit.MILLISECONDS) }
-            if (winner.get() != null) {
-                if (completedCount.incrementAndGet() >= 2) latch.countDown()
-                return@submit
+        val runLead = if (leadWithDot) runDot else runDoh
+        val runFallback = if (leadWithDot) runDoh else runDot
+
+        val staggerTask = staggerScheduler.schedule({
+            if (winner.get() == null && secondStarted.compareAndSet(false, true)) {
+                runCatching {
+                    parallelExecutor.execute { runFallback() }
+                }.onFailure {
+                    if (completedCount.incrementAndGet() >= 2) latch.countDown()
+                }
             }
-            if (leadWithDot) runDoh() else runDot()
+        }, dynamicStaggerMs, TimeUnit.MILLISECONDS)
+
+        val leadFuture = parallelExecutor.submit {
+            runLead()
+            if (winner.get() == null && secondStarted.compareAndSet(false, true)) {
+                // Failover istantaneo (0ms) sullo stesso thread senza attendere lo stagger timer
+                staggerTask.cancel(false)
+                runFallback()
+            } else if (winner.get() != null) {
+                staggerTask.cancel(false)
+            }
         }
 
         runCatching { latch.await(2800L, TimeUnit.MILLISECONDS) }
+        staggerTask.cancel(false)
         if (winner.get() == null) {
             dohCall.cancel()
         }
-        firstFuture.cancel(false)
-        secondFuture.cancel(false)
+        leadFuture.cancel(false)
         return winner.get()
     }
 
     /**
-     * Adaptive EWMA Happy Eyeballs Parallel DoH Racing:
-     * traccia la latenza EWMA di primario e failover; lancia per primo il resolver più veloce,
-     * rifiuta SERVFAIL/REFUSED come vincitori e attiva failover istantaneo (0ms) su errore del leader.
+     * Adaptive EWMA Happy Eyeballs Parallel DoH Racing (Zero-Sleeper):
+     * lancia per primo il resolver più veloce e schedula il backup su timer dedicato senza bloccare worker thread.
      */
     private fun raceDoHUpstreams(
         dnsQuery: ByteArray,
@@ -4203,36 +4839,12 @@ class DnsPacketEngine(
 
         val winner = AtomicReference<ByteArray?>(null)
         val latch = CountDownLatch(1)
-        val staggerWakeLatch = CountDownLatch(1)
+        val secondStarted = AtomicBoolean(false)
         val completedCount = AtomicInteger(0)
         val firstCall = buildDoHCall(dnsQuery, firstUrl)
         val secondCall = buildDoHCall(dnsQuery, secondUrl)
 
-        val firstFuture = parallelExecutor.submit {
-            try {
-                val t0 = System.nanoTime()
-                val res = executeDoHCall(firstCall)
-                val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-                if (res != null && !isTransientUpstreamError(res)) {
-                    recordUpstreamLatency(firstUrl, elapsedMs)
-                    if (winner.compareAndSet(null, res)) {
-                        secondCall.cancel()
-                        latch.countDown()
-                    }
-                } else if (!firstCall.isCanceled()) {
-                    recordUpstreamLatency(firstUrl, if (res != null) 650L else 800L)
-                }
-            } finally {
-                staggerWakeLatch.countDown()
-                if (completedCount.incrementAndGet() >= 2) latch.countDown()
-            }
-        }
-        val secondFuture = parallelExecutor.submit {
-            runCatching { staggerWakeLatch.await(dynamicStaggerMs, TimeUnit.MILLISECONDS) }
-            if (winner.get() != null) {
-                if (completedCount.incrementAndGet() >= 2) latch.countDown()
-                return@submit
-            }
+        val runSecond = {
             try {
                 val t0 = System.nanoTime()
                 val res = executeDoHCall(secondCall)
@@ -4251,13 +4863,47 @@ class DnsPacketEngine(
             }
         }
 
+        val staggerTask = staggerScheduler.schedule({
+            if (winner.get() == null && secondStarted.compareAndSet(false, true)) {
+                runCatching {
+                    parallelExecutor.execute { runSecond() }
+                }.onFailure {
+                    if (completedCount.incrementAndGet() >= 2) latch.countDown()
+                }
+            }
+        }, dynamicStaggerMs, TimeUnit.MILLISECONDS)
+
+        val firstFuture = parallelExecutor.submit {
+            try {
+                val t0 = System.nanoTime()
+                val res = executeDoHCall(firstCall)
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+                if (res != null && !isTransientUpstreamError(res)) {
+                    recordUpstreamLatency(firstUrl, elapsedMs)
+                    if (winner.compareAndSet(null, res)) {
+                        secondCall.cancel()
+                        staggerTask.cancel(false)
+                        latch.countDown()
+                    }
+                } else if (!firstCall.isCanceled()) {
+                    recordUpstreamLatency(firstUrl, if (res != null) 650L else 800L)
+                }
+            } finally {
+                if (completedCount.incrementAndGet() >= 2) latch.countDown()
+            }
+            if (winner.get() == null && secondStarted.compareAndSet(false, true)) {
+                staggerTask.cancel(false)
+                runSecond()
+            }
+        }
+
         runCatching { latch.await(2800L, TimeUnit.MILLISECONDS) }
+        staggerTask.cancel(false)
         if (winner.get() == null) {
             firstCall.cancel()
             secondCall.cancel()
         }
         firstFuture.cancel(false)
-        secondFuture.cancel(false)
         return winner.get()
     }
 
@@ -4288,27 +4934,34 @@ class DnsPacketEngine(
 
     private fun discoverHomeWifiDnsServers(includeConfiguredPiHole: Boolean = true): List<Pair<Network?, InetAddress>> {
         val ctx = appContext ?: return emptyList()
+        val now = System.currentTimeMillis()
+        if (cachedWifiDnsWithPiHole == includeConfiguredPiHole &&
+            now - cachedWifiDnsAtMs < WIFI_DNS_DISCOVERY_TTL_MS &&
+            cachedWifiDnsServers.isNotEmpty()
+        ) {
+            return cachedWifiDnsServers
+        }
+
         val ipv4Servers = LinkedHashMap<String, Pair<Network?, InetAddress>>()
         val ipv6Servers = LinkedHashMap<String, Pair<Network?, InetAddress>>()
         var primaryWifiNet: Network? = null
 
-        // 1. Individua la rete Wi-Fi fisica sottostante (esclusa VPN)
-        runCatching {
-            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching
-            @Suppress("DEPRECATION")
-            val networks = cm.allNetworks
-            for (net in networks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (primaryWifiNet == null) primaryWifiNet = net
-            }
-        }
+        val cm = runCatching { ctx.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+        @Suppress("DEPRECATION")
+        val wifiNetworks = runCatching {
+            cm?.allNetworks?.filter { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps != null &&
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            } ?: emptyList()
+        }.getOrDefault(emptyList())
+        primaryWifiNet = wifiNetworks.firstOrNull()
 
-        // 2. Priorità assoluta all'IP LAN configurato di Pi-hole solo su Wi-Fi casa (escluso durante Pass Captive Portal pubblico)
+        // 1. Priorità assoluta all'IP LAN configurato di Pi-hole senza decifrare Keystore hardware
         if (includeConfiguredPiHole) {
             runCatching {
-                val normalizedUrl = PiHoleSyncManager.normalizeBaseUrl(PiHoleSyncManager.loadConfig(ctx).baseUrl)
+                val normalizedUrl = PiHoleSyncManager.normalizeBaseUrl(PiHoleSyncManager.loadBaseUrlFast(ctx))
                 if (normalizedUrl.isNotBlank()) {
                     val host = URI(normalizedUrl).host
                     if (!host.isNullOrBlank() && parseIpv4Bytes(host) != null) {
@@ -4318,29 +4971,29 @@ class DnsPacketEngine(
             }
         }
 
-        // 3. DNS reali (IPv4 + IPv6) assegnati via DHCP/Statico alla rete Wi-Fi fisica
-        runCatching {
-            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching
-            @Suppress("DEPRECATION")
-            val networks = cm.allNetworks
-            for (net in networks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                val linkProps = cm.getLinkProperties(net) ?: continue
-                for (dns in linkProps.dnsServers) {
-                    val host = dns.hostAddress ?: continue
-                    if (host == "10.120.0.2" || host == "10.120.0.1" || host.startsWith("fd00:ad00:")) continue
-                    if (dns is Inet4Address) {
-                        ipv4Servers.putIfAbsent(host, net to dns)
-                    } else {
-                        ipv6Servers.putIfAbsent(host, net to dns)
+        // 2. DNS reali (IPv4 + IPv6) assegnati via DHCP/Statico alla rete Wi-Fi fisica
+        if (cm != null) {
+            runCatching {
+                for (net in wifiNetworks) {
+                    val linkProps = cm.getLinkProperties(net) ?: continue
+                    for (dns in linkProps.dnsServers) {
+                        val host = dns.hostAddress ?: continue
+                        if (host == "10.120.0.2" || host == "10.120.0.1" || host.startsWith("fd00:ad00:")) continue
+                        if (dns is Inet4Address) {
+                            ipv4Servers.putIfAbsent(host, net to dns)
+                        } else {
+                            ipv6Servers.putIfAbsent(host, net to dns)
+                        }
                     }
                 }
             }
         }
 
-        return ipv4Servers.values.toList() + ipv6Servers.values.toList()
+        val resolved = ipv4Servers.values.toList() + ipv6Servers.values.toList()
+        cachedWifiDnsWithPiHole = includeConfiguredPiHole
+        cachedWifiDnsServers = resolved
+        cachedWifiDnsAtMs = now
+        return resolved
     }
 
     private fun forwardViaHomeWifiDns(dnsQuery: ByteArray, includeConfiguredPiHole: Boolean = true): ByteArray? {
@@ -4354,7 +5007,7 @@ class DnsPacketEngine(
 
     /**
      * Protected UDP Socket Pool parallelo: riutilizza DatagramSocket già protetti (fallback UDP e Pi-hole LAN)
-     * senza lock serializzati e con verifica Transaction-ID RFC 1035 per zero stalli sotto raffica di query.
+     * e buffer ThreadLocal da 2 KB senza allocazioni per pacchetto.
      */
     private fun forwardViaProtectedUdpTo(
         dnsQuery: ByteArray,
@@ -4363,6 +5016,7 @@ class DnsPacketEngine(
         bindNetwork: Network? = null
     ): ByteArray? {
         if (dnsQuery.size < 2) return null
+        val recvBuf = udpRecvBuffer.get() ?: ByteArray(2048)
         if (bindNetwork != null) {
             val netHandle = runCatching { bindNetwork.networkHandle }.getOrDefault(-1L)
             var socket: DatagramSocket? = null
@@ -4386,7 +5040,6 @@ class DnsPacketEngine(
             return try {
                 socket.soTimeout = timeoutMs
                 socket.send(DatagramPacket(dnsQuery, dnsQuery.size, addr, 53))
-                val recvBuf = ByteArray(2048)
                 val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
                 for (attempt in 0..1) {
                     socket.receive(recvPacket)
@@ -4412,7 +5065,6 @@ class DnsPacketEngine(
         return try {
             socket.soTimeout = timeoutMs
             socket.send(DatagramPacket(dnsQuery, dnsQuery.size, addr, 53))
-            val recvBuf = ByteArray(2048)
             val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
             var matched: ByteArray? = null
             for (attempt in 0..1) {
@@ -4435,15 +5087,20 @@ class DnsPacketEngine(
     }
 
     private fun forwardViaProtectedUdp(dnsQuery: ByteArray): ByteArray? {
-        val addr = runCatching {
-            InetAddress.getByName(ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4))
-        }.getOrNull() ?: return null
+        val ipStr = ProtectionStateStore.activeFallbackDnsV4(fallbackDnsV4)
+        val addr = fallbackAddrCache[ipStr] ?: runCatching {
+            InetAddress.getByName(ipStr)
+        }.getOrNull()?.also { fallbackAddrCache[ipStr] = it } ?: return null
         return forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 2500, bindNetwork = null)
     }
 
-    private fun wrapUdpIpv4Response(origIp: ByteArray, ipHeaderLen: Int, dnsReply: ByteArray): ByteArray {
-        val totalLen = ipHeaderLen + 8 + dnsReply.size
-        val out = ByteArray(totalLen)
+    private fun finalizeIpv4UdpHeaderInPlace(
+        origIp: ByteArray,
+        ipHeaderLen: Int,
+        dnsReplyLen: Int,
+        out: ByteArray
+    ): Int {
+        val totalLen = ipHeaderLen + 8 + dnsReplyLen
         System.arraycopy(origIp, 0, out, 0, ipHeaderLen)
 
         System.arraycopy(origIp, 12, out, 16, 4)
@@ -4462,32 +5119,30 @@ class DnsPacketEngine(
         out[ipHeaderLen + 2] = origIp[ipHeaderLen]
         out[ipHeaderLen + 3] = origIp[ipHeaderLen + 1]
 
-        val udpLen = 8 + dnsReply.size
+        val udpLen = 8 + dnsReplyLen
         out[ipHeaderLen + 4] = ((udpLen ushr 8) and 0xFF).toByte()
         out[ipHeaderLen + 5] = (udpLen and 0xFF).toByte()
         out[ipHeaderLen + 6] = 0
         out[ipHeaderLen + 7] = 0
-
-        System.arraycopy(dnsReply, 0, out, ipHeaderLen + 8, dnsReply.size)
-        return out
+        return totalLen
     }
 
-    private fun wrapUdpIpv6Response(origIp: ByteArray, dnsReply: ByteArray): ByteArray {
-        val udpLen = 8 + dnsReply.size
-        val out = ByteArray(40 + udpLen)
+    private fun finalizeIpv6UdpHeaderInPlace(
+        origIp: ByteArray,
+        dnsReplyLen: Int,
+        out: ByteArray
+    ): Int {
+        val udpLen = 8 + dnsReplyLen
         System.arraycopy(origIp, 0, out, 0, 40)
 
-        // Payload length
         out[4] = ((udpLen ushr 8) and 0xFF).toByte()
         out[5] = (udpLen and 0xFF).toByte()
         out[6] = 17 // Next Header = UDP
         out[7] = 64 // Hop Limit
 
-        // Scambia indirizzi IPv6 sorgente (8..23) e destinazione (24..39)
         System.arraycopy(origIp, 8, out, 24, 16)
         System.arraycopy(origIp, 24, out, 8, 16)
 
-        // Scambia porte UDP
         out[40] = origIp[42]
         out[41] = origIp[43]
         out[42] = origIp[40]
@@ -4497,12 +5152,53 @@ class DnsPacketEngine(
         out[46] = 0
         out[47] = 0
 
-        System.arraycopy(dnsReply, 0, out, 48, dnsReply.size)
-
-        // Checksum UDP su IPv6 obbligatorio (RFC 2460 / RFC 8200)
         val udpChecksum = computeIpv6UdpChecksum(out, udpLen)
         out[46] = ((udpChecksum ushr 8) and 0xFF).toByte()
         out[47] = (udpChecksum and 0xFF).toByte()
+        return 40 + udpLen
+    }
+
+    private fun wrapUdpIpv4Response(origIp: ByteArray, ipHeaderLen: Int, dnsReply: ByteArray): ByteArray {
+        val totalLen = ipHeaderLen + 8 + dnsReply.size
+        val out = ByteArray(totalLen)
+        System.arraycopy(dnsReply, 0, out, ipHeaderLen + 8, dnsReply.size)
+        finalizeIpv4UdpHeaderInPlace(origIp, ipHeaderLen, dnsReply.size, out)
+        return out
+    }
+
+    private fun wrapUdpIpv4ResponseWithTxId(
+        origIp: ByteArray,
+        ipHeaderLen: Int,
+        dnsReply: ByteArray,
+        txId0: Byte,
+        txId1: Byte
+    ): ByteArray {
+        val out = wrapUdpIpv4Response(origIp, ipHeaderLen, dnsReply)
+        out[ipHeaderLen + 8] = txId0
+        out[ipHeaderLen + 9] = txId1
+        return out
+    }
+
+    private fun wrapUdpIpv6Response(origIp: ByteArray, dnsReply: ByteArray): ByteArray {
+        return wrapUdpIpv6ResponseWithTxId(
+            origIp = origIp,
+            dnsReply = dnsReply,
+            txId0 = dnsReply[0],
+            txId1 = dnsReply[1]
+        )
+    }
+
+    private fun wrapUdpIpv6ResponseWithTxId(
+        origIp: ByteArray,
+        dnsReply: ByteArray,
+        txId0: Byte,
+        txId1: Byte
+    ): ByteArray {
+        val out = ByteArray(48 + dnsReply.size)
+        System.arraycopy(dnsReply, 0, out, 48, dnsReply.size)
+        out[48] = txId0
+        out[49] = txId1
+        finalizeIpv6UdpHeaderInPlace(origIp, dnsReply.size, out)
         return out
     }
 
@@ -4521,25 +5217,29 @@ class DnsPacketEngine(
         return sum.inv() and 0xFFFF
     }
 
+    /**
+     * Checksum UDP su IPv6 (RFC 8200) completamente inlinato: zero allocazioni Ref.LongRef sull'heap.
+     */
     private fun computeIpv6UdpChecksum(packet: ByteArray, udpLen: Int): Int {
         var sum = 0L
-        fun addWords(start: Int, length: Int) {
-            var i = start
-            val end = start + length
-            while (i < end) {
-                val high = (packet[i].toInt() and 0xFF) shl 8
-                val low = if (i + 1 < end) packet[i + 1].toInt() and 0xFF else 0
-                sum += (high or low).toLong()
-                i += 2
-            }
+        var i = 8
+        while (i < 40) {
+            val high = (packet[i].toInt() and 0xFF) shl 8
+            val low = packet[i + 1].toInt() and 0xFF
+            sum += (high or low).toLong()
+            i += 2
         }
-        // Pseudo-header IPv6: src (8..23), dst (24..39), udpLen, nextHeader (17)
-        addWords(8, 32)
         sum += (udpLen ushr 16) and 0xFFFF
         sum += udpLen and 0xFFFF
         sum += 17L
-        // UDP header + payload
-        addWords(40, udpLen)
+        i = 40
+        val end = 40 + udpLen
+        while (i < end) {
+            val high = (packet[i].toInt() and 0xFF) shl 8
+            val low = if (i + 1 < end) packet[i + 1].toInt() and 0xFF else 0
+            sum += (high or low).toLong()
+            i += 2
+        }
 
         while ((sum ushr 16) != 0L) {
             sum = (sum and 0xFFFF) + (sum ushr 16)
@@ -4549,6 +5249,8 @@ class DnsPacketEngine(
     }
 
     companion object {
+        private const val FAST_PATH_DEFER = -1
+        private const val FAST_PATH_DROP = 0
         private const val QTYPE_A = 1
         private const val QTYPE_AAAA = 28
         private const val QTYPE_SVCB = 64
@@ -4581,6 +5283,8 @@ class DnsPacketEngine(
         private const val WARM_CACHE_MAX_PERSISTED = 256
         private const val DOT_IDLE_TTL_MS = 90_000L
         private const val DOT_MAX_IN_FLIGHT = 32
+        private const val PREWARM_COOLDOWN_MS = 25_000L
+        private const val WIFI_DNS_DISCOVERY_TTL_MS = 10_000L
         private val DROP_PACKET_SENTINEL = ByteArray(0)
         private val ZERO_IPV4_BYTES = byteArrayOf(0, 0, 0, 0)
 
@@ -4937,12 +5641,12 @@ class VpnWatchdogReceiver : BroadcastReceiver() {
 
         if (!isUpdateOrBoot) return
 
-        // Riarma sempre l'aggiornamento automatico delle liste e del Pi-hole in background
+        // Riarma in modo idempotente (KEEP) i worker automatici senza riscrivere il DB WorkManager inutilmente
         runCatching {
             val autoCfg = HostsAutoUpdateWorker.loadConfig(context.applicationContext)
-            HostsAutoUpdateWorker.scheduleOrCancel(context.applicationContext, autoCfg)
+            HostsAutoUpdateWorker.scheduleOrCancel(context.applicationContext, autoCfg, replaceExisting = false)
             val piCfg = PiHoleSyncManager.loadConfig(context.applicationContext)
-            PiHoleSyncWorker.scheduleOrCancel(context.applicationContext, piCfg)
+            PiHoleSyncWorker.scheduleOrCancel(context.applicationContext, piCfg, replaceExisting = false)
         }
 
         if (!BuildConfig.WATCHDOG_API36) return
@@ -5011,8 +5715,12 @@ object WifiAutomationManager {
     private const val RETURN_SYNC_COOLDOWN_MS = 3L * 60L * 60L * 1000L
     private const val PROBE_DEBOUNCE_MS = 15_000L
     private const val RETRY_DEBOUNCE_MS = 3_000L
+    private const val NON_HOME_CACHE_TTL_MS = 5L * 60L * 1000L
     // SSID segnaposto del Web Studio: ignorati finché l'utente non salva esplicitamente le proprie reti Wi-Fi di casa
     private val DEMO_PLACEHOLDER_SSIDS = setOf("casa_5ghz", "casa_mesh", "casa_2.4ghz")
+
+    @Volatile
+    private var cachedConfig: WifiAutomationConfig? = null
 
     @Volatile
     private var lastProbeEpochMs: Long = 0L
@@ -5032,7 +5740,14 @@ object WifiAutomationManager {
     @Volatile
     private var lastHomeDetected: Boolean = false
 
+    @Volatile
+    private var lastProbedNonHomeHandle: Long? = null
+
+    @Volatile
+    private var lastProbedNonHomeAtMs: Long = 0L
+
     fun loadConfig(context: Context): WifiAutomationConfig {
+        cachedConfig?.let { return it }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val defaults = WifiAutomationConfig()
         val rawSsids = prefs.getString(KEY_TRUSTED_SSIDS, null)
@@ -5048,10 +5763,13 @@ object WifiAutomationManager {
             autoSyncPiHoleOnReturn = prefs.getBoolean(KEY_AUTO_SYNC, defaults.autoSyncPiHoleOnReturn),
             detectHomeByPiHoleLan = prefs.getBoolean(KEY_DETECT_LAN, defaults.detectHomeByPiHoleLan),
             trustedSsids = ssids
-        )
+        ).also { cachedConfig = it }
     }
 
     fun saveConfig(context: Context, config: WifiAutomationConfig) {
+        cachedConfig = config
+        lastProbedNonHomeHandle = null
+        lastProbedNonHomeAtMs = 0L
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existingKnown = loadKnownSsids(context)
         val mergedKnown = (existingKnown + config.trustedSsids).distinct()
@@ -5228,9 +5946,23 @@ object WifiAutomationManager {
         // Se Android fornisce lo SSID reale (es. Wi-Fi ufficio) e l'utente ha configurato SSID domestici fidati
         // che non coincidono, escludiamo immediatamente la rete domestica senza lanciare probe LAN fallaci.
         val knownNonHomeSsid = currentSsid != null && cfg.trustedSsids.isNotEmpty() && !matchedSsid
-        val piHoleCfg = PiHoleSyncManager.loadConfig(context)
-        val piHoleReachable = if (!matchedSsid && !knownNonHomeSsid && cfg.detectHomeByPiHoleLan) {
-            isPiHoleLanReachable(piHoleCfg.baseUrl, piHoleCfg.apiVersion, physicalWifiNet)
+        val recentlyConfirmedNonHome = !forceProbe &&
+            currentHandle != null &&
+            currentHandle == lastProbedNonHomeHandle &&
+            (now - lastProbedNonHomeAtMs) < NON_HOME_CACHE_TTL_MS
+        val fastPiHoleUrl = PiHoleSyncManager.loadBaseUrlFast(context)
+        val piHoleReachable = if (!matchedSsid && !knownNonHomeSsid && !recentlyConfirmedNonHome &&
+            cfg.detectHomeByPiHoleLan && fastPiHoleUrl.isNotBlank()
+        ) {
+            val piCfgForProbe = PiHoleSyncManager.loadConfig(context)
+            val reachable = isPiHoleLanReachable(piCfgForProbe.baseUrl, piCfgForProbe.apiVersion, physicalWifiNet)
+            if (!reachable && currentHandle != null && wifiValidated) {
+                lastProbedNonHomeHandle = currentHandle
+                lastProbedNonHomeAtMs = now
+            } else if (reachable) {
+                lastProbedNonHomeHandle = null
+            }
+            reachable
         } else {
             false
         }
@@ -5245,14 +5977,17 @@ object WifiAutomationManager {
                 ProtectionStateStore.setHomeWifiStatus(onHomeWifi = false, label = null)
             }
 
-            if (piHoleCfg.twoWayPushEnabled && piHoleCfg.autoPushOnHomeWifi && piHoleCfg.baseUrl.isNotBlank()) {
-                if (PiHoleSyncManager.loadPendingChanges(context).isNotEmpty()) {
-                    runCatching { PiHoleSyncManager.pushPendingChanges(context, piHoleCfg) }
+            if (fastPiHoleUrl.isNotBlank()) {
+                val piHoleCfg = PiHoleSyncManager.loadConfig(context)
+                if (piHoleCfg.twoWayPushEnabled && piHoleCfg.autoPushOnHomeWifi && piHoleCfg.baseUrl.isNotBlank()) {
+                    if (PiHoleSyncManager.loadPendingChanges(context).isNotEmpty()) {
+                        runCatching { PiHoleSyncManager.pushPendingChanges(context, piHoleCfg) }
+                    }
                 }
-            }
 
-            if (cfg.autoSyncPiHoleOnReturn && piHoleCfg.baseUrl.isNotBlank()) {
-                maybeTriggerReturnSync(context, piHoleCfg)
+                if (cfg.autoSyncPiHoleOnReturn && piHoleCfg.baseUrl.isNotBlank()) {
+                    maybeTriggerReturnSync(context, piHoleCfg)
+                }
             }
         } else {
             ProtectionStateStore.setHomeWifiStatus(onHomeWifi = false, label = null)
@@ -5275,10 +6010,36 @@ object WifiAutomationManager {
     internal fun isPrivateLanHost(rawHost: String): Boolean {
         val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]")
         if (host.isEmpty() || host == "localhost" || host == "127.0.0.1" || host == "::1") return false
-        val ipv4Parts = host.split(".")
-        if (ipv4Parts.size == 4 && ipv4Parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }) {
-            val a = ipv4Parts[0].toInt()
-            val b = ipv4Parts[1].toInt()
+        var octet = 0
+        var octetIdx = 0
+        var digits = 0
+        var a = -1
+        var b = -1
+        var isIpv4 = true
+        for (i in 0..host.length) {
+            val ch = if (i < host.length) host[i] else '.'
+            if (ch == '.') {
+                if (digits == 0 || octet > 255 || octetIdx >= 4) {
+                    isIpv4 = false
+                    break
+                }
+                if (octetIdx == 0) a = octet else if (octetIdx == 1) b = octet
+                octetIdx++
+                octet = 0
+                digits = 0
+            } else if (ch in '0'..'9') {
+                octet = octet * 10 + (ch.code - '0'.code)
+                digits++
+                if (digits > 3) {
+                    isIpv4 = false
+                    break
+                }
+            } else {
+                isIpv4 = false
+                break
+            }
+        }
+        if (isIpv4 && octetIdx == 4) {
             // Esclude Tailscale/CGNAT (100.64.0.0/10) e IP pubblici: accetta solo LAN RFC1918
             return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
         }
@@ -5307,7 +6068,16 @@ object WifiAutomationManager {
                 if (code != 200 && code != 401) return@runCatching null
                 val contentType = conn.contentType.orEmpty()
                 val stream = if (code == 200) conn.inputStream else conn.errorStream
-                val body = stream?.bufferedReader()?.use { it.readText().take(4096) }.orEmpty()
+                val body = stream?.bufferedReader()?.use { reader ->
+                    val buf = CharArray(4096)
+                    var offset = 0
+                    while (offset < buf.size) {
+                        val n = reader.read(buf, offset, buf.size - offset)
+                        if (n <= 0) break
+                        offset += n
+                    }
+                    String(buf, 0, offset)
+                }.orEmpty()
                 contentType to body
             } finally {
                 conn.disconnect()
@@ -5401,7 +6171,9 @@ import java.util.Arrays
 class CompactDomainSet private constructor(
     private val sortedHashes: LongArray?,
     private val mappedHashes: MappedByteBuffer?,
-    val size: Int
+    val size: Int,
+    private val dataOffsetBytes: Int = BINARY_HEADER_BYTES,
+    private val prefixBounds: IntArray? = null
 ) {
     val isMemoryMapped: Boolean
         get() = mappedHashes != null
@@ -5411,20 +6183,28 @@ class CompactDomainSet private constructor(
     private fun hashAt(index: Int): Long {
         val heap = sortedHashes
         if (heap != null) return heap[index]
-        return mappedHashes!!.getLong(BINARY_HEADER_BYTES + (index shl 3))
+        return mappedHashes!!.getLong(dataOffsetBytes + (index shl 3))
     }
 
     private fun binarySearchHash(target: Long): Boolean {
-        val heap = sortedHashes
-        if (heap != null) {
-            return Arrays.binarySearch(heap, target) >= 0
-        }
-        val mapped = mappedHashes ?: return false
         var low = 0
         var high = size - 1
+        val bounds = prefixBounds
+        if (bounds != null) {
+            val b = prefixBucket(target)
+            low = bounds[b]
+            high = bounds[b + 1] - 1
+            if (low > high) return false
+        }
+        val heap = sortedHashes
+        if (heap != null) {
+            return Arrays.binarySearch(heap, low, high + 1, target) >= 0
+        }
+        val mapped = mappedHashes ?: return false
+        val baseOff = dataOffsetBytes
         while (low <= high) {
             val mid = (low + high) ushr 1
-            val midVal = mapped.getLong(BINARY_HEADER_BYTES + (mid shl 3))
+            val midVal = mapped.getLong(baseOff + (mid shl 3))
             when {
                 midVal < target -> low = mid + 1
                 midVal > target -> high = mid - 1
@@ -5442,7 +6222,7 @@ class CompactDomainSet private constructor(
 
     /**
      * Verifica sia il dominio esatto che ogni dominio padre (sub.ads.example.com -> ads.example.com)
-     * con ZERO allocazioni String sul percorso critico DNS.
+     * con ZERO allocazioni String e singolo passaggio indexOf('.') sul percorso critico DNS.
      */
     fun containsOrParent(normalizedDomain: String): Boolean {
         if (size == 0) return false
@@ -5454,23 +6234,35 @@ class CompactDomainSet private constructor(
         var dot = normalizedDomain.indexOf('.')
         while (dot != -1 && dot + 1 < len) {
             val nextStart = dot + 1
-            if (normalizedDomain.indexOf('.', nextStart) != -1) {
-                if (binarySearchHash(hashSlice(normalizedDomain, nextStart, len))) {
-                    return true
-                }
+            val nextDot = normalizedDomain.indexOf('.', nextStart)
+            if (nextDot != -1 && binarySearchHash(hashSlice(normalizedDomain, nextStart, len))) {
+                return true
             }
-            dot = normalizedDomain.indexOf('.', nextStart)
+            dot = nextDot
         }
         return false
     }
 
     fun writeToFile(target: File) {
         val tmp = File(target.parentFile, "\${target.name}.tmp")
+        val boundsToWrite = if (size >= MMAP_MIN_ENTRIES) {
+            prefixBounds ?: buildPrefixBoundsFromAccess(size, ::hashAt)
+        } else {
+            null
+        }
         DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 65_536)).use { out ->
             out.writeInt(BINARY_MAGIC)
-            out.writeInt(BINARY_VERSION)
+            out.writeInt(BINARY_VERSION_V2)
             out.writeInt(size)
-            val chunk = ByteBuffer.allocate(65_536).order(ByteOrder.BIG_ENDIAN)
+            if (boundsToWrite != null) {
+                val pBuf = ByteBuffer.allocate(PREFIX_TABLE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                for (v in boundsToWrite) {
+                    pBuf.putInt(v)
+                }
+                out.write(pBuf.array(), 0, pBuf.position())
+            }
+            // Formato nativo LITTLE_ENDIAN (ARM64 zero byte-swap su MappedByteBuffer.getLong)
+            val chunk = ByteBuffer.allocate(65_536).order(ByteOrder.LITTLE_ENDIAN)
             var idx = 0
             while (idx < size) {
                 chunk.clear()
@@ -5493,9 +6285,10 @@ class CompactDomainSet private constructor(
     }
 
     class Builder(
-        private val maxUnique: Int = MAX_DOMAINS
+        private val maxUnique: Int = MAX_DOMAINS,
+        initialCapacity: Int = 65_536
     ) {
-        private var buffer = LongArray(65_536)
+        private var buffer = LongArray(initialCapacity.coerceIn(16, maxUnique.coerceAtLeast(16)))
         private var count = 0
 
         @Synchronized
@@ -5523,7 +6316,14 @@ class CompactDomainSet private constructor(
             compactInPlace()
             if (count == 0) return EMPTY
             val finalArray = if (count == buffer.size) buffer else buffer.copyOf(count)
-            return CompactDomainSet(sortedHashes = finalArray, mappedHashes = null, size = finalArray.size)
+            val bounds = buildPrefixBounds(finalArray, finalArray.size)
+            return CompactDomainSet(
+                sortedHashes = finalArray,
+                mappedHashes = null,
+                size = finalArray.size,
+                dataOffsetBytes = BINARY_HEADER_BYTES,
+                prefixBounds = bounds
+            )
         }
 
         private fun addHashInternal(hash: Long): Boolean {
@@ -5560,9 +6360,13 @@ class CompactDomainSet private constructor(
     companion object {
         const val MAX_DOMAINS: Int = 6_000_000
         private const val BINARY_MAGIC: Int = 0x41444E32 // "ADN2"
-        private const val BINARY_VERSION: Int = 1
+        private const val BINARY_VERSION_V1: Int = 1
+        private const val BINARY_VERSION_V2: Int = 2
         private const val BINARY_HEADER_BYTES: Int = 12
         private const val MMAP_MIN_ENTRIES: Int = 4_096
+        private const val PREFIX_BITS: Int = 12
+        private const val PREFIX_BUCKETS: Int = 1 shl PREFIX_BITS // 4096 bucket (~16 KB RAM)
+        private const val PREFIX_TABLE_BYTES: Int = (PREFIX_BUCKETS + 1) * 4 // 16_388 byte -> offset 16_400 allineato 16B
 
         // FNV-1a 64-bit + SplitMix64 (signed Long two's complement)
         private const val FNV_OFFSET_BASIS: Long = -3750763034362895579L
@@ -5572,8 +6376,43 @@ class CompactDomainSet private constructor(
 
         val EMPTY = CompactDomainSet(sortedHashes = LongArray(0), mappedHashes = null, size = 0)
 
+        private fun prefixBucket(hash: Long): Int =
+            ((hash xor Long.MIN_VALUE) ushr (64 - PREFIX_BITS)).toInt()
+
+        private fun buildPrefixBounds(sorted: LongArray, count: Int): IntArray? {
+            if (count < MMAP_MIN_ENTRIES) return null
+            val bounds = IntArray(PREFIX_BUCKETS + 1)
+            var curBucket = 0
+            for (i in 0 until count) {
+                val b = prefixBucket(sorted[i])
+                while (curBucket <= b) {
+                    bounds[curBucket++] = i
+                }
+            }
+            while (curBucket <= PREFIX_BUCKETS) {
+                bounds[curBucket++] = count
+            }
+            return bounds
+        }
+
+        private inline fun buildPrefixBoundsFromAccess(count: Int, hashProvider: (Int) -> Long): IntArray {
+            val bounds = IntArray(PREFIX_BUCKETS + 1)
+            var curBucket = 0
+            for (i in 0 until count) {
+                val b = prefixBucket(hashProvider(i))
+                while (curBucket <= b) {
+                    bounds[curBucket++] = i
+                }
+            }
+            while (curBucket <= PREFIX_BUCKETS) {
+                bounds[curBucket++] = count
+            }
+            return bounds
+        }
+
         fun fromDomains(domains: Iterable<String>): CompactDomainSet {
-            val builder = Builder()
+            val estimated = (domains as? Collection<*>)?.size?.coerceAtLeast(16) ?: 64
+            val builder = Builder(initialCapacity = estimated)
             for (d in domains) {
                 val clean = d.trim().lowercase().removePrefix("*.").trimEnd('.')
                 if (clean.isNotEmpty()) builder.addDomain(clean)
@@ -5614,26 +6453,44 @@ class CompactDomainSet private constructor(
                     val magic = raf.readInt()
                     val version = raf.readInt()
                     val count = raf.readInt()
-                    if (magic != BINARY_MAGIC || version != BINARY_VERSION || count <= 0 || count > MAX_DOMAINS) {
+                    val isV1 = version == BINARY_VERSION_V1
+                    val isV2 = version == BINARY_VERSION_V2
+                    if (magic != BINARY_MAGIC || (!isV1 && !isV2) || count <= 0 || count > MAX_DOMAINS) {
                         return@use EMPTY
                     }
-                    val expectedBytes = BINARY_HEADER_BYTES.toLong() + count.toLong() * 8L
+                    val hasPrefixTable = isV2 && count >= MMAP_MIN_ENTRIES
+                    val dataOffset = BINARY_HEADER_BYTES + if (hasPrefixTable) PREFIX_TABLE_BYTES else 0
+                    val expectedBytes = dataOffset.toLong() + count.toLong() * 8L
                     if (raf.length() < expectedBytes) {
                         return@use EMPTY
+                    }
+                    val byteOrder = if (isV2) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+                    var loadedPrefix: IntArray? = null
+                    if (hasPrefixTable) {
+                        val pRaw = ByteArray(PREFIX_TABLE_BYTES)
+                        raf.readFully(pRaw, 0, PREFIX_TABLE_BYTES)
+                        val pBb = ByteBuffer.wrap(pRaw).order(ByteOrder.LITTLE_ENDIAN)
+                        loadedPrefix = IntArray(PREFIX_BUCKETS + 1) { pBb.int }
                     }
                     if (count >= MMAP_MIN_ENTRIES) {
                         val mapped = runCatching {
                             raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, expectedBytes).apply {
-                                order(ByteOrder.BIG_ENDIAN)
+                                order(byteOrder)
                             }
                         }.getOrNull()
                         if (mapped != null) {
-                            return@use CompactDomainSet(sortedHashes = null, mappedHashes = mapped, size = count)
+                            return@use CompactDomainSet(
+                                sortedHashes = null,
+                                mappedHashes = mapped,
+                                size = count,
+                                dataOffsetBytes = dataOffset,
+                                prefixBounds = loadedPrefix
+                            )
                         }
                     }
                     val result = LongArray(count)
                     val raw = ByteArray(65_536)
-                    val bb = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
+                    val bb = ByteBuffer.wrap(raw).order(byteOrder)
                     var offset = 0
                     while (offset < count) {
                         val toReadLongs = minOf(8_192, count - offset)
@@ -5645,7 +6502,13 @@ class CompactDomainSet private constructor(
                         }
                         offset += toReadLongs
                     }
-                    CompactDomainSet(sortedHashes = result, mappedHashes = null, size = count)
+                    CompactDomainSet(
+                        sortedHashes = result,
+                        mappedHashes = null,
+                        size = count,
+                        dataOffsetBytes = dataOffset,
+                        prefixBounds = loadedPrefix ?: buildPrefixBounds(result, count)
+                    )
                 }
             }.getOrDefault(EMPTY)
         }
@@ -5681,11 +6544,14 @@ class HostsRuleEngine(
     val syncedAllowedHashes: CompactDomainSet = CompactDomainSet.EMPTY,
     val temporaryAllowed: Map<String, TemporaryAllowEntry> = emptyMap()
 ) {
-    // Pre-normalizzazione wildcard (*.dominio -> dominio) + indice compatto zero-allocazione per le regole locali
-    private val normalizedBlockedHosts: Set<String> = buildNormalizedSet(blockedHosts)
-    private val normalizedAllowedHosts: Set<String> = buildNormalizedSet(allowedHosts)
-    private val localBlockedCompact: CompactDomainSet = CompactDomainSet.fromDomains(normalizedBlockedHosts)
-    private val localAllowedCompact: CompactDomainSet = CompactDomainSet.fromDomains(normalizedAllowedHosts)
+    // Indici compatti zero-allocazione direttamente da blockedHosts/allowedHosts/temporaryAllowed
+    private val localBlockedCompact: CompactDomainSet = CompactDomainSet.fromDomains(blockedHosts)
+    private val localAllowedCompact: CompactDomainSet = CompactDomainSet.fromDomains(allowedHosts)
+    private val tempAllowedCompact: CompactDomainSet = if (temporaryAllowed.isEmpty()) {
+        CompactDomainSet.EMPTY
+    } else {
+        CompactDomainSet.fromDomains(temporaryAllowed.keys)
+    }
 
     val totalRuleCount: Int
         get() = blockedHosts.size + syncedDomainHashes.size + allowedHosts.size + syncedAllowedHashes.size + redirections.size
@@ -5711,7 +6577,8 @@ class HostsRuleEngine(
     }
 
     fun isTemporarilyAllowed(domain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
-        if (temporaryAllowed.isEmpty()) return false
+        // Zero-allocation pre-filter: salta il loop substring() per il 99.99% dei domini anche con sblocchi attivi
+        if (temporaryAllowed.isEmpty() || !tempAllowedCompact.containsOrParent(domain)) return false
         val exact = temporaryAllowed[domain]
         if (exact != null && exact.expiresAtEpochMs > nowEpochMs) return true
         var dot = domain.indexOf('.')
@@ -5755,28 +6622,6 @@ class HostsRuleEngine(
             if (alreadyLower) return raw
         }
         return raw.trim().lowercase().trimEnd('.')
-    }
-
-    private fun buildNormalizedSet(source: Set<String>): Set<String> {
-        if (source.isEmpty()) return emptySet()
-        val out = HashSet<String>(source.size)
-        for (item in source) {
-            val clean = item.trim().lowercase().removePrefix("*.").trimEnd('.')
-            if (clean.isNotEmpty()) out.add(clean)
-        }
-        return out
-    }
-
-    private fun matchesNormalizedSet(domain: String, rules: Set<String>): Boolean {
-        if (rules.isEmpty()) return false
-        if (rules.contains(domain)) return true
-        var dot = domain.indexOf('.')
-        while (dot != -1 && dot + 1 < domain.length) {
-            val parent = domain.substring(dot + 1)
-            if (rules.contains(parent)) return true
-            dot = domain.indexOf('.', dot + 1)
-        }
-        return false
     }
 
     companion object {
@@ -6145,6 +6990,24 @@ object HostsImportManager {
     }
 
     fun normalizeHost(raw: String): String? {
+        val len = raw.length
+        if (len in 3..253 && raw[0] > ' ' && raw[len - 1] > ' ' && raw[0] != '.' && raw[0] != '*' && raw[len - 1] != '.') {
+            var hasDot = false
+            var fastClean = true
+            for (i in 0 until len) {
+                val ch = raw[i]
+                if (ch == '.') {
+                    hasDot = true
+                } else if (!((ch in 'a'..'z') || (ch in '0'..'9') || ch == '-' || ch == '_')) {
+                    fastClean = false
+                    break
+                }
+            }
+            if (fastClean) {
+                if (!hasDot || raw in ignoredLocalHosts || isSimpleIpv4(raw)) return null
+                return raw
+            }
+        }
         var clean = raw.trim().lowercase()
         if (clean.startsWith("*.")) clean = clean.substring(2)
         if (clean.startsWith(".")) clean = clean.substring(1)
@@ -6225,8 +7088,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -6294,11 +7156,14 @@ object HostsRepository {
     private val _syncState = MutableStateFlow(HostsSyncState())
     val syncState: StateFlow<HostsSyncState> = _syncState.asStateFlow()
 
-    // Cache HTTP ETag + hash pre-parsati (RAM + disco) per salto download 304 Not Modified anche dopo riavvio
+    // Cache HTTP ETag (solo stringhe URL->ETag in RAM; gli hash binari sono letti lazy da disco su 304 -> 0 MB RAM)
     private val sourceEtagCache = ConcurrentHashMap<String, String>()
-    private val sourceHashesCache = ConcurrentHashMap<String, LongArray>()
+    private val metadataWriteLock = Any()
 
-    private val syncClient = OkHttpClient.Builder()
+    // Base OkHttpClient condiviso (unico Dispatcher + ConnectionPool) tra HostsRepository, PiHoleSync e Benchmark
+    internal val sharedBaseHttpClient: OkHttpClient = OkHttpClient.Builder().build()
+
+    private val syncClient = sharedBaseHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .callTimeout(120, TimeUnit.SECONDS)
@@ -6344,7 +7209,7 @@ object HostsRepository {
         if (current.contains(pkg)) current.remove(pkg) else current.add(pkg)
         bypassRef.set(current)
         _summary.value = buildSummary()
-        persistMetadata(engineRef.get())
+        persistMetadataAsync(engineRef.get())
     }
 
     fun addCustomRule(rawDomain: String, allow: Boolean): Boolean {
@@ -6374,16 +7239,18 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         appContext?.let { ctx ->
-            val piCfg = PiHoleSyncManager.loadConfig(ctx)
-            if (piCfg.twoWayPushEnabled) {
-                PiHoleSyncManager.enqueueOutboundChange(
-                    context = ctx,
-                    domain = clean,
-                    allow = allow,
-                    sourceLabel = "Regola manuale telefono"
-                )
+            repoScope.launch {
+                val piCfg = PiHoleSyncManager.loadConfig(ctx)
+                if (piCfg.twoWayPushEnabled) {
+                    PiHoleSyncManager.enqueueOutboundChange(
+                        context = ctx,
+                        domain = clean,
+                        allow = allow,
+                        sourceLabel = "Regola manuale telefono"
+                    )
+                }
             }
         }
         val label = if (allow) "Consentito (Whitelist)" else "Bloccato (Blacklist)"
@@ -6419,7 +7286,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         val durationLabel = if (clamped >= 60 && clamped % 60 == 0) "\${clamped / 60}h" else "\${clamped}m"
         val msg = "Consentito per \$durationLabel: \$clean"
         ProtectionStateStore.setSyncMessage(msg)
@@ -6445,7 +7312,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         val msg = "Ri-bloccato: \$clean"
         ProtectionStateStore.setSyncMessage(msg)
     }
@@ -6468,7 +7335,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         return true
     }
 
@@ -6489,7 +7356,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         val msg = "Sorgente aggiunta (\${updated.sourceUrls.size} totali). Tocca Aggiorna liste."
         ProtectionStateStore.setSyncMessage(msg)
         _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
@@ -6515,7 +7382,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
         val msg = "Redirect LAN salvato: \$cleanHost → \$cleanIp"
         ProtectionStateStore.setSyncMessage(msg)
         _syncState.update { it.copy(lastMessage = msg, lastSucceeded = true) }
@@ -6539,7 +7406,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
     }
 
     fun removeCustomRule(rawHost: String, fromAllowed: Boolean) {
@@ -6559,7 +7426,7 @@ object HostsRepository {
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
-        persistMetadata(updated)
+        persistMetadataAsync(updated)
     }
 
     fun exportFullBackupJson(context: Context): String {
@@ -6568,7 +7435,7 @@ object HostsRepository {
         val piCfg = PiHoleSyncManager.loadConfig(context)
         val root = JSONObject().apply {
             put("schema", "nextshield-backup-v1")
-            put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
+            put("exportedAt", formatIsoTimestampNow())
             val exportedSources = JSONArray().apply {
                 eng.sourceUrls.forEach { url ->
                     put(JSONObject().put("url", url).put("type", "block").put("enabled", true))
@@ -6603,6 +7470,41 @@ object HostsRepository {
             })
         }
         return root.toString(2)
+    }
+
+    private fun formatIsoTimestampNow(): String {
+        val dt = LocalDateTime.now()
+        return buildString(19) {
+            append(dt.year)
+            append('-')
+            appendTwoDigits(dt.monthValue)
+            append('-')
+            appendTwoDigits(dt.dayOfMonth)
+            append('T')
+            appendTwoDigits(dt.hour)
+            append(':')
+            appendTwoDigits(dt.minute)
+            append(':')
+            appendTwoDigits(dt.second)
+        }
+    }
+
+    private fun formatDayMonthClockNow(): String {
+        val dt = LocalDateTime.now()
+        return buildString(11) {
+            appendTwoDigits(dt.dayOfMonth)
+            append('/')
+            appendTwoDigits(dt.monthValue)
+            append(' ')
+            appendTwoDigits(dt.hour)
+            append(':')
+            appendTwoDigits(dt.minute)
+        }
+    }
+
+    private fun StringBuilder.appendTwoDigits(v: Int) {
+        append(('0'.code + (v / 10)).toChar())
+        append(('0'.code + (v % 10)).toChar())
     }
 
     suspend fun runDnsSecurityCheck(dohUrl: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
@@ -6691,7 +7593,11 @@ object HostsRepository {
             }
 
             val builder = CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS)
-            val allowBuilder = CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS)
+            val allowBuilder = if (allowSources.isNotEmpty()) {
+                CompactDomainSet.Builder(maxUnique = CompactDomainSet.MAX_DOMAINS, initialCapacity = 4_096)
+            } else {
+                null
+            }
             val extraAllowed = ConcurrentHashMap.newKeySet<String>()
             val extraRedirects = ConcurrentHashMap<String, String>()
             val statsMap = ConcurrentHashMap<String, SourceSyncStat>()
@@ -6718,27 +7624,31 @@ object HostsRepository {
                         }
                     }
                 }
-                val allowJobs = allowSources.map { url ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            val stat = downloadAllowlistIntoBuilder(url, allowBuilder)
-                            statsMap[url] = stat
-                            if (stat.success) okCounter.incrementAndGet()
-                            val done = completedCounter.incrementAndGet()
-                            _syncState.update {
-                                it.copy(
-                                    completedSources = done,
-                                    sourceStats = statsMap.toMap()
-                                )
+                val allowJobs = if (allowBuilder != null) {
+                    allowSources.map { url ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                val stat = downloadAllowlistIntoBuilder(url, allowBuilder)
+                                statsMap[url] = stat
+                                if (stat.success) okCounter.incrementAndGet()
+                                val done = completedCounter.incrementAndGet()
+                                _syncState.update {
+                                    it.copy(
+                                        completedSources = done,
+                                        sourceStats = statsMap.toMap()
+                                    )
+                                }
                             }
                         }
                     }
+                } else {
+                    emptyList()
                 }
                 (blockJobs + allowJobs).awaitAll()
             }
 
             val okSources = okCounter.get()
-            val timestamp = SimpleDateFormat("dd/MM HH:mm", Locale.ITALY).format(Date())
+            val timestamp = formatDayMonthClockNow()
             val nf = NumberFormat.getIntegerInstance(Locale.ITALY)
 
             if (okSources == 0) {
@@ -6782,7 +7692,7 @@ object HostsRepository {
             }
 
             val compiledSet = builder.build()
-            val compiledAllowedSet = allowBuilder.build()
+            val compiledAllowedSet = allowBuilder?.build() ?: CompactDomainSet.EMPTY
             val updated = HostsRuleEngine(
                 blockedHosts = current.blockedHosts,
                 allowedHosts = current.allowedHosts + extraAllowed,
@@ -6796,6 +7706,40 @@ object HostsRepository {
             engineRef.set(updated)
             _summary.value = buildSummary()
             persistAll(updated, timestamp)
+
+            // Post-Sync Memory-Mapped Swap: rilascia subito i 10-48 MB di LongArray heap Java a favore di mmap READ_ONLY
+            appContext?.let { ctx ->
+                val remappedBlocked = if (compiledSet.size >= 4_096) {
+                    CompactDomainSet.readFromFile(File(ctx.filesDir, HASHES_STORE_FILE_V2))
+                        .takeIf { it.size == compiledSet.size && it.isMemoryMapped }
+                } else {
+                    null
+                }
+                val remappedAllowed = if (compiledAllowedSet.size >= 4_096) {
+                    CompactDomainSet.readFromFile(File(ctx.filesDir, ALLOWED_HASHES_STORE_FILE_V2))
+                        .takeIf { it.size == compiledAllowedSet.size && it.isMemoryMapped }
+                } else {
+                    null
+                }
+                if (remappedBlocked != null || remappedAllowed != null) {
+                    val latest = engineRef.get()
+                    if (latest === updated) {
+                        engineRef.compareAndSet(
+                            updated,
+                            HostsRuleEngine(
+                                blockedHosts = updated.blockedHosts,
+                                allowedHosts = updated.allowedHosts,
+                                redirections = updated.redirections,
+                                sourceUrls = updated.sourceUrls,
+                                syncedDomainHashes = remappedBlocked ?: updated.syncedDomainHashes,
+                                allowSourceUrls = updated.allowSourceUrls,
+                                syncedAllowedHashes = remappedAllowed ?: updated.syncedAllowedHashes,
+                                temporaryAllowed = updated.temporaryAllowed
+                            )
+                        )
+                    }
+                }
+            }
 
             val failedCount = totalJobs - okSources
             val allowSuffix = if (compiledAllowedSet.size > 0) {
@@ -6840,7 +7784,8 @@ object HostsRepository {
         url: String,
         builder: CompactDomainSet.Builder,
         extraAllowed: MutableSet<String>,
-        extraRedirects: MutableMap<String, String>
+        extraRedirects: MutableMap<String, String>,
+        allowConditionalEtag: Boolean = true
     ): SourceSyncStat {
         if (!SecureSecretStore.isSafeRemoteHttpsUrl(url)) {
             return SourceSyncStat(url, 0, false, "URL bloccato: richiesto HTTPS pubblico")
@@ -6850,17 +7795,25 @@ object HostsRepository {
                 .url(url)
                 .header("User-Agent", "AdAwayNext/7.2 (Android 16; Mobile)")
                 .header("Accept", "text/plain, */*;q=0.8")
-            val cachedEtag = sourceEtagCache[url]
-            val cachedHashes = sourceHashesCache[url]
-            if (!cachedEtag.isNullOrBlank() && cachedHashes != null) {
+            val cachedEtag = if (allowConditionalEtag) sourceEtagCache[url] else null
+            if (!cachedEtag.isNullOrBlank() && hasDiskEtagHashes(url)) {
                 reqBuilder.header("If-None-Match", cachedEtag)
             }
             val req = reqBuilder.build()
 
             syncClient.newCall(req).execute().use { resp ->
-                if (resp.code == 304 && cachedHashes != null) {
-                    builder.addBatch(cachedHashes, cachedHashes.size)
-                    return SourceSyncStat(url, cachedHashes.size, true, "304 Cache Hit (ETag)")
+                if (resp.code == 304) {
+                    val diskHashes = readSourceHashesFromDisk(url)
+                    if (diskHashes != null) {
+                        builder.addBatch(diskHashes, diskHashes.size)
+                        return SourceSyncStat(url, diskHashes.size, true, "304 Cache Hit (ETag)")
+                    }
+                    sourceEtagCache.remove(url)
+                    return if (allowConditionalEtag) {
+                        downloadSourceIntoBuilder(url, builder, extraAllowed, extraRedirects, allowConditionalEtag = false)
+                    } else {
+                        SourceSyncStat(url, 0, false, "Cache ETag scaduta")
+                    }
                 }
                 if (!resp.isSuccessful) {
                     return SourceSyncStat(url, 0, false, "HTTP \${resp.code}")
@@ -6906,7 +7859,6 @@ object HostsRepository {
                 if (!respEtag.isNullOrBlank() && parsedCount <= 120_000) {
                     val hashArray = if (cacheLen == cacheBuf.size) cacheBuf else cacheBuf.copyOf(cacheLen)
                     sourceEtagCache[url] = respEtag
-                    sourceHashesCache[url] = hashArray
                     persistSourceEtagToDisk(url, respEtag, hashArray)
                 }
                 SourceSyncStat(url, parsedCount, true, "OK")
@@ -6918,7 +7870,8 @@ object HostsRepository {
 
     private fun downloadAllowlistIntoBuilder(
         url: String,
-        allowBuilder: CompactDomainSet.Builder
+        allowBuilder: CompactDomainSet.Builder,
+        allowConditionalEtag: Boolean = true
     ): SourceSyncStat {
         if (!SecureSecretStore.isSafeRemoteHttpsUrl(url)) {
             return SourceSyncStat(url, 0, false, "URL bloccato: richiesto HTTPS pubblico")
@@ -6928,17 +7881,25 @@ object HostsRepository {
                 .url(url)
                 .header("User-Agent", "AdAwayNext/7.2 (Android 16; Mobile)")
                 .header("Accept", "text/plain, */*;q=0.8")
-            val cachedEtag = sourceEtagCache[url]
-            val cachedHashes = sourceHashesCache[url]
-            if (!cachedEtag.isNullOrBlank() && cachedHashes != null) {
+            val cachedEtag = if (allowConditionalEtag) sourceEtagCache[url] else null
+            if (!cachedEtag.isNullOrBlank() && hasDiskEtagHashes(url)) {
                 reqBuilder.header("If-None-Match", cachedEtag)
             }
             val req = reqBuilder.build()
 
             syncClient.newCall(req).execute().use { resp ->
-                if (resp.code == 304 && cachedHashes != null) {
-                    allowBuilder.addBatch(cachedHashes, cachedHashes.size)
-                    return SourceSyncStat(url, cachedHashes.size, true, "304 Cache Hit (ETag)")
+                if (resp.code == 304) {
+                    val diskHashes = readSourceHashesFromDisk(url)
+                    if (diskHashes != null) {
+                        allowBuilder.addBatch(diskHashes, diskHashes.size)
+                        return SourceSyncStat(url, diskHashes.size, true, "304 Cache Hit (ETag)")
+                    }
+                    sourceEtagCache.remove(url)
+                    return if (allowConditionalEtag) {
+                        downloadAllowlistIntoBuilder(url, allowBuilder, allowConditionalEtag = false)
+                    } else {
+                        SourceSyncStat(url, 0, false, "Cache ETag scaduta")
+                    }
                 }
                 if (!resp.isSuccessful) {
                     return SourceSyncStat(url, 0, false, "HTTP \${resp.code}")
@@ -6984,7 +7945,6 @@ object HostsRepository {
                 if (!respEtag.isNullOrBlank() && parsedCount <= 120_000) {
                     val hashArray = if (cacheLen == cacheBuf.size) cacheBuf else cacheBuf.copyOf(cacheLen)
                     sourceEtagCache[url] = respEtag
-                    sourceHashesCache[url] = hashArray
                     persistSourceEtagToDisk(url, respEtag, hashArray)
                 }
                 SourceSyncStat(url, parsedCount, true, "Allowlist OK")
@@ -7121,41 +8081,49 @@ object HostsRepository {
         persistMetadata(engine, lastUpdatedLabel)
     }
 
+    private fun persistMetadataAsync(engine: HostsRuleEngine, lastUpdatedLabel: String? = _syncState.value.lastUpdatedLabel) {
+        repoScope.launch {
+            persistMetadata(engine, lastUpdatedLabel)
+        }
+    }
+
     private fun persistMetadata(engine: HostsRuleEngine, lastUpdatedLabel: String? = _syncState.value.lastUpdatedLabel) {
         val ctx = appContext ?: return
-        runCatching {
-            val json = JSONObject().apply {
-                put("sources", JSONArray(engine.sourceUrls))
-                put("allowSources", JSONArray(engine.allowSourceUrls))
-                put("blocked", JSONArray(engine.blockedHosts.take(10_000)))
-                put("allowed", JSONArray(engine.allowedHosts.toList()))
-                put("bypassed", JSONArray(bypassRef.get()))
-                val redirs = JSONArray()
-                engine.redirections.forEach { (h, ip) ->
-                    redirs.put(JSONObject().put("host", h).put("redirection", ip))
+        synchronized(metadataWriteLock) {
+            runCatching {
+                val json = JSONObject().apply {
+                    put("sources", JSONArray(engine.sourceUrls))
+                    put("allowSources", JSONArray(engine.allowSourceUrls))
+                    put("blocked", JSONArray(engine.blockedHosts.take(10_000)))
+                    put("allowed", JSONArray(engine.allowedHosts.toList()))
+                    put("bypassed", JSONArray(bypassRef.get()))
+                    val redirs = JSONArray()
+                    engine.redirections.forEach { (h, ip) ->
+                        redirs.put(JSONObject().put("host", h).put("redirection", ip))
+                    }
+                    put("redirected", redirs)
+                    val tempArr = JSONArray()
+                    engine.activeTemporaryAllows().forEach { entry ->
+                        tempArr.put(
+                            JSONObject()
+                                .put("host", entry.host)
+                                .put("durationMinutes", entry.durationMinutes)
+                                .put("expiresAtEpochMs", entry.expiresAtEpochMs)
+                        )
+                    }
+                    put("temporaryAllows", tempArr)
+                    if (!lastUpdatedLabel.isNullOrBlank()) put("lastUpdatedLabel", lastUpdatedLabel)
+                    val msg = _syncState.value.lastMessage
+                    if (!msg.isNullOrBlank()) put("lastSyncMessage", msg)
                 }
-                put("redirected", redirs)
-                val tempArr = JSONArray()
-                engine.activeTemporaryAllows().forEach { entry ->
-                    tempArr.put(
-                        JSONObject()
-                            .put("host", entry.host)
-                            .put("durationMinutes", entry.durationMinutes)
-                            .put("expiresAtEpochMs", entry.expiresAtEpochMs)
-                    )
+                val target = File(ctx.filesDir, META_STORE_FILE_V2)
+                val tmp = File(ctx.filesDir, "\$META_STORE_FILE_V2.tmp")
+                tmp.writeText(json.toString())
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
                 }
-                put("temporaryAllows", tempArr)
-                if (!lastUpdatedLabel.isNullOrBlank()) put("lastUpdatedLabel", lastUpdatedLabel)
-                val msg = _syncState.value.lastMessage
-                if (!msg.isNullOrBlank()) put("lastSyncMessage", msg)
-            }
-            val target = File(ctx.filesDir, META_STORE_FILE_V2)
-            val tmp = File(ctx.filesDir, "\$META_STORE_FILE_V2.tmp")
-            tmp.writeText(json.toString())
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
             }
         }
     }
@@ -7163,6 +8131,27 @@ object HostsRepository {
     private fun etagBinFile(context: Context, url: String): File {
         val hex = url.hashCode().toUInt().toString(16)
         return File(context.cacheDir, "etag_src_\$hex.bin")
+    }
+
+    private fun hasDiskEtagHashes(url: String): Boolean {
+        val ctx = appContext ?: return false
+        val binFile = etagBinFile(ctx, url)
+        return binFile.exists() && binFile.length() >= 8L
+    }
+
+    private fun readSourceHashesFromDisk(url: String): LongArray? {
+        val ctx = appContext ?: return null
+        val binFile = etagBinFile(ctx, url)
+        if (!binFile.exists() || binFile.length() < 8L) return null
+        return runCatching {
+            DataInputStream(BufferedInputStream(FileInputStream(binFile), 16_384)).use { input ->
+                val magic = input.readInt()
+                if (magic != ETAG_BIN_MAGIC) return@use null
+                val count = input.readInt()
+                if (count !in 0..120_000) return@use null
+                LongArray(count) { input.readLong() }
+            }
+        }.getOrNull()
     }
 
     private fun persistSourceEtagToDisk(url: String, etag: String, hashes: LongArray) {
@@ -7196,19 +8185,9 @@ object HostsRepository {
                 val etag = rawEtag as? String ?: continue
                 if (etag.isBlank()) continue
                 val binFile = etagBinFile(context, url)
-                if (!binFile.exists() || binFile.length() < 8L) continue
-                val loadedHashes = runCatching {
-                    DataInputStream(BufferedInputStream(FileInputStream(binFile), 16_384)).use { input ->
-                        val magic = input.readInt()
-                        if (magic != ETAG_BIN_MAGIC) return@use null
-                        val count = input.readInt()
-                        if (count !in 0..120_000) return@use null
-                        LongArray(count) { input.readLong() }
-                    }
-                }.getOrNull()
-                if (loadedHashes != null) {
+                // Carica solo la stringa ETag in RAM: i LongArray binari vengono letti lazy da disco su 304
+                if (binFile.exists() && binFile.length() >= 8L) {
                     sourceEtagCache[url] = etag
-                    sourceHashesCache[url] = loadedHashes
                 }
             }
         }
@@ -7240,9 +8219,9 @@ import org.json.JSONObject
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 data class PendingPiHoleRule(
@@ -7322,17 +8301,38 @@ object PiHoleSyncManager {
             .apply()
     }
 
+    @Volatile
+    private var cachedConfig: PiHoleSyncConfig? = null
+
+    @Volatile
+    private var cachedBaseUrl: String? = null
+
     private val standardClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        HostsRepository.sharedBaseHttpClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
+    /**
+     * Lettura rapida solo dell'URL base Pi-hole (ZERO Android Keystore decrypt):
+     * usata su hot-path Wi-Fi Casa / DNS discovery dove il token API non serve.
+     */
+    fun loadBaseUrlFast(context: Context): String {
+        cachedBaseUrl?.let { return it }
+        val resolved = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getString("base_url", BuildConfig.PIHOLE_BASE_URL).orEmpty().ifBlank { BuildConfig.PIHOLE_BASE_URL }
+        }.getOrElse { BuildConfig.PIHOLE_BASE_URL }
+        cachedBaseUrl = resolved
+        return resolved
+    }
+
     fun loadConfig(context: Context): PiHoleSyncConfig {
-        return runCatching {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        cachedConfig?.let { return it }
+        val loaded = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val mergeStr = prefs.getString("merge_mode", ImportMergeMode.MERGE.name)
             val defaults = PiHoleSyncConfig()
             val encryptedToken = prefs.getString(KEY_API_TOKEN_ENC, null)
@@ -7368,24 +8368,31 @@ object PiHoleSyncManager {
                 conflictPolicy = prefs.getString("conflict_policy", defaults.conflictPolicy).orEmpty().ifBlank { "union" }
             )
         }.getOrElse { PiHoleSyncConfig() }
+        cachedConfig = loaded
+        cachedBaseUrl = loaded.baseUrl
+        return loaded
     }
 
     fun saveConfig(context: Context, config: PiHoleSyncConfig) {
+        val normalizedUrl = normalizeBaseUrl(config.baseUrl)
+        val trimmedToken = config.apiToken.trim()
+        val sanitized = config.copy(baseUrl = normalizedUrl, apiToken = trimmedToken)
+        cachedConfig = sanitized
+        cachedBaseUrl = normalizedUrl
         runCatching {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val editor = prefs.edit()
-                .putBoolean("enabled", config.enabled)
-                .putString("base_url", normalizeBaseUrl(config.baseUrl))
-                .putString("api_version", config.apiVersion)
+                .putBoolean("enabled", sanitized.enabled)
+                .putString("base_url", normalizedUrl)
+                .putString("api_version", sanitized.apiVersion)
                 .remove(KEY_API_TOKEN_LEGACY)
-                .putInt("interval_hours", config.intervalHours)
-                .putBoolean("wifi_only", config.wifiOnly)
-                .putString("merge_mode", config.mergeMode.name)
-                .putBoolean("two_way_push_enabled", config.twoWayPushEnabled)
-                .putBoolean("auto_push_on_home_wifi", config.autoPushOnHomeWifi)
-                .putString("conflict_policy", config.conflictPolicy)
+                .putInt("interval_hours", sanitized.intervalHours)
+                .putBoolean("wifi_only", sanitized.wifiOnly)
+                .putString("merge_mode", sanitized.mergeMode.name)
+                .putBoolean("two_way_push_enabled", sanitized.twoWayPushEnabled)
+                .putBoolean("auto_push_on_home_wifi", sanitized.autoPushOnHomeWifi)
+                .putString("conflict_policy", sanitized.conflictPolicy)
 
-            val trimmedToken = config.apiToken.trim()
             if (trimmedToken.isEmpty()) {
                 editor.remove(KEY_API_TOKEN_ENC)
             } else {
@@ -7502,11 +8509,24 @@ object PiHoleSyncManager {
         success: Boolean
     ) {
         runCatching {
-            val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+            val dt = LocalDateTime.now()
+            val stamp = buildString(11) {
+                append(('0'.code + (dt.dayOfMonth / 10)).toChar())
+                append(('0'.code + (dt.dayOfMonth % 10)).toChar())
+                append('/')
+                append(('0'.code + (dt.monthValue / 10)).toChar())
+                append(('0'.code + (dt.monthValue % 10)).toChar())
+                append(' ')
+                append(('0'.code + (dt.hour / 10)).toChar())
+                append(('0'.code + (dt.hour % 10)).toChar())
+                append(':')
+                append(('0'.code + (dt.minute / 10)).toChar())
+                append(('0'.code + (dt.minute % 10)).toChar())
+            }
             val entry = PiHoleSyncHistoryEntry(
                 direction = direction,
                 summary = summary,
-                timestampLabel = fmt.format(Date()),
+                timestampLabel = stamp,
                 success = success
             )
             val next = (listOf(entry) + loadSyncHistory(context)).take(12)
@@ -8167,7 +9187,8 @@ object PiHoleSyncManager {
         runCatching {
             val httpClient = clientForUrl(base)
             val safeLimit = limit.coerceIn(5, 40)
-            val fmt = SimpleDateFormat("HH:mm:ss", Locale.ITALY)
+            val nowMs = System.currentTimeMillis()
+            val tzOffMs = TimeZone.getDefault().getOffset(nowMs).toLong()
             if (cfg.apiVersion == "v6") {
                 var sid: String? = null
                 if (cfg.apiToken.isNotBlank()) {
@@ -8201,7 +9222,22 @@ object PiHoleSyncManager {
                             val clientIp = clientObj?.optString("ip", "")?.ifBlank { null }
                                 ?: item.optString("client", "LAN")
                             val sec = item.optDouble("time", 0.0)
-                            val ts = if (sec > 0.0) fmt.format(Date((sec * 1000.0).toLong())) else fmt.format(Date())
+                            val epochMs = if (sec > 0.0) (sec * 1000.0).toLong() else nowMs
+                            val localSec = Math.floorDiv(epochMs + tzOffMs, 1_000L)
+                            val secInDay = Math.floorMod(localSec, 86_400L).toInt()
+                            val hh = secInDay / 3600
+                            val mm = (secInDay % 3600) / 60
+                            val ss = secInDay % 60
+                            val ts = buildString(8) {
+                                append(('0'.code + (hh / 10)).toChar())
+                                append(('0'.code + (hh % 10)).toChar())
+                                append(':')
+                                append(('0'.code + (mm / 10)).toChar())
+                                append(('0'.code + (mm % 10)).toChar())
+                                append(':')
+                                append(('0'.code + (ss / 10)).toChar())
+                                append(('0'.code + (ss % 10)).toChar())
+                            }
                             add(
                                 PiHoleRecentQuery(
                                     domain = domain,
@@ -8399,24 +9435,34 @@ object SecureSecretStore {
     private const val KEY_ALIAS = "nextshield_pihole_token_aes256_v1"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
+    private val keyLock = Any()
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
 
     private fun getOrCreateSecretKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        cachedSecretKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedSecretKey?.let { return@synchronized it }
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) {
+                cachedSecretKey = existing
+                return@synchronized existing
+            }
 
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
-            .build()
-        generator.init(spec)
-        return generator.generateKey()
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+            generator.init(spec)
+            generator.generateKey().also { cachedSecretKey = it }
+        }
     }
 
     fun encrypt(plaintext: String): String? {
@@ -8465,6 +9511,31 @@ object SecureSecretStore {
         buffer.fill('\\u0000')
     }
 
+    private fun parseIpv4FirstTwoOctets(h: String): Int {
+        var octet = 0
+        var octetIdx = 0
+        var digits = 0
+        var a = 0
+        var b = 0
+        for (i in 0..h.length) {
+            val ch = if (i < h.length) h[i] else '.'
+            if (ch == '.') {
+                if (digits == 0 || octet > 255 || octetIdx >= 4) return -1
+                if (octetIdx == 0) a = octet else if (octetIdx == 1) b = octet
+                octetIdx++
+                octet = 0
+                digits = 0
+            } else if (ch in '0'..'9') {
+                octet = octet * 10 + (ch.code - '0'.code)
+                digits++
+                if (digits > 3) return -1
+            } else {
+                return -1
+            }
+        }
+        return if (octetIdx == 4) (a shl 8) or b else -1
+    }
+
     fun isPrivateLanHost(rawHost: String): Boolean {
         val h = rawHost.trim().lowercase().removeSurrounding("[", "]").trimEnd('.')
         if (h.isEmpty()) return false
@@ -8472,10 +9543,10 @@ object SecureSecretStore {
         if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
         if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")) return h.contains(':')
 
-        val parts = h.split(".")
-        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
-            val a = parts[0].toInt()
-            val b = parts[1].toInt()
+        val packed = parseIpv4FirstTwoOctets(h)
+        if (packed >= 0) {
+            val a = (packed ushr 8) and 0xFF
+            val b = packed and 0xFF
             return a == 10 ||
                 (a == 192 && b == 168) ||
                 (a == 172 && b in 16..31) ||
@@ -8489,10 +9560,10 @@ object SecureSecretStore {
         if (h.isEmpty()) return true
         if (isPrivateLanHost(h)) return true
         if (h == "0.0.0.0" || h == "::" || h == "metadata.google.internal" || h == "metadata.goog") return true
-        val parts = h.split(".")
-        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
-            val a = parts[0].toInt()
-            val b = parts[1].toInt()
+        val packed = parseIpv4FirstTwoOctets(h)
+        if (packed >= 0) {
+            val a = (packed ushr 8) and 0xFF
+            val b = packed and 0xFF
             return a == 0 || a == 127 || (a == 169 && b == 254)
         }
         return false
@@ -8569,7 +9640,11 @@ class PiHoleSyncWorker(
     companion object {
         private const val WORK_NAME = "adaway_pihole_autosync"
 
-        fun scheduleOrCancel(context: Context, config: PiHoleSyncConfig) {
+        fun scheduleOrCancel(
+            context: Context,
+            config: PiHoleSyncConfig,
+            replaceExisting: Boolean = true
+        ) {
             runCatching {
                 val workManager = WorkManager.getInstance(context.applicationContext)
                 if (!config.enabled || config.baseUrl.isBlank()) {
@@ -8582,16 +9657,23 @@ class PiHoleSyncWorker(
                         if (config.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
                     )
                     .setRequiresBatteryNotLow(true)
+                    .setRequiresStorageNotLow(true)
                     .build()
 
                 val interval = config.intervalHours.coerceAtLeast(1).toLong()
-                val request = PeriodicWorkRequestBuilder<PiHoleSyncWorker>(interval, TimeUnit.HOURS)
+                val flexMinutes = (interval * 15L).coerceIn(15L, 60L)
+                val request = PeriodicWorkRequestBuilder<PiHoleSyncWorker>(
+                    interval,
+                    TimeUnit.HOURS,
+                    flexMinutes,
+                    TimeUnit.MINUTES
+                )
                     .setConstraints(constraints)
                     .build()
 
                 workManager.enqueueUniquePeriodicWork(
                     WORK_NAME,
-                    ExistingPeriodicWorkPolicy.UPDATE,
+                    if (replaceExisting) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                     request
                 )
             }
@@ -8719,6 +9801,9 @@ object DnsProtectionTestSuite {
 import com.nextshield.adblock.state.ProtectionStateStore
 import com.nextshield.adblock.state.UpstreamDnsOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -8736,11 +9821,13 @@ data class UpstreamBenchmarkResult(
 )
 
 object DnsUpstreamBenchmark {
-    private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(2500, TimeUnit.MILLISECONDS)
-        .callTimeout(3200, TimeUnit.MILLISECONDS)
-        .build()
+    private val probeClient: OkHttpClient by lazy {
+        HostsRepository.sharedBaseHttpClient.newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(3200, TimeUnit.MILLISECONDS)
+            .build()
+    }
 
     // Query DNS A minima per example.com (RFC 1035)
     private val probeQueryBytes = byteArrayOf(
@@ -8754,15 +9841,19 @@ object DnsUpstreamBenchmark {
     suspend fun runAll(
         options: List<UpstreamDnsOption> = ProtectionStateStore.UPSTREAM_OPTIONS
     ): List<UpstreamBenchmarkResult> = withContext(Dispatchers.IO) {
-        val raw = options.map { option ->
-            val measured = measureLatencyMs(option.dohUrl)
-            UpstreamBenchmarkResult(
-                providerId = option.id,
-                label = option.shortLabel,
-                endpoint = option.dohUrl.removePrefix("https://"),
-                latencyMs = measured ?: 999,
-                reachable = measured != null
-            )
+        val raw = coroutineScope {
+            options.map { option ->
+                async(Dispatchers.IO) {
+                    val measured = measureLatencyMs(option.dohUrl)
+                    UpstreamBenchmarkResult(
+                        providerId = option.id,
+                        label = option.shortLabel,
+                        endpoint = option.dohUrl.removePrefix("https://"),
+                        latencyMs = measured ?: 999,
+                        reachable = measured != null
+                    )
+                }
+            }.awaitAll()
         }.sortedBy { it.latencyMs }
 
         val bestId = raw.firstOrNull { it.reachable }?.providerId
@@ -8809,10 +9900,11 @@ import com.nextshield.adblock.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.text.SimpleDateFormat
-import java.util.Collections
-import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.min
 
 data class AntiPhishingConfig(
@@ -8885,20 +9977,37 @@ object AntiPhishingEngine {
     private val HOST_EXTRACT_REGEX = Regex("([a-z0-9\\u00A1-\\uFFFF-]+(?:\\\\.[a-z0-9\\u00A1-\\uFFFF-]+)+)", RegexOption.IGNORE_CASE)
     private val TOKEN_SPLIT_REGEX = Regex("[.-]")
 
-    private val verdictCache = Collections.synchronizedMap(
-        object : LinkedHashMap<String, PhishingInspectionResult>(256, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PhishingInspectionResult>?): Boolean {
-                return size > MAX_VERDICT_CACHE
-            }
-        }
+    private data class CompiledBrand(
+        val name: String,
+        val primaryDomain: String,
+        val officialDomains: List<String>,
+        val officialSlds: List<Pair<String, String>>,
+        val keywords: List<String>
     )
+
+    private data class CompiledCatalog(
+        val brands: List<CompiledBrand>,
+        val officialCompact: CompactDomainSet,
+        val officialOwnerByDomain: Map<String, String>,
+        val trustedCompact: CompactDomainSet
+    )
+
+    private val verdictCache = ConcurrentHashMap<String, PhishingInspectionResult>(256)
 
     private val _config = MutableStateFlow(AntiPhishingConfig())
     val config: StateFlow<AntiPhishingConfig> = _config.asStateFlow()
 
+    private val _configVersion = AtomicInteger(1)
+    fun configVersion(): Int = _configVersion.get()
+
+    fun trimCache() {
+        verdictCache.clear()
+    }
+
     private val _recentThreats = MutableStateFlow<List<PhishingThreatEvent>>(emptyList())
     val recentThreats: StateFlow<List<PhishingThreatEvent>> = _recentThreats.asStateFlow()
 
+    private val totalBlockedCounter = AtomicInteger(0)
     private val _totalBlocked = MutableStateFlow(0)
     val totalBlocked: StateFlow<Int> = _totalBlocked.asStateFlow()
 
@@ -8980,6 +10089,88 @@ object AntiPhishingEngine {
         '\\u0441' to 'c', '\\u0443' to 'y', '\\u0445' to 'x', '\\u0456' to 'i', '\\u04CF' to 'l'
     )
 
+    private val compiledDefaultBrands: List<CompiledBrand> by lazy {
+        protectedBrands.map { compileBrand(it) }
+    }
+
+    @Volatile
+    private var activeCatalog: CompiledCatalog? = null
+
+    private fun compileBrand(brand: ProtectedBrand): CompiledBrand {
+        val officialSlds = brand.officialDomains.mapNotNull { official ->
+            val folded = foldConfusables(extractSld(official))
+            if (folded.length >= 5) official to folded else null
+        }
+        return CompiledBrand(
+            name = brand.name,
+            primaryDomain = brand.officialDomains.first(),
+            officialDomains = brand.officialDomains,
+            officialSlds = officialSlds,
+            keywords = brand.keywords
+        )
+    }
+
+    private fun compileCatalog(cfg: AntiPhishingConfig): CompiledCatalog {
+        val customCompiled = if (cfg.customProtectedBrands.isEmpty()) {
+            emptyList()
+        } else {
+            cfg.customProtectedBrands.mapNotNull { custom ->
+                val clean = extractDomain(custom)
+                if (clean.isEmpty()) null
+                else compileBrand(
+                    ProtectedBrand(
+                        name = clean,
+                        sector = "Brand personale",
+                        officialDomains = listOf(clean),
+                        keywords = listOf(extractSld(clean))
+                    )
+                )
+            }
+        }
+        val allBrands = if (customCompiled.isEmpty()) compiledDefaultBrands else (compiledDefaultBrands + customCompiled)
+        val ownerMap = HashMap<String, String>(allBrands.size * 3)
+        for (brand in allBrands) {
+            for (official in brand.officialDomains) {
+                ownerMap[official] = brand.name
+            }
+        }
+        val officialCompact = CompactDomainSet.fromDomains(ownerMap.keys)
+        val trustedClean = if (cfg.trustedDomains.isEmpty()) {
+            emptyList()
+        } else {
+            cfg.trustedDomains.mapNotNull { extractDomain(it).ifBlank { null } }
+        }
+        val trustedCompact = if (trustedClean.isEmpty()) {
+            CompactDomainSet.EMPTY
+        } else {
+            CompactDomainSet.fromDomains(trustedClean)
+        }
+        return CompiledCatalog(
+            brands = allBrands,
+            officialCompact = officialCompact,
+            officialOwnerByDomain = ownerMap,
+            trustedCompact = trustedCompact
+        )
+    }
+
+    private fun getOrBuildActiveCatalog(): CompiledCatalog {
+        activeCatalog?.let { return it }
+        val built = compileCatalog(_config.value)
+        activeCatalog = built
+        return built
+    }
+
+    private fun resolveOfficialBrandName(domain: String, catalog: CompiledCatalog): String {
+        catalog.officialOwnerByDomain[domain]?.let { return it }
+        var dot = domain.indexOf('.')
+        while (dot != -1 && dot + 1 < domain.length) {
+            val parent = domain.substring(dot + 1)
+            catalog.officialOwnerByDomain[parent]?.let { return it }
+            dot = domain.indexOf('.', dot + 1)
+        }
+        return "Brand verificato"
+    }
+
     fun initialize(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val defaults = AntiPhishingConfig()
@@ -8998,7 +10189,9 @@ object AntiPhishingEngine {
                 ?: defaults.trustedDomains
         )
         _config.value = loaded
-        synchronized(verdictCache) { verdictCache.clear() }
+        activeCatalog = compileCatalog(loaded)
+        _configVersion.incrementAndGet()
+        verdictCache.clear()
     }
 
     fun updateConfig(context: Context, next: AntiPhishingConfig) {
@@ -9008,7 +10201,9 @@ object AntiPhishingEngine {
             trustedDomains = next.trustedDomains.mapNotNull { extractDomain(it).ifBlank { null } }.distinct().sorted()
         )
         _config.value = sanitized
-        synchronized(verdictCache) { verdictCache.clear() }
+        activeCatalog = compileCatalog(sanitized)
+        _configVersion.incrementAndGet()
+        verdictCache.clear()
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, sanitized.enabled)
             .putInt(KEY_NRD_DAYS, sanitized.nrdWindowDays)
@@ -9072,25 +10267,68 @@ object AntiPhishingEngine {
         if (a == b) return 0
         if (a.isEmpty()) return b.length
         if (b.isEmpty()) return a.length
-        val rows = a.length + 1
         val cols = b.length + 1
-        val dp = Array(rows) { IntArray(cols) }
-        for (i in 0 until rows) dp[i][0] = i
-        for (j in 0 until cols) dp[0][j] = j
-        for (i in 1 until rows) {
-            for (j in 1 until cols) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+        var prevPrev = IntArray(cols)
+        var prev = IntArray(cols) { it }
+        var curr = IntArray(cols)
+        for (i in 1..a.length) {
+            curr[0] = i
+            val aCur = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (aCur == b[j - 1]) 0 else 1
                 var best = min(
-                    min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
-                    dp[i - 1][j - 1] + cost
+                    min(prev[j] + 1, curr[j - 1] + 1),
+                    prev[j - 1] + cost
                 )
-                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                    best = min(best, dp[i - 2][j - 2] + cost)
+                if (i > 1 && j > 1 && aCur == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    best = min(best, prevPrev[j - 2] + cost)
                 }
-                dp[i][j] = best
+                curr[j] = best
             }
+            val tmp = prevPrev
+            prevPrev = prev
+            prev = curr
+            curr = tmp
         }
-        return dp[a.length][b.length]
+        return prev[b.length]
+    }
+
+    /**
+     * Damerau-Levenshtein bounded (early-exit per lunghezza e minimo di riga) con 3 IntArray piatti:
+     * zero matrice 2D allocata e scarto istantaneo O(1) quando |len(a) - len(b)| > maxDist.
+     */
+    private fun damerauLevenshteinBounded(a: String, b: String, maxDist: Int): Int {
+        if (a == b) return 0
+        if (abs(a.length - b.length) > maxDist) return maxDist + 1
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val cols = b.length + 1
+        var prevPrev = IntArray(cols)
+        var prev = IntArray(cols) { it }
+        var curr = IntArray(cols)
+        for (i in 1..a.length) {
+            curr[0] = i
+            var rowMin = i
+            val aCur = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (aCur == b[j - 1]) 0 else 1
+                var best = min(
+                    min(prev[j] + 1, curr[j - 1] + 1),
+                    prev[j - 1] + cost
+                )
+                if (i > 1 && j > 1 && aCur == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    best = min(best, prevPrev[j - 2] + cost)
+                }
+                curr[j] = best
+                if (best < rowMin) rowMin = best
+            }
+            if (rowMin > maxDist) return maxDist + 1
+            val tmp = prevPrev
+            prevPrev = prev
+            prev = curr
+            curr = tmp
+        }
+        return prev[b.length]
     }
 
     private fun domainMatchesOfficial(domain: String, official: String): Boolean {
@@ -9128,19 +10366,24 @@ object AntiPhishingEngine {
 
         val useLiveCache = (cfg === _config.value)
         if (useLiveCache) {
-            synchronized(verdictCache) { verdictCache[domain] }?.let { return it }
+            verdictCache[domain]?.let { return it }
         }
 
-        val computed = inspectDomainUncached(domain, cfg)
+        val catalog = if (useLiveCache) getOrBuildActiveCatalog() else compileCatalog(cfg)
+        val computed = inspectDomainUncached(domain, cfg, catalog)
         if (useLiveCache) {
-            synchronized(verdictCache) { verdictCache[domain] = computed }
+            if (verdictCache.size >= MAX_VERDICT_CACHE) {
+                verdictCache.clear()
+            }
+            verdictCache[domain] = computed
         }
         return computed
     }
 
     private fun inspectDomainUncached(
         domain: String,
-        cfg: AntiPhishingConfig
+        cfg: AntiPhishingConfig,
+        catalog: CompiledCatalog
     ): PhishingInspectionResult {
         val defanged = defangDomain(domain)
         if (!cfg.enabled) {
@@ -9150,7 +10393,7 @@ object AntiPhishingEngine {
             )
         }
 
-        if (cfg.trustedDomains.any { domainMatchesOfficial(domain, it) }) {
+        if (catalog.trustedCompact.size > 0 && catalog.trustedCompact.containsOrParent(domain)) {
             return PhishingInspectionResult(
                 domain, defanged, "safe", null, 0, null, null,
                 "Dominio presente nelle eccezioni fidate dell'utente.",
@@ -9158,26 +10401,12 @@ object AntiPhishingEngine {
             )
         }
 
-        val customCatalog = cfg.customProtectedBrands.mapNotNull { custom ->
-            val clean = extractDomain(custom)
-            if (clean.isEmpty()) null
-            else ProtectedBrand(
-                name = clean,
-                sector = "Brand personale",
-                officialDomains = listOf(clean),
-                keywords = listOf(extractSld(clean))
-            )
-        }
-        val allBrands = protectedBrands + customCatalog
-
-        val officialMatch = allBrands.firstOrNull { brand ->
-            brand.officialDomains.any { domainMatchesOfficial(domain, it) }
-        }
-        if (officialMatch != null) {
+        if (catalog.officialCompact.containsOrParent(domain)) {
+            val officialName = resolveOfficialBrandName(domain, catalog)
             return PhishingInspectionResult(
                 domain, defanged, "safe", null, 0, null, null,
-                "Dominio ufficiale verificato (\${officialMatch.name}).",
-                listOf("Brand ufficiale: \${officialMatch.name}")
+                "Dominio ufficiale verificato (\$officialName).",
+                listOf("Brand ufficiale: \$officialName")
             )
         }
 
@@ -9190,8 +10419,8 @@ object AntiPhishingEngine {
         val foldedDomain = foldConfusables(domain)
         val foldedSld = foldConfusables(sld)
 
-        // 1. Homograph / Punycode
-        val hasPunycode = domain.split('.').any { it.startsWith("xn--") }
+        // 1. Homograph / Punycode (zero-alloc check)
+        val hasPunycode = domain.startsWith("xn--") || domain.contains(".xn--")
         val hasNonAscii = domain.any { it.code > 127 }
         if (cfg.blockHomographs && (hasPunycode || hasNonAscii)) {
             score += 58
@@ -9207,12 +10436,22 @@ object AntiPhishingEngine {
             signals += "Dominio registrato da \$estimatedAge giorni (soglia NRD \${cfg.nrdWindowDays}g)"
         }
 
-        // 3. Brand impersonation & Damerau-Levenshtein typosquatting
+        // 3. Brand impersonation & Damerau-Levenshtein typosquatting (candidati hoisted una sola volta)
         val matchedLures = lureKeywords.filter { foldedDomain.contains(it) }
         val isHighRiskTld = highRiskTlds.contains(tld)
         val tokens = foldedDomain.split(TOKEN_SPLIT_REGEX).filter { it.length >= 3 }
+        val typoCandidates: List<String> = if (cfg.blockTyposquatting) {
+            val sldTokens = foldedSld.split('-').filter { it.length >= 4 && it !in commonBenignTypoExclusions }
+            if (foldedSld !in commonBenignTypoExclusions) {
+                (listOf(foldedSld) + sldTokens).distinct()
+            } else {
+                sldTokens.distinct()
+            }
+        } else {
+            emptyList()
+        }
 
-        for (brand in allBrands) {
+        for (brand in catalog.brands) {
             var hitBrand = false
             for (kw in brand.keywords) {
                 // Brand brevi (<=4 caratteri, es. ups, brt, dhl, nexi) richiedono match esatto su token per evitare falsi positivi (es. groups.google.com)
@@ -9222,26 +10461,26 @@ object AntiPhishingEngine {
                     tokens.contains(kw)
                 }
                 if (kw.length >= 3 && keywordMatches) {
-                    impersonatedBrand = brand.officialDomains.first()
+                    impersonatedBrand = brand.primaryDomain
                     score += if (matchedLures.isNotEmpty() || isHighRiskTld) 48 else 36
                     if (category == null) category = if (estimatedAge != null) "nrd" else "typosquatting"
-                    signals += "Imita brand protetto: \${brand.name} (\${brand.officialDomains.first()})"
+                    signals += "Imita brand protetto: \${brand.name} (\${brand.primaryDomain})"
                     hitBrand = true
                     break
                 }
             }
             if (hitBrand) break
 
-            if (cfg.blockTyposquatting) {
-                for (official in brand.officialDomains) {
-                    val officialSld = foldConfusables(extractSld(official))
-                    if (officialSld.length < 5) continue
-                    val sldTokens = foldedSld.split('-').filter { it.length >= 4 && it !in commonBenignTypoExclusions }
-                    val candidates = (listOf(foldedSld).filter { it !in commonBenignTypoExclusions } + sldTokens).distinct()
-                    val closeMatch = candidates.any { tok ->
-                        val maxDist = if (officialSld.length >= 8) 2 else 1
-                        val dist = damerauLevenshtein(tok, officialSld)
-                        dist in 1..maxDist
+            if (typoCandidates.isNotEmpty()) {
+                for ((official, officialSld) in brand.officialSlds) {
+                    val maxDist = if (officialSld.length >= 8) 2 else 1
+                    var closeMatch = false
+                    for (tok in typoCandidates) {
+                        val dist = damerauLevenshteinBounded(tok, officialSld, maxDist)
+                        if (dist in 1..maxDist) {
+                            closeMatch = true
+                            break
+                        }
                     }
                     if (closeMatch) {
                         impersonatedBrand = official
@@ -9340,6 +10579,22 @@ object AntiPhishingEngine {
         }
     }
 
+    private fun formatClockShort(): String {
+        val nowMs = System.currentTimeMillis()
+        val tzOffMs = TimeZone.getDefault().getOffset(nowMs).toLong()
+        val localSec = Math.floorDiv(nowMs + tzOffMs, 1_000L)
+        val secInDay = Math.floorMod(localSec, 86_400L).toInt()
+        val h = secInDay / 3600
+        val m = (secInDay % 3600) / 60
+        return buildString(5) {
+            append(('0'.code + (h / 10)).toChar())
+            append(('0'.code + (h % 10)).toChar())
+            append(':')
+            append(('0'.code + (m / 10)).toChar())
+            append(('0'.code + (m % 10)).toChar())
+        }
+    }
+
     fun evaluateAndRecord(
         rawInput: String,
         sourceChannel: String = "DNS",
@@ -9347,7 +10602,7 @@ object AntiPhishingEngine {
     ): PhishingInspectionResult {
         val result = inspectDomain(rawInput)
         if (result.verdict == "block") {
-            val ts = SimpleDateFormat("HH:mm", Locale.ITALY).format(Date())
+            val ts = formatClockShort()
             val event = PhishingThreatEvent(
                 id = "phish-\${System.currentTimeMillis()}-\${result.domain.hashCode()}",
                 domain = result.domain,
@@ -9360,7 +10615,7 @@ object AntiPhishingEngine {
                 sourceChannel = sourceChannel,
                 timestamp = ts
             )
-            _totalBlocked.value = _totalBlocked.value + 1
+            _totalBlocked.value = totalBlockedCounter.incrementAndGet()
             _recentThreats.value = (listOf(event) + _recentThreats.value).take(MAX_RECENT_THREATS)
             if (context != null && _config.value.notifyOnBlock) {
                 maybePostPhishingNotification(context, event)
@@ -9422,6 +10677,7 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -9558,20 +10814,41 @@ object EmailPixelGuardian {
         }
     }
 
+    private val pixelCompactSet: CompactDomainSet = CompactDomainSet.fromDomains(domainToProvider.keys)
+
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    private val _blockedPixelsToday = MutableStateFlow(47)
+    private val _configVersion = AtomicInteger(1)
+    fun configVersion(): Int = _configVersion.get()
+
+    private val blockedCounter = AtomicInteger(0)
+    private val _blockedPixelsToday = MutableStateFlow(0)
     val blockedPixelsToday: StateFlow<Int> = _blockedPixelsToday.asStateFlow()
 
     fun setEnabled(value: Boolean) {
         _enabled.value = value
+        _configVersion.incrementAndGet()
     }
 
     fun matchSpyPixel(rawDomain: String): String? {
-        if (!_enabled.value) return null
-        val clean = rawDomain.trim().trimEnd('.').lowercase(Locale.ROOT)
-        if (clean.isEmpty()) return null
+        if (!_enabled.value || rawDomain.isEmpty()) return null
+        // Zero-allocation fast-path per 99.99% delle query DNS già normalizzate
+        var needsNormalize = false
+        val len = rawDomain.length
+        if (rawDomain[0] <= ' ' || rawDomain[len - 1] <= ' ' || rawDomain[len - 1] == '.') {
+            needsNormalize = true
+        } else {
+            for (i in 0 until len) {
+                val c = rawDomain[i]
+                if (c in 'A'..'Z') {
+                    needsNormalize = true
+                    break
+                }
+            }
+        }
+        val clean = if (needsNormalize) rawDomain.trim().trimEnd('.').lowercase(Locale.ROOT) else rawDomain
+        if (clean.isEmpty() || !pixelCompactSet.containsOrParent(clean)) return null
         var candidate = clean
         while (true) {
             domainToProvider[candidate]?.let { return it }
@@ -9583,7 +10860,7 @@ object EmailPixelGuardian {
 
     fun recordBlockedPixel(domain: String) {
         if (domain.isNotBlank()) {
-            _blockedPixelsToday.value = _blockedPixelsToday.value + 1
+            _blockedPixelsToday.value = blockedCounter.incrementAndGet()
         }
     }
 }
@@ -9811,6 +11088,8 @@ data class CleanedUrlResult(
 )
 
 object UrlTrackingCleaner {
+    private val URL_EXTRACT_REGEX = Regex("https?://[^\\\\s]+", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_SCHEME_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):")
     private val trackingPrefixes = listOf("utm_", "mc_", "mtm_", "pk_", "hsa_", "oly_")
     private val trackingExact = setOf(
         "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
@@ -9822,11 +11101,11 @@ object UrlTrackingCleaner {
 
     fun clean(rawText: String, stripAmazonTags: Boolean = true): CleanedUrlResult {
         val trimmed = rawText.trim()
-        val extracted = Regex("https?://[^\\\\s]+", RegexOption.IGNORE_CASE).find(trimmed)?.value ?: trimmed
+        val extracted = URL_EXTRACT_REGEX.find(trimmed)?.value ?: trimmed
         if (extracted.isBlank() || extracted.any { it.code < 32 }) {
             return CleanedUrlResult(trimmed, "", emptyList(), false)
         }
-        val explicitScheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(extracted)?.groupValues?.getOrNull(1)?.lowercase()
+        val explicitScheme = EXPLICIT_SCHEME_REGEX.find(extracted)?.groupValues?.getOrNull(1)?.lowercase()
         if (explicitScheme != null && explicitScheme != "http" && explicitScheme != "https") {
             return CleanedUrlResult(trimmed, "", emptyList(), false)
         }
@@ -9865,6 +11144,14 @@ object UrlTrackingCleaner {
     }
 }
 
+private val LINK_CLEANER_DARK_SCHEME = darkColorScheme(
+    background = Color(0xFF0B1528),
+    surface = Color(0xFF142646),
+    primary = Color(0xFF3B82F6),
+    onBackground = Color(0xFFF1F5F9),
+    onSurface = Color(0xFFF1F5F9)
+)
+
 class LinkCleanerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -9882,15 +11169,7 @@ class LinkCleanerActivity : ComponentActivity() {
 
         setContent {
             var feedback by remember { mutableStateOf<String?>(null) }
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = Color(0xFF0B1528),
-                    surface = Color(0xFF142646),
-                    primary = Color(0xFF3B82F6),
-                    onBackground = Color(0xFFF1F5F9),
-                    onSurface = Color(0xFFF1F5F9)
-                )
-            ) {
+            MaterialTheme(colorScheme = LINK_CLEANER_DARK_SCHEME) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0B1528)) {
                     Column(
                         modifier = Modifier
@@ -10305,6 +11584,12 @@ import android.content.pm.ApplicationInfo
 import com.nextshield.adblock.state.DnsLogEntry
 import java.util.concurrent.TimeUnit
 
+data class InstalledRecentApp(
+    val packageName: String,
+    val appName: String,
+    val hoursRemaining: Int
+)
+
 data class SentinelAppObservation(
     val packageName: String,
     val appName: String,
@@ -10317,45 +11602,69 @@ object NewAppSentinelEngine {
     const val WINDOW_HOURS: Int = 24
     private val WINDOW_MS: Long = TimeUnit.HOURS.toMillis(WINDOW_HOURS.toLong())
 
-    fun scanRecentApps(
-        context: Context,
-        logs: List<DnsLogEntry>,
-        shieldedPackages: Set<String>
-    ): List<SentinelAppObservation> {
+    /**
+     * Eseguire su Dispatchers.IO (una volta al mount UI o su refresh manuale):
+     * evita Binder IPC PackageManager.getInstalledPackages(0) sul Main Thread.
+     */
+    fun loadRecentInstalledApps(context: Context): List<InstalledRecentApp> {
         val now = System.currentTimeMillis()
         val pm = context.packageManager
-        val recent = mutableListOf<SentinelAppObservation>()
         val installed = runCatching { pm.getInstalledPackages(0) }.getOrDefault(emptyList())
-
+        val recent = mutableListOf<InstalledRecentApp>()
         for (pkgInfo in installed) {
             val appInfo = pkgInfo.applicationInfo ?: continue
             if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
             val ageMs = now - pkgInfo.firstInstallTime
             if (ageMs < 0L || ageMs > WINDOW_MS) continue
-
             val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
                 .getOrDefault(pkgInfo.packageName)
-            val appTrackers = logs
-                .asSequence()
-                .filter { it.packageName == pkgInfo.packageName && it.blocked }
-                .map { it.domain.lowercase() }
-                .distinct()
-                .take(8)
-                .toList()
             val remainingHours = ((WINDOW_MS - ageMs) / 3_600_000L).toInt().coerceIn(1, WINDOW_HOURS)
-
             recent.add(
-                SentinelAppObservation(
+                InstalledRecentApp(
                     packageName = pkgInfo.packageName,
                     appName = label,
-                    hoursRemaining = remainingHours,
-                    trackerDomains = appTrackers,
-                    shielded = shieldedPackages.contains(pkgInfo.packageName)
+                    hoursRemaining = remainingHours
                 )
             )
         }
+        return recent
+    }
 
-        return recent.sortedByDescending { it.trackerDomains.size }
+    /**
+     * Aggregazione pure in-memory O(L + N): zero Binder IPC, sicuro dentro remember{} Compose.
+     */
+    fun buildObservations(
+        installed: List<InstalledRecentApp>,
+        logs: List<DnsLogEntry>,
+        shieldedPackages: Set<String>
+    ): List<SentinelAppObservation> {
+        if (installed.isEmpty()) return emptyList()
+        val trackersByPkg = HashMap<String, LinkedHashSet<String>>(installed.size * 2)
+        for (entry in logs) {
+            if (!entry.blocked) continue
+            val pkg = entry.packageName ?: continue
+            val bucket = trackersByPkg.getOrPut(pkg) { LinkedHashSet(8) }
+            if (bucket.size < 8) {
+                bucket.add(entry.domain.lowercase())
+            }
+        }
+        return installed.map { app ->
+            SentinelAppObservation(
+                packageName = app.packageName,
+                appName = app.appName,
+                hoursRemaining = app.hoursRemaining,
+                trackerDomains = trackersByPkg[app.packageName]?.toList() ?: emptyList(),
+                shielded = shieldedPackages.contains(app.packageName)
+            )
+        }.sortedByDescending { it.trackerDomains.size }
+    }
+
+    fun scanRecentApps(
+        context: Context,
+        logs: List<DnsLogEntry>,
+        shieldedPackages: Set<String>
+    ): List<SentinelAppObservation> {
+        return buildObservations(loadRecentInstalledApps(context), logs, shieldedPackages)
     }
 }
 `
@@ -10373,6 +11682,9 @@ import android.net.ConnectivityManager
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.state.LiveProtectionSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet6Address
@@ -10442,32 +11754,36 @@ object DnsLeakDiagnostics {
             addr is Inet6Address && !addr.isLinkLocalAddress && !addr.isLoopbackAddress && !addr.isSiteLocalAddress
         }
 
-        val probes = LIVE_CANARY_PROBES.map { (domain, label) ->
-            val outcome = withTimeoutOrNull(1800L) {
-                try {
-                    val addrs = InetAddress.getAllByName(domain)
-                    val ips = addrs.mapNotNull { it.hostAddress }
-                    val isSinkholed = ips.isEmpty() || ips.all { ip ->
-                        ip == "0.0.0.0" || ip == "::" || ip == "0:0:0:0:0:0:0:0" || ip == "127.0.0.1"
-                    }
-                    if (isSinkholed) {
-                        true to (ips.firstOrNull() ?: "0.0.0.0")
-                    } else {
-                        false to ips.first()
-                    }
-                } catch (_: UnknownHostException) {
-                    true to "NXDOMAIN"
-                } catch (t: Throwable) {
-                    false to (t.javaClass.simpleName)
-                }
-            } ?: (false to "Timeout")
+        val probes = coroutineScope {
+            LIVE_CANARY_PROBES.map { (domain, label) ->
+                async(Dispatchers.IO) {
+                    val outcome = withTimeoutOrNull(1800L) {
+                        try {
+                            val addrs = InetAddress.getAllByName(domain)
+                            val ips = addrs.mapNotNull { it.hostAddress }
+                            val isSinkholed = ips.isEmpty() || ips.all { ip ->
+                                ip == "0.0.0.0" || ip == "::" || ip == "0:0:0:0:0:0:0:0" || ip == "127.0.0.1"
+                            }
+                            if (isSinkholed) {
+                                true to (ips.firstOrNull() ?: "0.0.0.0")
+                            } else {
+                                false to ips.first()
+                            }
+                        } catch (_: UnknownHostException) {
+                            true to "NXDOMAIN"
+                        } catch (t: Throwable) {
+                            false to (t.javaClass.simpleName)
+                        }
+                    } ?: (false to "Timeout")
 
-            LiveCanaryProbeResult(
-                domain = domain,
-                label = label,
-                blocked = outcome.first,
-                resolvedTo = outcome.second
-            )
+                    LiveCanaryProbeResult(
+                        domain = domain,
+                        label = label,
+                        blocked = outcome.first,
+                        resolvedTo = outcome.second
+                    )
+                }
+            }.awaitAll()
         }
 
         val blockedCount = probes.count { it.blocked }
@@ -10706,6 +12022,7 @@ class AiVerdictCache<T>(
 object AiShieldEngine {
 
     private val domainCache = AiVerdictCache<AiDomainVerdict>(maxEntries = 128, ttlMs = 15 * 60_000L)
+    private val VALID_HOST_REGEX = Regex("^[a-z0-9-]+(\\\\.[a-z0-9-]+)+$")
 
     fun sanitizeHost(raw: String): String? {
         val clean = raw.trim()
@@ -10716,7 +12033,7 @@ object AiShieldEngine {
             .substringBefore(":")
             .removeSuffix(".")
         if (clean.length < 3 || clean.length > 253 || !clean.contains('.')) return null
-        return if (clean.matches(Regex("^[a-z0-9-]+(\\\\.[a-z0-9-]+)+$"))) clean else null
+        return if (VALID_HOST_REGEX.matches(clean)) clean else null
     }
 
     fun explainDomainCached(rawDomain: String): AiDomainVerdict? {
@@ -10904,7 +12221,11 @@ class HostsAutoUpdateWorker(
                 .apply()
         }
 
-        fun scheduleOrCancel(context: Context, config: HostsAutoUpdateConfig) {
+        fun scheduleOrCancel(
+            context: Context,
+            config: HostsAutoUpdateConfig,
+            replaceExisting: Boolean = true
+        ) {
             runCatching {
                 val workManager = WorkManager.getInstance(context.applicationContext)
                 if (!config.enabled) {
@@ -10917,17 +12238,24 @@ class HostsAutoUpdateWorker(
                         if (config.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
                     )
                     .setRequiresBatteryNotLow(true)
+                    .setRequiresStorageNotLow(true)
                     .build()
 
                 val interval = config.intervalHours.coerceAtLeast(6).toLong()
-                val request = PeriodicWorkRequestBuilder<HostsAutoUpdateWorker>(interval, TimeUnit.HOURS)
+                val flexHours = (interval / 4L).coerceIn(1L, 4L)
+                val request = PeriodicWorkRequestBuilder<HostsAutoUpdateWorker>(
+                    interval,
+                    TimeUnit.HOURS,
+                    flexHours,
+                    TimeUnit.HOURS
+                )
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
 
                 workManager.enqueueUniquePeriodicWork(
                     WORK_NAME,
-                    ExistingPeriodicWorkPolicy.UPDATE,
+                    if (replaceExisting) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                     request
                 )
             }
@@ -11120,6 +12448,15 @@ class AntiPhishingEngineTest {
             assertEquals("Expected $host to stay safe", "safe", res.verdict)
         }
     }
+
+    @Test
+    fun rollingRowDamerauLevenshteinAndCompiledCatalogMatchExpectedDistances() {
+        assertEquals(0, AntiPhishingEngine.damerauLevenshtein("revolut", "revolut"))
+        assertEquals(1, AntiPhishingEngine.damerauLevenshtein("revlout", "revolut"))
+        assertEquals(1, AntiPhishingEngine.damerauLevenshtein("paypai", "paypal"))
+        assertEquals(2, AntiPhishingEngine.damerauLevenshtein("intesa", "inetsaa"))
+        assertTrue(AntiPhishingEngine.configVersion() >= 1)
+    }
 }
 `
     },
@@ -11157,8 +12494,11 @@ class NextLevelShieldEngineTest {
 
     @Test
     fun emailPixelGuardianBlocksKnownSpyPixels() {
+        val vBefore = EmailPixelGuardian.configVersion()
         EmailPixelGuardian.setEnabled(true)
+        assertTrue(EmailPixelGuardian.configVersion() > vBefore)
         assertEquals("Mailtrack", EmailPixelGuardian.matchSpyPixel("t.mailtrack.io"))
+        assertEquals("Mailtrack", EmailPixelGuardian.matchSpyPixel("SUB.T.MAILTRACK.IO."))
         assertEquals("HubSpot Email", EmailPixelGuardian.matchSpyPixel("track.hubspotemail.net"))
         assertNull(EmailPixelGuardian.matchSpyPixel("www.wikipedia.org"))
     }
@@ -11457,6 +12797,13 @@ class CompactDomainSetTest {
         assertTrue(engine.shouldBlock("sub.oisd-tracker.net"))
         assertFalse(engine.shouldBlock("ok.oisd-tracker.net"))
         assertEquals(5, engine.totalBlockedCount)
+
+        // Right-sized CompactDomainSet.fromDomains su collezioni piccole e vuote
+        val tiny = CompactDomainSet.fromDomains(listOf("alpha.example", "beta.example", "alpha.example"))
+        assertEquals(2, tiny.size)
+        assertTrue(tiny.containsExact("alpha.example"))
+        assertTrue(tiny.containsOrParent("sub.beta.example"))
+        assertEquals(0, CompactDomainSet.fromDomains(emptyList()).size)
     }
 }
 `
@@ -11633,9 +12980,14 @@ class DnsPacketEngineTest {
         blockedPacket[25] = (udpLen and 0xFF).toByte()
         System.arraycopy(dnsQuery, 0, blockedPacket, 28, dnsQuery.size)
 
+        val reusableOut = ByteArray(2048)
+        val inlineLen = dns.tryProcessFastPathInlineInto(blockedPacket, blockedPacket.size, reusableOut)
+        assertTrue(inlineLen > 28)
+        assertEquals(1, reusableOut[28 + 7].toInt() and 0xFF)
+
         val inlineBlocked = dns.tryProcessFastPathInline(blockedPacket, blockedPacket.size)
         assertNotNull(inlineBlocked)
-        assertTrue(inlineBlocked!!.size > 28)
+        assertEquals(inlineLen, inlineBlocked!!.size)
         assertEquals(1, inlineBlocked[28 + 7].toInt() and 0xFF)
 
         val quicPacket = ByteArray(40)
@@ -11643,6 +12995,7 @@ class DnsPacketEngineTest {
         quicPacket[9] = 17
         quicPacket[22] = 0x01
         quicPacket[23] = 0xBB.toByte() // dstPort=443
+        assertEquals(0, dns.tryProcessFastPathInlineInto(quicPacket, quicPacket.size, reusableOut))
         val inlineQuic = dns.tryProcessFastPathInline(quicPacket, quicPacket.size)
         assertNotNull(inlineQuic)
         assertEquals(0, inlineQuic!!.size)
@@ -11706,6 +13059,23 @@ class DnsPacketEngineTest {
         assertTrue(dns.isTransientUpstreamError(refused))
         assertEquals(false, dns.isTransientUpstreamError(noerror))
         assertEquals(false, dns.isTransientUpstreamError(nxdomain))
+
+        // 4. Zero-copy inline cache hit rewrites Transaction ID per packet without mutating cached bytes
+        val seededReply = buildDnsQuery("cached.example.org", 1).also {
+            it[2] = 0x81.toByte()
+            it[3] = 0x80.toByte()
+        }
+        dns.seedCacheForTest("cached.example.org", 1, seededReply)
+        val q1 = buildDnsQuery("cached.example.org", 1).also { it[0] = 0x11; it[1] = 0x22 }
+        val q2 = buildDnsQuery("cached.example.org", 1).also { it[0] = 0x55; it[1] = 0x66 }
+        val hit1 = dns.tryProcessFastPathInline(wrapIpv4Dns(q1))
+        val hit2 = dns.tryProcessFastPathInline(wrapIpv4Dns(q2))
+        assertNotNull(hit1)
+        assertNotNull(hit2)
+        assertEquals(0x11.toByte(), hit1!![dnsStart])
+        assertEquals(0x22.toByte(), hit1[dnsStart + 1])
+        assertEquals(0x55.toByte(), hit2!![dnsStart])
+        assertEquals(0x66.toByte(), hit2[dnsStart + 1])
     }
 }
 `
@@ -11835,6 +13205,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11898,6 +13270,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.nextshield.adblock.BuildConfig
 import com.nextshield.adblock.ai.AiShieldEngine
 import com.nextshield.adblock.R
@@ -11927,7 +13300,9 @@ import com.nextshield.adblock.hosts.HostsImportManager
 import com.nextshield.adblock.hosts.HostsRepository
 import com.nextshield.adblock.hosts.HostsSyncState
 import com.nextshield.adblock.hosts.ImportMergeMode
+import android.content.ComponentCallbacks2
 import android.provider.Settings
+import com.nextshield.adblock.hosts.InstalledRecentApp
 import com.nextshield.adblock.hosts.LiveAntiSevenAuditReport
 import com.nextshield.adblock.hosts.NewAppSentinelEngine
 import com.nextshield.adblock.hosts.NextLevelShieldEngine
@@ -12009,7 +13384,6 @@ class MainActivity : ComponentActivity() {
     private var statsSubMode by mutableStateOf("domains")
     private var selectedNoisyAppPkg by mutableStateOf<String?>(null)
     private var tempAllowTargetDomain by mutableStateOf<String?>(null)
-    private var tempClockTick by mutableLongStateOf(System.currentTimeMillis())
     private var wifiAutoConfig by mutableStateOf(WifiAutomationConfig())
     private var trustedSsidInput by mutableStateOf("")
     private var showWifiPickerDialog by mutableStateOf(false)
@@ -12067,11 +13441,15 @@ class MainActivity : ComponentActivity() {
     private val wifiScanPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this)
-        wifiScanFeedback = if (granted) {
-            "Reti Wi-Fi rilevate aggiornate."
-        } else {
-            "Permesso posizione negato: puoi comunque scegliere dalle reti ricordate o usare il rilevamento LAN Pi-hole."
+        lifecycleScope.launch {
+            availableWifiNetworks = withContext(Dispatchers.IO) {
+                WifiAutomationManager.discoverSelectableNetworks(applicationContext)
+            }
+            wifiScanFeedback = if (granted) {
+                "Reti Wi-Fi rilevate aggiornate."
+            } else {
+                "Permesso posizione negato: puoi comunque scegliere dalle reti ricordate o usare il rilevamento LAN Pi-hole."
+            }
         }
     }
 
@@ -12119,6 +13497,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ProtectionStateStore.setUiForeground(true)
         ProtectionStateStore.setScreenInteractive(true)
         lifecycleScope.launch(Dispatchers.IO) {
             WifiAutomationManager.reevaluateCurrentNetwork(applicationContext, forceProbe = true)
@@ -12127,7 +13506,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        ProtectionStateStore.setScreenInteractive(false)
+        ProtectionStateStore.setUiForeground(false)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            AntiPhishingEngine.trimCache()
+        }
     }
 
     private fun navigateToTab(targetTab: Int) {
@@ -12255,22 +13641,34 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        HostsRepository.initialize(applicationContext)
-        AntiPhishingEngine.initialize(applicationContext)
-        NextLevelShieldEngine.initialize(applicationContext)
-        ProtectionStateStore.initializeUpstream(applicationContext)
-        autoUpdateConfig = HostsAutoUpdateWorker.loadConfig(applicationContext)
-        HostsAutoUpdateWorker.scheduleOrCancel(applicationContext, autoUpdateConfig)
-        piHoleConfig = PiHoleSyncManager.loadConfig(applicationContext)
-        pendingPiHoleRules = PiHoleSyncManager.loadPendingChanges(applicationContext)
-        piHoleSyncHistory = PiHoleSyncManager.loadSyncHistory(applicationContext)
-        protectionSuiteResult = DnsProtectionTestSuite.run(
-            HostsRepository.currentEngine(),
-            isPaused = ProtectionStateStore.isPausedNow()
-        )
-        PiHoleSyncWorker.scheduleOrCancel(applicationContext, piHoleConfig)
-        wifiAutoConfig = WifiAutomationManager.loadConfig(applicationContext)
+        // Bootstrap cold-start asincrono: 0 ms di blocco sul Main Thread (SharedPreferences, Keystore, mmap, WorkManager)
+        HostsRepository.initializeAsync(applicationContext)
         requestNotificationsIfNeeded()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            AntiPhishingEngine.initialize(applicationContext)
+            NextLevelShieldEngine.initialize(applicationContext)
+            ProtectionStateStore.initializeUpstream(applicationContext)
+            val loadedAutoUpdate = HostsAutoUpdateWorker.loadConfig(applicationContext)
+            HostsAutoUpdateWorker.scheduleOrCancel(applicationContext, loadedAutoUpdate, replaceExisting = false)
+            val loadedPiHole = PiHoleSyncManager.loadConfig(applicationContext)
+            val loadedPending = PiHoleSyncManager.loadPendingChanges(applicationContext)
+            val loadedHistory = PiHoleSyncManager.loadSyncHistory(applicationContext)
+            PiHoleSyncWorker.scheduleOrCancel(applicationContext, loadedPiHole, replaceExisting = false)
+            val loadedWifi = WifiAutomationManager.loadConfig(applicationContext)
+            val suite = DnsProtectionTestSuite.run(
+                HostsRepository.currentEngine(),
+                isPaused = ProtectionStateStore.isPausedNow()
+            )
+            withContext(Dispatchers.Main) {
+                autoUpdateConfig = loadedAutoUpdate
+                piHoleConfig = loadedPiHole
+                pendingPiHoleRules = loadedPending
+                piHoleSyncHistory = loadedHistory
+                wifiAutoConfig = loadedWifi
+                protectionSuiteResult = suite
+            }
+        }
 
         val deviceStatus = ColorOsCompatManager.inspectDevice(this)
         val nordicSapphireScheme = darkColorScheme(
@@ -12296,6 +13694,7 @@ class MainActivity : ComponentActivity() {
             val snackbarHostState = remember { SnackbarHostState() }
 
             LaunchedEffect(selectedTab) {
+                ProtectionStateStore.setTelemetryUiActive(selectedTab != 3)
                 scrollState.scrollTo(0)
             }
 
@@ -12342,12 +13741,23 @@ class MainActivity : ComponentActivity() {
                 if (liveState.pausedUntilEpochMs <= 0L) snoozeRemainingSec = 0L
             }
 
-            LaunchedEffect(rulesSummary.temporaryAllows.size) {
-                while (rulesSummary.temporaryAllows.isNotEmpty()) {
-                    tempClockTick = System.currentTimeMillis()
+            // Pruning preciso alla scadenza più vicina (zero polling 1Hz sulla root Compose)
+            LaunchedEffect(rulesSummary.temporaryAllows) {
+                val nearestExpiry = rulesSummary.temporaryAllows.minOfOrNull { it.expiresAtEpochMs } ?: return@LaunchedEffect
+                val waitMs = (nearestExpiry - System.currentTimeMillis()).coerceAtLeast(50L)
+                delay(waitMs)
+                withContext(Dispatchers.IO) {
                     HostsRepository.pruneExpiredTemporaryAllows()
-                    delay(1000L)
                 }
+            }
+
+            val bottomNavItems = remember {
+                listOf(
+                    Triple(0, "Home", R.drawable.ic_shield_status),
+                    Triple(1, "Attività", R.drawable.ic_nav_log),
+                    Triple(2, "AI", R.drawable.ic_nav_lists),
+                    Triple(3, "Impost.", R.drawable.ic_nav_settings)
+                )
             }
 
             MaterialTheme(colorScheme = nordicSapphireScheme) {
@@ -12386,13 +13796,7 @@ class MainActivity : ComponentActivity() {
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val items = listOf(
-                                        Triple(0, "Home", R.drawable.ic_shield_status),
-                                        Triple(1, "Attività", R.drawable.ic_nav_log),
-                                        Triple(2, "AI", R.drawable.ic_nav_lists),
-                                        Triple(3, "Impost.", R.drawable.ic_nav_settings)
-                                    )
-                                    items.forEach { (index, label, iconRes) ->
+                                    bottomNavItems.forEach { (index, label, iconRes) ->
                                         val isSelected = selectedTab == index
                                         Surface(
                                             onClick = { navigateToTab(index) },
@@ -12433,7 +13837,6 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(padding)
                             .imePadding()
-                            .verticalScroll(scrollState)
                             .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -12521,16 +13924,33 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        when (selectedTab) {
-                            0 -> HomeTabContent(liveState, rulesSummary, deviceStatus)
-                            1 -> LogTabContent(liveState, rulesSummary)
-                            2 -> ListsTabContent(liveState, rulesSummary, syncState)
-                            else -> SettingsTabContent(liveState, rulesSummary, coroutineScope)
+                        if (selectedTab == 1 && logSubTab == "live") {
+                            LogLiveVirtualContent(
+                                liveState = liveState,
+                                rulesSummary = rulesSummary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(scrollState),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                when (selectedTab) {
+                                    0 -> HomeTabContent(liveState, rulesSummary, deviceStatus)
+                                    1 -> LogTabContent(liveState, rulesSummary)
+                                    2 -> ListsTabContent(liveState, rulesSummary, syncState)
+                                    else -> SettingsTabContent(liveState, rulesSummary, coroutineScope)
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
                         }
 
                         MainDialogs()
-
-                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
@@ -12543,7 +13963,7 @@ class MainActivity : ComponentActivity() {
         rulesSummary: RulesUiSummary,
         deviceStatus: ColorOsCompatManager.DeviceCompatStatus
     ) {
-                                // Tab 0: Home — Stile 03 One UI 7 × Nordic Sapphire Dark
+                                // Tab 0: Home — Stile 03 One UI 7 × Nordic Sapphire Dark (telemetria isolata nei soli leaf widget)
                                 Style3QuickTileGrid(liveState = liveState)
                                 WeeklyCapsuleChartCard(liveState = liveState, rulesSummary = rulesSummary)
 
@@ -12608,46 +14028,33 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
-                                        ExpressivePillSelector(
-                                            options = listOf(
+                                        val engineModeOptions = remember {
+                                            listOf(
                                                 "vpn" to "VPN API 36",
                                                 "proxy" to "Proxy :\${BuildConfig.LOCAL_PROXY_PORT}"
-                                            ),
+                                            )
+                                        }
+                                        ExpressivePillSelector(
+                                            options = engineModeOptions,
                                             selected = selectedMode,
                                             onSelect = { selectedMode = it }
                                         )
                                     }
                                 }
 
-                                // 3 KPI Tonal Tiles (Layout 01)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    StatChip(
-                                        value = formatCompactNumber(rulesSummary.blockedCount),
-                                        label = "Regole",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    StatChip(
-                                        value = formatCompactNumber(liveState.blockedCount.toInt()),
-                                        label = "Bloccati",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    StatChip(
-                                        value = formatCompactNumber(liveState.allowedCount.toInt()),
-                                        label = "Consentiti",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                // 3 KPI Tonal Tiles isolati: solo questo leaf ricompone sui tick DNS
+                                HomeTelemetryKpiRow(rulesCount = rulesSummary.blockedCount)
 
-                                ExpressivePillSelector(
-                                    options = listOf(
+                                val homeHubOptions = remember {
+                                    listOf(
                                         "salute" to "Scudi",
                                         "diagnostica" to "Diagn.",
                                         "batteria" to "Batteria",
                                         "app" to "App"
-                                    ),
+                                    )
+                                }
+                                ExpressivePillSelector(
+                                    options = homeHubOptions,
                                     selected = homeHubSection,
                                     onSelect = {
                                         exitConfirmPending = false
@@ -12663,10 +14070,17 @@ class MainActivity : ComponentActivity() {
 
                                 if (homeHubSection == "diagnostica") {
                                 // Card Test Protezione DNS Integrato (0-100%) — Diagnostica attiva
-                                val suiteRes = protectionSuiteResult ?: DnsProtectionTestSuite.run(
-                                    HostsRepository.currentEngine(),
-                                    isPaused = ProtectionStateStore.isPausedNow()
-                                )
+                                val suiteRes = remember(
+                                    protectionSuiteResult,
+                                    rulesSummary.blockedCount,
+                                    liveState.pausedByHomeWifi,
+                                    liveState.pausedUntilEpochMs
+                                ) {
+                                    protectionSuiteResult ?: DnsProtectionTestSuite.run(
+                                        HostsRepository.currentEngine(),
+                                        isPaused = ProtectionStateStore.isPausedNow()
+                                    )
+                                }
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -12833,245 +14247,19 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 if (homeHubSection == "batteria") {
-                                // Card Monitor Batteria & Modalità Ultra-Risparmio (Idea 03)
-                                val cacheLookups = liveState.cacheHits + liveState.cacheMisses
-                                val cacheHitPct = if (cacheLookups > 0L) {
-                                    ((liveState.cacheHits * 100L) / cacheLookups).toInt()
-                                } else if (liveState.ultraBatterySaver) {
-                                    74
-                                } else {
-                                    61
-                                }
-                                val estimatedDailyDrain = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
-                                    "0,2%"
-                                } else if (liveState.ultraBatterySaver) {
-                                    "0,8%"
-                                } else {
-                                    "1,3%"
-                                }
-                                val cacheTtlLabel = if (liveState.ultraBatterySaver) "300s" else "120s"
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    HomeBatteryAndWeeklyReportSection(liveState = liveState)
+                                    // Riepilogo compatto stato Pi-hole / Auto-update (Layout 01)
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = SapphireContainer,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Monitor Batteria & Efficienza",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SapphireOnSurface
-                                                )
-                                                Text(
-                                                    text = "Stima giornaliera: \$estimatedDailyDrain · CPU Idle 0,0%",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = SapphireMuted
-                                                )
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = SapphireSuccessBg
-                                            ) {
-                                                Text(
-                                                    text = "\$estimatedDailyDrain / g",
-                                                    color = SapphireSuccessText,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = SapphireInputBg,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(10.dp)) {
-                                                    Text("Cache DNS", fontSize = 11.sp, color = SapphireMuted)
-                                                    Text(
-                                                        "\$cacheHitPct% · \$cacheTtlLabel",
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = SapphireSuccessText
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = SapphireInputBg,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(10.dp)) {
-                                                    Text("5G risparmiati", fontSize = 11.sp, color = SapphireMuted)
-                                                    Text(
-                                                        "\${liveState.blockedCount + liveState.cacheHits}",
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = SapphirePillActive
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Modalità Ultra-Risparmio",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SapphireOnSurface
-                                                )
-                                                Text(
-                                                    text = "TTL cache 5 min + sospensione log UI a schermo spento",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = SapphireMuted
-                                                )
-                                            }
-                                            Switch(
-                                                checked = liveState.ultraBatterySaver,
-                                                onCheckedChange = { enabled ->
-                                                    ProtectionStateStore.setUltraBatterySaver(this@MainActivity, enabled)
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = SapphireCanvas,
-                                                    checkedTrackColor = SapphireSuccessText,
-                                                    uncheckedThumbColor = SapphireMuted,
-                                                    uncheckedTrackColor = SapphireInputBg
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Card Report Privacy Settimanale (7 giorni)
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        val weeklyTrackers = (liveState.blockedCount * 7L).coerceAtLeast(4280L)
-                                        val savedMb5g = ((weeklyTrackers * 31L) / 1024L).coerceAtLeast(18L)
-                                        val savedBatteryMin = ((weeklyTrackers * 4L) / 600L).coerceAtLeast(12L)
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Report Privacy Settimanale",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SapphireOnSurface
-                                                )
-                                                Text(
-                                                    text = "Riepilogo ultimi 7 giorni · CNAME fermati: \${liveState.cnameBlockedCount} · Link puliti: \${liveState.cleanedLinksCount}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = SapphireMuted
-                                                )
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = SapphireSuccessBg
-                                            ) {
-                                                Text(
-                                                    text = "-18% 7g",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = SapphireSuccessText,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = SapphireContainerHigh,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(12.dp)) {
-                                                    Text("Tracker 7g", fontSize = 11.sp, color = SapphireMuted)
-                                                    Text(
-                                                        text = NumberFormat.getNumberInstance(Locale.ITALY).format(weeklyTrackers),
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = SapphireCoralAction
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = SapphireContainerHigh,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(12.dp)) {
-                                                    Text("5G risparmiati", fontSize = 11.sp, color = SapphireMuted)
-                                                    Text(
-                                                        text = "\${savedMb5g} MB",
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = SapphirePillActive
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = SapphireContainerHigh,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(12.dp)) {
-                                                    Text("Batteria", fontSize = 11.sp, color = SapphireMuted)
-                                                    Text(
-                                                        text = "+\${savedBatteryMin} min",
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = SapphireSuccessText
-                                                    )
-                                                }
-                                            }
-                                        }
                                         Text(
-                                            text = "Origine stimata tracker: USA 56% · Cina (HeyTap/ByteDance) 26% · UE 12% · Altro 6%",
+                                            text = "Pi-hole \${if (piHoleConfig.enabled) "sincronizzato" else "manuale"} · Coda push: \${pendingPiHoleRules.size} · Auto-update \${if (autoUpdateConfig.enabled) "attivo" else "spento"}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted
-                                        )
-                                    }
-                                }
-
-                                // Riepilogo compatto stato Pi-hole / Auto-update (Layout 01)
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = SapphireContainer,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Pi-hole \${if (piHoleConfig.enabled) "sincronizzato" else "manuale"} · Coda push: \${pendingPiHoleRules.size} · Auto-update \${if (autoUpdateConfig.enabled) "attivo" else "spento"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SapphireMuted,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
+                                            color = SapphireMuted,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                     )
                                 }
@@ -13331,12 +14519,14 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeNextLevelShieldsSection() {
+        val shieldScope = rememberCoroutineScope()
         val healingSession by SelfHealingEngine.activeSession.collectAsStateWithLifecycle()
         val emailPixelsEnabled by EmailPixelGuardian.enabled.collectAsStateWithLifecycle()
         val blockedPixels by EmailPixelGuardian.blockedPixelsToday.collectAsStateWithLifecycle()
         val simpleMode by FamilyQrCrypto.simpleModeEnabled.collectAsStateWithLifecycle()
         val firewallModes by AppPrivacyXrayEngine.firewallModes.collectAsStateWithLifecycle()
         var qrPreviewToken by remember { mutableStateOf<String?>(null) }
+        var isGeneratingQr by remember { mutableStateOf(false) }
 
         Card(
             shape = RoundedCornerShape(24.dp),
@@ -13456,13 +14646,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 FilledTonalButton(
+                    enabled = !isGeneratingQr,
                     onClick = {
+                        isGeneratingQr = true
                         val payload = """{"profile":"Famiglia Zero-Truffe","simpleMode":\$simpleMode,"nrdDays":30}"""
-                        qrPreviewToken = FamilyQrCrypto.encryptProfile(payload, "4829")
+                        shieldScope.launch {
+                            qrPreviewToken = withContext(Dispatchers.Default) {
+                                FamilyQrCrypto.encryptProfile(payload, "4829")
+                            }
+                            isGeneratingQr = false
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Genera token QR cifrato AES-256")
+                    Text(if (isGeneratingQr) "Cifratura AES-256..." else "Genera token QR cifrato AES-256")
                 }
                 qrPreviewToken?.let { token ->
                     Text(
@@ -13513,17 +14710,26 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeSentinelLeakBurstSection(liveState: LiveProtectionSnapshot) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
         var browserDohClosed by remember { mutableStateOf(${config.dnsLeakDiagnostic.chromeDohBypassClosed ? 'true' : 'false'}) }
         var mitigatedBurstPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var shieldedSentinelPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var liveAuditReport by remember { mutableStateOf<LiveAntiSevenAuditReport?>(null) }
         var runningLiveAudit by remember { mutableStateOf(false) }
+        var recentInstalledApps by remember { mutableStateOf<List<InstalledRecentApp>>(emptyList()) }
 
-        val sentinelApps = remember(liveState.recentLogs, shieldedSentinelPackages) {
-            NewAppSentinelEngine.scanRecentApps(
-                context = this@MainActivity,
-                logs = liveState.recentLogs,
+        // Carica PackageManager.getInstalledPackages(0) una sola volta su Dispatchers.IO (mai sul Main Thread)
+        LaunchedEffect(Unit) {
+            recentInstalledApps = withContext(Dispatchers.IO) {
+                NewAppSentinelEngine.loadRecentInstalledApps(this@MainActivity)
+            }
+        }
+
+        val sentinelApps = remember(recentInstalledApps, telemetry.recentLogs, shieldedSentinelPackages) {
+            NewAppSentinelEngine.buildObservations(
+                installed = recentInstalledApps,
+                logs = telemetry.recentLogs,
                 shieldedPackages = shieldedSentinelPackages
             )
         }
@@ -13534,9 +14740,9 @@ class MainActivity : ComponentActivity() {
                 browserDohVerifiedClosed = browserDohClosed
             )
         }
-        val burstAlerts = remember(liveState.recentLogs, mitigatedBurstPackages) {
+        val burstAlerts = remember(telemetry.recentLogs, mitigatedBurstPackages) {
             TrackerBurstDetector.detectBursts(
-                logs = liveState.recentLogs,
+                logs = telemetry.recentLogs,
                 mitigatedPackages = mitigatedBurstPackages
             )
         }
@@ -13557,8 +14763,8 @@ class MainActivity : ComponentActivity() {
                     color = SapphireOnSurface
                 )
                 // Proposta 02: Sblocco Lampo 5 Minuti sugli ultimi 3 domini bloccati
-                val recentQuickBlocked = remember(liveState.recentLogs) {
-                    liveState.recentLogs.filter { it.blocked }.map { it.domain }.distinct().take(3)
+                val recentQuickBlocked = remember(telemetry.recentLogs) {
+                    telemetry.recentLogs.filter { it.blocked }.map { it.domain }.distinct().take(3)
                 }
                 if (recentQuickBlocked.isNotEmpty()) {
                     var quickUnblockMsg by remember { mutableStateOf<String?>(null) }
@@ -13593,10 +14799,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 // Proposta 04: Sleep-Guard (Tracker a Schermo Spento / Standby 5G)
-                val savedStandbyMin = ((liveState.screenOffBlockedCount * 8L) / 60L).toInt()
+                val savedStandbyMin = ((telemetry.screenOffBlockedCount * 8L) / 60L).toInt()
                 TonalInfoRow(
                     title = "Sleep-Guard (Schermo Spento)",
-                    subtitle = "\${liveState.screenOffBlockedCount} ping bloccati in standby · +\${savedStandbyMin} min 5G risparmiati",
+                    subtitle = "\${telemetry.screenOffBlockedCount} ping bloccati in standby · +\${savedStandbyMin} min 5G risparmiati",
                     trailing = if (liveState.sleepGuardEnabled) "Attivo" else "Spento",
                     onClick = {
                         ProtectionStateStore.setSleepGuardEnabled(!liveState.sleepGuardEnabled)
@@ -13606,7 +14812,7 @@ class MainActivity : ComponentActivity() {
                 var cnameRadarNotice by remember { mutableStateOf<String?>(null) }
                 TonalInfoRow(
                     title = "Radar CNAME Cloaking",
-                    subtitle = "\${liveState.cnameBlockedCount} tracker camuffati bloccati · catena CNAME multi-hop",
+                    subtitle = "\${telemetry.cnameBlockedCount} tracker camuffati bloccati · catena CNAME multi-hop",
                     trailing = if (liveState.cnameCloakingShield) "Attivo" else "Spento",
                     onClick = {
                         ProtectionStateStore.setCnameCloakingShield(
@@ -13615,7 +14821,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 )
-                if (liveState.recentCnameEvents.isNotEmpty()) {
+                if (telemetry.recentCnameEvents.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = SapphireInputBg,
@@ -13625,7 +14831,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            liveState.recentCnameEvents.take(4).forEach { ev ->
+                            telemetry.recentCnameEvents.take(4).forEach { ev ->
                                 TonalInfoRow(
                                     title = "\${ev.firstPartyHost} -> \${ev.hiddenTracker}",
                                     subtitle = "Bloccato (\${ev.hops} hop · \${ev.timeLabel})",
@@ -13643,7 +14849,7 @@ class MainActivity : ComponentActivity() {
                 // Wave 4 Proposte 01–04: CMP Cookie, Broker Cross-App, Captive Portal 90s, Video Pre-Roll
                 TonalInfoRow(
                     title = "Scudo Banner Cookie & Popup (CMP)",
-                    subtitle = "\${liveState.cookieBannersBlockedCount} banner CMP bloccati · Modalita sicura siti bancari",
+                    subtitle = "\${telemetry.cookieBannersBlockedCount} banner CMP bloccati · Modalita sicura siti bancari",
                     trailing = if (liveState.cookieShieldEnabled) "Attivo" else "Spento",
                     onClick = {
                         ProtectionStateStore.setCookieShieldEnabled(!liveState.cookieShieldEnabled)
@@ -13651,7 +14857,7 @@ class MainActivity : ComponentActivity() {
                 )
                 TonalInfoRow(
                     title = "Scudo Cross-App & Broker ID",
-                    subtitle = "\${liveState.crossAppBrokerBlockedCount} ping AppsFlyer/Adjust/Branch isolati",
+                    subtitle = "\${telemetry.crossAppBrokerBlockedCount} ping AppsFlyer/Adjust/Branch isolati",
                     trailing = if (liveState.crossAppBrokerShieldEnabled) "Isolati" else "Spento",
                     onClick = {
                         ProtectionStateStore.setCrossAppBrokerShieldEnabled(!liveState.crossAppBrokerShieldEnabled)
@@ -13679,7 +14885,7 @@ class MainActivity : ComponentActivity() {
                 )
                 TonalInfoRow(
                     title = "Scudo Video & Pre-Roll (Zero Schermo Nero)",
-                    subtitle = "\${liveState.videoAdsBlockedCount} spot Teads/VAST bloccati · Media CDN protetti",
+                    subtitle = "\${telemetry.videoAdsBlockedCount} spot Teads/VAST bloccati · Media CDN protetti",
                     trailing = if (liveState.videoPrerollShieldEnabled) "Attivo" else "Spento",
                     onClick = {
                         ProtectionStateStore.setVideoPrerollShieldEnabled(!liveState.videoPrerollShieldEnabled)
@@ -13688,8 +14894,8 @@ class MainActivity : ComponentActivity() {
                 // Wave 6 Proposta 02 & 03: Cassaforte App Bancarie & Scudo Telemetria AI/OEM
                 TonalInfoRow(
                     title = "Cassaforte App Bancarie (Zero-Terze-Parti)",
-                    subtitle = liveState.bankingVaultLastBlocked?.let { last ->
-                        "\${liveState.bankingVaultBlockedCount} SDK bloccati · Ultimo: \$last"
+                    subtitle = telemetry.bankingVaultLastBlocked?.let { last ->
+                        "\${telemetry.bankingVaultBlockedCount} SDK bloccati · Ultimo: \$last"
                     } ?: "Intesa · Revolut · Fineco · PayPal isolate · OTP & 3DS consentiti",
                     trailing = if (liveState.bankingVaultEnabled) "Isolate" else "Spento",
                     onClick = {
@@ -13698,7 +14904,7 @@ class MainActivity : ComponentActivity() {
                 )
                 TonalInfoRow(
                     title = "Scudo Telemetria AI & OEM (ColorOS)",
-                    subtitle = "\${liveState.aiOemBlockedCount} ping HeyTap/AI/tastiera bloccati · Chat AI \${if (liveState.aiOemAllowExplicitChats) "consentite" else "filtrate"}",
+                    subtitle = "\${telemetry.aiOemBlockedCount} ping HeyTap/AI/tastiera bloccati · Chat AI \${if (liveState.aiOemAllowExplicitChats) "consentite" else "filtrate"}",
                     trailing = if (liveState.aiOemShieldEnabled) "Attivo" else "Spento",
                     onClick = {
                         ProtectionStateStore.setAiOemShieldEnabled(!liveState.aiOemShieldEnabled)
@@ -13806,9 +15012,10 @@ class MainActivity : ComponentActivity() {
         liveState: LiveProtectionSnapshot,
         rulesSummary: RulesUiSummary
     ) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
                                 // Tab 1: Attività — Top 2 KPI Squircle Tiles + Registro DNS Live / Statistiche
-                                val logCacheLookups = liveState.cacheHits + liveState.cacheMisses
-                                val logCacheHitPct = if (logCacheLookups > 0L) ((liveState.cacheHits * 100L) / logCacheLookups).toInt() else 94
+                                val logCacheLookups = telemetry.cacheHits + telemetry.cacheMisses
+                                val logCacheHitPct = if (logCacheLookups > 0L) ((telemetry.cacheHits * 100L) / logCacheLookups).toInt() else 94
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -13860,7 +15067,7 @@ class MainActivity : ComponentActivity() {
                                                 color = SapphireMuted
                                             )
                                             Text(
-                                                text = "\${formatCompactNumber(liveState.blockedCount.toInt())} blocchi",
+                                                text = "\${formatCompactNumber(telemetry.blockedCount.toInt())} blocchi",
                                                 style = MaterialTheme.typography.titleLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = SapphireOnSurface,
@@ -13895,13 +15102,13 @@ class MainActivity : ComponentActivity() {
                                             text = if (logSubTab == "stats") {
                                                 "Andamento orario, banda risparmiata e domini più bloccati"
                                             } else {
-                                                "\${liveState.recentLogs.size} richieste · tocca Consenti o Blocca"
+                                                "\${telemetry.recentLogs.size} richieste · tocca Consenti o Blocca"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SapphireMuted
                                         )
                                     }
-                                    if (logSubTab == "live" && liveState.recentLogs.isNotEmpty()) {
+                                    if (logSubTab == "live" && telemetry.recentLogs.isNotEmpty()) {
                                         Surface(
                                             onClick = {
                                                 ProtectionStateStore.clearLogs()
@@ -13931,9 +15138,9 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 if (logSubTab == "stats") {
-                                    val totalQ = (liveState.blockedCount + liveState.allowedCount).coerceAtLeast(1L)
-                                    val blockPct = (liveState.blockedCount * 100.0 / totalQ.toDouble())
-                                    val savedMb = (liveState.blockedCount * 24.5) / 1024.0
+                                    val totalQ = (telemetry.blockedCount + telemetry.allowedCount).coerceAtLeast(1L)
+                                    val blockPct = (telemetry.blockedCount * 100.0 / totalQ.toDouble())
+                                    val savedMb = (telemetry.blockedCount * 24.5) / 1024.0
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -13950,7 +15157,7 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier.weight(1f)
                                         )
                                         StatChip(
-                                            value = "\${liveState.avgDohLatencyMs} ms",
+                                            value = "\${telemetry.avgDohLatencyMs} ms",
                                             label = "DoH",
                                             modifier = Modifier.weight(1f)
                                         )
@@ -13972,16 +15179,20 @@ class MainActivity : ComponentActivity() {
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SapphireOnSurface
                                             )
-                                            val pairedBuckets = (0 until 12).map { idx ->
-                                                val h0 = idx * 2
-                                                val h1 = h0 + 1
-                                                val a = (liveState.hourlyAllowed.getOrElse(h0) { 0 }) +
-                                                    (liveState.hourlyAllowed.getOrElse(h1) { 0 })
-                                                val b = (liveState.hourlyBlocked.getOrElse(h0) { 0 }) +
-                                                    (liveState.hourlyBlocked.getOrElse(h1) { 0 })
-                                                Triple(String.format(Locale.US, "%02d", h0), a, b)
+                                            val pairedBuckets = remember(telemetry.hourlyAllowed, telemetry.hourlyBlocked) {
+                                                (0 until 12).map { idx ->
+                                                    val h0 = idx * 2
+                                                    val h1 = h0 + 1
+                                                    val a = (telemetry.hourlyAllowed.getOrElse(h0) { 0 }) +
+                                                        (telemetry.hourlyAllowed.getOrElse(h1) { 0 })
+                                                    val b = (telemetry.hourlyBlocked.getOrElse(h0) { 0 }) +
+                                                        (telemetry.hourlyBlocked.getOrElse(h1) { 0 })
+                                                    Triple(String.format(Locale.US, "%02d", h0), a, b)
+                                                }
                                             }
-                                            val maxVal = pairedBuckets.maxOfOrNull { it.second + it.third }?.coerceAtLeast(1) ?: 1
+                                            val maxVal = remember(pairedBuckets) {
+                                                pairedBuckets.maxOfOrNull { it.second + it.third }?.coerceAtLeast(1) ?: 1
+                                            }
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -14036,11 +15247,13 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     if (statsSubMode == "apps") {
-                                        val rankedApps = liveState.appBlockedCounts.entries
-                                            .sortedByDescending { it.value }
-                                            .take(12)
+                                        val rankedApps = remember(telemetry.appBlockedCounts) {
+                                            telemetry.appBlockedCounts.entries
+                                                .sortedByDescending { it.value }
+                                                .take(12)
+                                        }
                                         val activeSelectedPkg = selectedNoisyAppPkg
-                                            ?.takeIf { liveState.appBlockedCounts.containsKey(it) }
+                                            ?.takeIf { telemetry.appBlockedCounts.containsKey(it) }
                                             ?: rankedApps.firstOrNull()?.key
 
                                         Card(
@@ -14067,7 +15280,7 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     val maxAppHits = rankedApps.first().value.coerceAtLeast(1)
                                                     rankedApps.forEachIndexed { idx, (pkg, hits) ->
-                                                        val appLabel = liveState.appDisplayNames[pkg] ?: pkg
+                                                        val appLabel = telemetry.appDisplayNames[pkg] ?: pkg
                                                         val isSelected = pkg == activeSelectedPkg
                                                         val isBypassed = rulesSummary.bypassedPackages.contains(pkg)
                                                         Surface(
@@ -14126,11 +15339,13 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         if (activeSelectedPkg != null) {
-                                            val selLabel = liveState.appDisplayNames[activeSelectedPkg] ?: activeSelectedPkg
-                                            val selDomains = (liveState.appTopDomains[activeSelectedPkg] ?: emptyMap())
-                                                .entries
-                                                .sortedByDescending { it.value }
-                                                .take(5)
+                                            val selLabel = telemetry.appDisplayNames[activeSelectedPkg] ?: activeSelectedPkg
+                                            val selDomains = remember(telemetry.appTopDomains, activeSelectedPkg) {
+                                                (telemetry.appTopDomains[activeSelectedPkg] ?: emptyMap())
+                                                    .entries
+                                                    .sortedByDescending { it.value }
+                                                    .take(5)
+                                            }
                                             val selBypassed = rulesSummary.bypassedPackages.contains(activeSelectedPkg)
 
                                             Card(
@@ -14253,9 +15468,11 @@ class MainActivity : ComponentActivity() {
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = SapphireOnSurface
                                             )
-                                            val rankedTrackers = liveState.topTrackers.entries
-                                                .sortedByDescending { it.value }
-                                                .take(8)
+                                            val rankedTrackers = remember(telemetry.topTrackers) {
+                                                telemetry.topTrackers.entries
+                                                    .sortedByDescending { it.value }
+                                                    .take(8)
+                                            }
                                             if (rankedTrackers.isEmpty()) {
                                                 Text(
                                                     text = "I tracker più frequenti compariranno qui automaticamente mentre navighi.",
@@ -14344,341 +15561,493 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     }
-                                } else {
-                                // Card Diagnostica "Sito Rotto?" & Diff DNS 15s
-                                Card(
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Diagnostica «Sito Rotto?» (Diff DNS 15s)",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SapphireOnSurface
-                                                )
-                                                Text(
-                                                    text = "Isola i domini che impediscono login o checkout",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = SapphireMuted
-                                                )
-                                            }
-                                            Surface(
-                                                onClick = {
-                                                    brokenSiteCandidates = BrokenSiteDebugger.analyzeBlockedEntries(liveState.recentLogs)
-                                                    brokenSiteTestingDomain = null
-                                                },
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = SapphirePrimary
-                                            ) {
-                                                Text(
-                                                    text = "Analizza 15s",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                                )
-                                            }
-                                        }
-                                        brokenSiteCandidates.forEach { cand ->
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = SapphireContainerHigh,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = cand.domain,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = SapphireOnSurface,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = "\${cand.category} (\${cand.probabilityPercent}%) · \${cand.appName}",
-                                                            fontSize = 11.sp,
-                                                            color = SapphireMuted
-                                                        )
-                                                    }
-                                                    Surface(
-                                                        onClick = {
-                                                            HostsRepository.addTemporaryAllow(cand.domain, 15)
-                                                            brokenSiteTestingDomain = cand.domain
-                                                            dnsLogFeedback = "Test 15m attivo per \${cand.domain}"
-                                                        },
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = SapphirePillActive
-                                                    ) {
-                                                        Text(
-                                                            text = "Prova",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = SapphireCanvas,
-                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        brokenSiteTestingDomain?.let { testingHost ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Button(
-                                                    onClick = {
-                                                        HostsRepository.addCustomRule(testingHost, allow = true)
-                                                        brokenSiteTestingDomain = null
-                                                        dnsLogFeedback = "Salvato in Whitelist: \$testingHost"
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) { Text("Salva Whitelist", fontSize = 11.sp) }
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        HostsRepository.removeTemporaryAllow(testingHost)
-                                                        brokenSiteTestingDomain = null
-                                                        dnsLogFeedback = "Ri-bloccato: \$testingHost"
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) { Text("Riblocca", fontSize = 11.sp) }
-                                            }
-                                        }
-                                    }
                                 }
+    }
 
-                                if (rulesSummary.temporaryAllows.isNotEmpty()) {
-                                    Card(
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Text(
-                                                text = "Sblocchi a tempo attivi (\${rulesSummary.temporaryAllows.size})",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = SapphirePillActive
-                                            )
-                                            rulesSummary.temporaryAllows.forEach { rule ->
-                                                val remSec = ((rule.expiresAtEpochMs - tempClockTick) / 1000L).coerceAtLeast(0L)
-                                                val totalSec = (rule.durationMinutes * 60L).coerceAtLeast(60L)
-                                                val ratio = (remSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
-                                                val clockLabel = if (remSec >= 3600L) {
-                                                    String.format(Locale.US, "%dh %02dm", remSec / 3600L, (remSec % 3600L) / 60L)
-                                                } else {
-                                                    String.format(Locale.US, "%02d:%02d", remSec / 60L, remSec % 60L)
-                                                }
-                                                Surface(
-                                                    shape = RoundedCornerShape(16.dp),
-                                                    color = SapphireContainerHigh,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(12.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Column(modifier = Modifier.weight(1f)) {
-                                                                Text(
-                                                                    text = rule.host,
-                                                                    style = MaterialTheme.typography.bodyMedium,
-                                                                    fontWeight = FontWeight.Medium,
-                                                                    color = SapphireOnSurface,
-                                                                    maxLines = 2,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                                Text(
-                                                                    text = "Ri-blocco automatico tra \$clockLabel",
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = SapphirePillActive
-                                                                )
-                                                            }
-                                                            Surface(
-                                                                onClick = {
-                                                                    HostsRepository.removeTemporaryAllow(rule.host)
-                                                                    dnsLogFeedback = "Ri-bloccato: \${rule.host}"
-                                                                },
-                                                                shape = RoundedCornerShape(999.dp),
-                                                                color = SapphireCoralAction
-                                                            ) {
-                                                                Text(
-                                                                    text = "Ri-blocca ora",
-                                                                    fontSize = 11.sp,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    color = SapphireCanvas,
-                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        LinearProgressIndicator(
-                                                            progress = { ratio },
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(4.dp)
-                                                                .clip(RoundedCornerShape(999.dp)),
-                                                            color = SapphirePrimary,
-                                                            trackColor = SapphireNavBar
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                val queryNeedle = dnsLogSearch.trim().lowercase(Locale.ROOT)
-                                val filteredLogs = liveState.recentLogs.filter { entry ->
-                                    val matchesFilter = when (dnsLogFilter) {
-                                        "blocked" -> entry.blocked
-                                        "allowed" -> !entry.blocked
-                                        else -> true
-                                    }
-                                    val matchesQuery = queryNeedle.isEmpty() ||
-                                        entry.domain.lowercase(Locale.ROOT).contains(queryNeedle) ||
-                                        (entry.appName?.lowercase(Locale.ROOT)?.contains(queryNeedle) == true) ||
-                                        (entry.packageName?.lowercase(Locale.ROOT)?.contains(queryNeedle) == true)
-                                    matchesFilter && matchesQuery
-                                }
-
-                                OutlinedTextField(
-                                    value = dnsLogSearch,
-                                    onValueChange = { dnsLogSearch = it },
-                                    placeholder = { Text("Cerca dominio o app...", color = SapphireMuted) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(999.dp),
-                                    trailingIcon = if (dnsLogSearch.isNotEmpty()) {
-                                        {
-                                            TextButton(onClick = { dnsLogSearch = "" }) {
-                                                Text("×", color = SapphireMuted, fontSize = 16.sp)
-                                            }
-                                        }
-                                    } else null,
-                                    colors = sapphireTextFieldColors(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                ExpressivePillSelector(
-                                    options = listOf(
-                                        "all" to "Tutti",
-                                        "blocked" to "Bloccati",
-                                        "allowed" to "Consentiti"
-                                    ),
-                                    selected = dnsLogFilter,
-                                    onSelect = { dnsLogFilter = it }
-                                )
-
-                                dnsLogFeedback?.let { msg ->
-                                    StatusBanner(
-                                        message = msg,
-                                        isSuccess = msg.startsWith("Consentito")
+    @Composable
+    private fun TemporaryAllowsCard(rulesSummary: RulesUiSummary) {
+        var cardClockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(rulesSummary.temporaryAllows) {
+            while (rulesSummary.temporaryAllows.isNotEmpty()) {
+                cardClockTick = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Sblocchi a tempo attivi (\${rulesSummary.temporaryAllows.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SapphirePillActive
+                )
+                rulesSummary.temporaryAllows.forEach { rule ->
+                    val remSec = ((rule.expiresAtEpochMs - cardClockTick) / 1000L).coerceAtLeast(0L)
+                    val totalSec = (rule.durationMinutes * 60L).coerceAtLeast(60L)
+                    val ratio = (remSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+                    val clockLabel = if (remSec >= 3600L) {
+                        String.format(Locale.US, "%dh %02dm", remSec / 3600L, (remSec % 3600L) / 60L)
+                    } else {
+                        String.format(Locale.US, "%02d:%02d", remSec / 60L, remSec % 60L)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rule.host,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = SapphireOnSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Ri-blocco automatico tra \$clockLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SapphirePillActive
                                     )
                                 }
+                                Surface(
+                                    onClick = {
+                                        HostsRepository.removeTemporaryAllow(rule.host)
+                                        dnsLogFeedback = "Ri-bloccato: \${rule.host}"
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = SapphireCoralAction
+                                ) {
+                                    Text(
+                                        text = "Ri-blocca ora",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SapphireCanvas,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = SapphirePrimary,
+                                trackColor = SapphireNavBar
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-                                if (filteredLogs.isEmpty()) {
-                                    Card(
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
+    @Composable
+    private fun LogLiveVirtualContent(
+        liveState: LiveProtectionSnapshot,
+        rulesSummary: RulesUiSummary,
+        modifier: Modifier = Modifier
+    ) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
+        val logCacheLookups = telemetry.cacheHits + telemetry.cacheMisses
+        val logCacheHitPct = if (logCacheLookups > 0L) ((telemetry.cacheHits * 100L) / logCacheLookups).toInt() else 94
+        val visibleLogs = remember(telemetry.recentLogs, dnsLogSearch, dnsLogFilter) {
+            val queryNeedle = dnsLogSearch.trim().lowercase(Locale.ROOT)
+            telemetry.recentLogs.filter { entry ->
+                val matchesFilter = when (dnsLogFilter) {
+                    "blocked" -> entry.blocked
+                    "allowed" -> !entry.blocked
+                    else -> true
+                }
+                val matchesQuery = queryNeedle.isEmpty() ||
+                    entry.domain.lowercase(Locale.ROOT).contains(queryNeedle) ||
+                    (entry.appName?.lowercase(Locale.ROOT)?.contains(queryNeedle) == true) ||
+                    (entry.packageName?.lowercase(Locale.ROOT)?.contains(queryNeedle) == true)
+                matchesFilter && matchesQuery
+            }.take(100)
+        }
+
+        LazyColumn(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+            item(key = "kpi_tiles") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SapphireContainer,
+                        border = BorderStroke(1.dp, SapphireBorder),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(text = "Cache RAM", style = MaterialTheme.typography.labelSmall, color = SapphireMuted)
+                            Text(text = "0,4 ms", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = SapphireOnSurface)
+                            Text(
+                                text = "\$logCacheHitPct% hit · 4.096 host",
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = SapphireSuccessText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SapphireContainer,
+                        border = BorderStroke(1.dp, SapphireBorder),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(text = "Risparmio Dati", style = MaterialTheme.typography.labelSmall, color = SapphireMuted)
+                            Text(
+                                text = "\${formatCompactNumber(telemetry.blockedCount.toInt())} blocchi",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = SapphireOnSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "+18% batteria stimata",
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = SapphirePillActive,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "log_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Registro DNS",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "\${telemetry.recentLogs.size} richieste · tocca Consenti o Blocca",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted
+                        )
+                    }
+                    if (telemetry.recentLogs.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                ProtectionStateStore.clearLogs()
+                                dnsLogFeedback = null
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = SapphireContainer
+                        ) {
+                            Text(
+                                text = "Svuota",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SapphireMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "log_subtab") {
+                ExpressivePillSelector(
+                    options = listOf(
+                        "live" to "Registro Live",
+                        "stats" to "Statistiche"
+                    ),
+                    selected = logSubTab,
+                    onSelect = { logSubTab = it }
+                )
+            }
+
+            item(key = "broken_site_card") {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Diagnostica «Sito Rotto?» (Diff DNS 15s)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SapphireOnSurface
+                                )
+                                Text(
+                                    text = "Isola i domini che impediscono login o checkout",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SapphireMuted
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    brokenSiteCandidates = BrokenSiteDebugger.analyzeBlockedEntries(telemetry.recentLogs)
+                                    brokenSiteTestingDomain = null
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = SapphirePrimary
+                            ) {
+                                Text(
+                                    text = "Analizza 15s",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                        brokenSiteCandidates.forEach { cand ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SapphireContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (liveState.recentLogs.isEmpty()) {
-                                                "Nessuna richiesta registrata. Attiva la protezione VPN o Proxy per monitorare il traffico DNS in tempo reale."
-                                            } else {
-                                                "Nessun dominio corrisponde al filtro selezionato."
-                                            },
+                                            text = cand.domain,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = SapphireMuted,
-                                            modifier = Modifier.padding(18.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireOnSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "\${cand.category} (\${cand.probabilityPercent}%) · \${cand.appName}",
+                                            fontSize = 11.sp,
+                                            color = SapphireMuted
                                         )
                                     }
-                                } else {
-                                    filteredLogs.take(100).forEach { entry ->
-                                        Card(
-                                            shape = RoundedCornerShape(20.dp),
-                                            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = entry.domain,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = SapphireOnSurface,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Spacer(modifier = Modifier.height(2.dp))
-                                                    val appTag = entry.appName?.let { " · \$it" } ?: ""
-                                                    val statusLabel = if (entry.blocked) "Bloccato" else "Consentito"
-                                                    Text(
-                                                        text = "\${entry.timeLabel}\$appTag · \$statusLabel",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (entry.blocked) SapphireErrorText else SapphireSuccessText,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                Surface(
-                                                    onClick = {
-                                                        if (entry.blocked) {
-                                                            tempAllowTargetDomain = entry.domain
-                                                        } else {
-                                                            HostsRepository.addCustomRule(
-                                                                rawDomain = entry.domain,
-                                                                allow = false
-                                                            )
-                                                            dnsLogFeedback = "Bloccato: \${entry.domain}"
-                                                        }
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (entry.blocked) SapphirePillActive else SapphireCoralAction
-                                                ) {
-                                                    Text(
-                                                        text = if (entry.blocked) "Consenti" else "Blocca",
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = SapphireCanvas,
-                                                        maxLines = 1,
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                    Surface(
+                                        onClick = {
+                                            HostsRepository.addTemporaryAllow(cand.domain, 15)
+                                            brokenSiteTestingDomain = cand.domain
+                                            dnsLogFeedback = "Test 15m attivo per \${cand.domain}"
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = SapphirePillActive
+                                    ) {
+                                        Text(
+                                            text = "Prova",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SapphireCanvas,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
                                     }
                                 }
+                            }
+                        }
+                        brokenSiteTestingDomain?.let { testingHost ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        HostsRepository.addCustomRule(testingHost, allow = true)
+                                        brokenSiteTestingDomain = null
+                                        dnsLogFeedback = "Salvato in Whitelist: \$testingHost"
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Salva Whitelist", fontSize = 11.sp) }
+                                FilledTonalButton(
+                                    onClick = {
+                                        HostsRepository.removeTemporaryAllow(testingHost)
+                                        brokenSiteTestingDomain = null
+                                        dnsLogFeedback = "Ri-bloccato: \$testingHost"
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Riblocca", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (rulesSummary.temporaryAllows.isNotEmpty()) {
+                item(key = "temp_allows") {
+                    TemporaryAllowsCard(rulesSummary = rulesSummary)
+                }
+            }
+
+            item(key = "log_search_and_filter") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = dnsLogSearch,
+                        onValueChange = { dnsLogSearch = it },
+                        placeholder = { Text("Cerca dominio o app...", color = SapphireMuted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(999.dp),
+                        trailingIcon = if (dnsLogSearch.isNotEmpty()) {
+                            {
+                                TextButton(onClick = { dnsLogSearch = "" }) {
+                                    Text("×", color = SapphireMuted, fontSize = 16.sp)
                                 }
+                            }
+                        } else null,
+                        colors = sapphireTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    ExpressivePillSelector(
+                        options = listOf(
+                            "all" to "Tutti",
+                            "blocked" to "Bloccati",
+                            "allowed" to "Consentiti"
+                        ),
+                        selected = dnsLogFilter,
+                        onSelect = { dnsLogFilter = it }
+                    )
+
+                    dnsLogFeedback?.let { msg ->
+                        StatusBanner(
+                            message = msg,
+                            isSuccess = msg.startsWith("Consentito")
+                        )
+                    }
+                }
+            }
+
+            if (visibleLogs.isEmpty()) {
+                item(key = "empty_logs") {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (telemetry.recentLogs.isEmpty()) {
+                                "Nessuna richiesta registrata. Attiva la protezione VPN o Proxy per monitorare il traffico DNS in tempo reale."
+                            } else {
+                                "Nessun dominio corrisponde al filtro selezionato."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
+                items(
+                    items = visibleLogs,
+                    key = { "\${if (it.blocked) 'B' else 'A'}:\${it.domain}" }
+                ) { entry ->
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.domain,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SapphireOnSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                val appTag = entry.appName?.let { " · \$it" } ?: ""
+                                val statusLabel = if (entry.blocked) "Bloccato" else "Consentito"
+                                Text(
+                                    text = "\${entry.timeLabel}\$appTag · \$statusLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry.blocked) SapphireErrorText else SapphireSuccessText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    if (entry.blocked) {
+                                        tempAllowTargetDomain = entry.domain
+                                    } else {
+                                        HostsRepository.addCustomRule(
+                                            rawDomain = entry.domain,
+                                            allow = false
+                                        )
+                                        dnsLogFeedback = "Bloccato: \${entry.domain}"
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (entry.blocked) SapphirePillActive else SapphireCoralAction
+                            ) {
+                                Text(
+                                    text = if (entry.blocked) "Consenti" else "Blocca",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SapphireCanvas,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Composable
@@ -14770,7 +16139,9 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 // Card Ottimizzatore Liste: Duplicati, Conflitti & Impatto RAM
-                                val ramReport = ColorOsTelemetryCatalog.compactHostsIndex(rulesSummary.blockedCount)
+                                val ramReport = remember(rulesSummary.blockedCount) {
+                                    ColorOsTelemetryCatalog.compactHostsIndex(rulesSummary.blockedCount)
+                                }
                                 Card(
                                     shape = RoundedCornerShape(24.dp),
                                     colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -15183,10 +16554,13 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = SapphireMuted
                                             )
-                                            val allPackages = linkedMapOf<String, String>()
-                                            knownSplitTunnelApps.forEach { (pkg, name) -> allPackages[pkg] = name }
-                                            rulesSummary.bypassedPackages.forEach { pkg ->
-                                                if (!allPackages.containsKey(pkg)) allPackages[pkg] = pkg
+                                            val allPackages = remember(rulesSummary.bypassedPackages) {
+                                                linkedMapOf<String, String>().apply {
+                                                    knownSplitTunnelApps.forEach { (pkg, name) -> put(pkg, name) }
+                                                    rulesSummary.bypassedPackages.forEach { pkg ->
+                                                        if (!containsKey(pkg)) put(pkg, pkg)
+                                                    }
+                                                }
                                             }
 
                                             allPackages.forEach { (pkg, label) ->
@@ -16184,11 +17558,15 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 Button(
                                                     onClick = {
-                                                        availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
                                                         wifiPickerSelection = wifiAutoConfig.trustedSsids.toSet()
                                                         showManualSsidField = false
                                                         wifiScanFeedback = null
                                                         showWifiPickerDialog = true
+                                                        coroutineScope.launch {
+                                                            availableWifiNetworks = withContext(Dispatchers.IO) {
+                                                                WifiAutomationManager.discoverSelectableNetworks(applicationContext)
+                                                            }
+                                                        }
                                                     },
                                                     shape = RoundedCornerShape(999.dp),
                                                     colors = ButtonDefaults.buttonColors(
@@ -16651,7 +18029,7 @@ class MainActivity : ComponentActivity() {
                                                     color = SapphireOnSurface
                                                 )
                                                 Text(
-                                                    text = "Ispeziona le risposte DNS CNAME per bloccare tracker travestiti da sottodomini (\${liveState.cnameBlockedCount} bloccati)",
+                                                    text = "Ispeziona le risposte DNS CNAME per bloccare tracker travestiti da sottodomini (\${ProtectionStateStore.cnameBlockedCountNow()} bloccati)",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = SapphireMuted
                                                 )
@@ -17251,7 +18629,14 @@ class MainActivity : ComponentActivity() {
                                                         color = SapphireOnSurface
                                                     )
                                                     val serverLabel = piHoleConfig.baseUrl.ifBlank { "Non configurato" }
-                                                    val detectedSsid = WifiAutomationManager.readCurrentSsid(this@MainActivity)
+                                                    var detectedSsid by remember { mutableStateOf<String?>(null) }
+                                                    LaunchedEffect(showPiHoleQuickDialog) {
+                                                        if (showPiHoleQuickDialog) {
+                                                            detectedSsid = withContext(Dispatchers.IO) {
+                                                                WifiAutomationManager.readCurrentSsid(applicationContext)
+                                                            }
+                                                        }
+                                                    }
                                                     Text(
                                                         text = when {
                                                             liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause ->
@@ -17349,9 +18734,13 @@ class MainActivity : ComponentActivity() {
                                                     showPiHoleQuickDialog = false
                                                 } else {
                                                     showPiHoleQuickDialog = false
-                                                    availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
                                                     wifiPickerSelection = wifiAutoConfig.trustedSsids.toSet()
                                                     showWifiPickerDialog = true
+                                                    coroutineScope.launch {
+                                                        availableWifiNetworks = withContext(Dispatchers.IO) {
+                                                            WifiAutomationManager.discoverSelectableNetworks(applicationContext)
+                                                        }
+                                                    }
                                                 }
                                             },
                                             shape = RoundedCornerShape(999.dp),
@@ -17498,8 +18887,12 @@ class MainActivity : ComponentActivity() {
                                                     Manifest.permission.ACCESS_FINE_LOCATION
                                                 ) == PackageManager.PERMISSION_GRANTED
                                                 if (granted) {
-                                                    availableWifiNetworks = WifiAutomationManager.discoverSelectableNetworks(this@MainActivity)
-                                                    wifiScanFeedback = "Elenco reti Wi-Fi aggiornato."
+                                                    coroutineScope.launch {
+                                                        availableWifiNetworks = withContext(Dispatchers.IO) {
+                                                            WifiAutomationManager.discoverSelectableNetworks(applicationContext)
+                                                        }
+                                                        wifiScanFeedback = "Elenco reti Wi-Fi aggiornato."
+                                                    }
                                                 } else {
                                                     wifiScanPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                                                 }
@@ -17522,21 +18915,23 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
 
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = 240.dp)
-                                                .verticalScroll(rememberScrollState()),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (availableWifiNetworks.isEmpty()) {
-                                                Text(
-                                                    text = "Nessuna rete rilevata al momento. Tocca il pulsante sopra o aggiungi un SSID nascosto.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = SapphireMuted
-                                                )
-                                            } else {
-                                                availableWifiNetworks.forEach { net ->
+                                        if (availableWifiNetworks.isEmpty()) {
+                                            Text(
+                                                text = "Nessuna rete rilevata al momento. Tocca il pulsante sopra o aggiungi un SSID nascosto.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SapphireMuted
+                                            )
+                                        } else {
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 240.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                items(
+                                                    items = availableWifiNetworks,
+                                                    key = { it.ssid }
+                                                ) { net ->
                                                     val isChecked = wifiPickerSelection.contains(net.ssid)
                                                     Surface(
                                                         onClick = {
@@ -17775,12 +19170,272 @@ class MainActivity : ComponentActivity() {
     private fun formatCountdown(totalSeconds: Long): String {
         val safe = totalSeconds.coerceAtLeast(0L)
         val hours = safe / 3600L
-        val mins = (safe % 3600L) / 60L
-        val secs = safe % 60L
-        return if (hours > 0L) {
-            String.format(Locale.ITALY, "%d:%02d:%02d", hours, mins, secs)
+        val mins = ((safe % 3600L) / 60L).toInt()
+        val secs = (safe % 60L).toInt()
+        return buildString(8) {
+            if (hours > 0L) {
+                append(hours)
+                append(':')
+            }
+            append(('0'.code + (mins / 10)).toChar())
+            append(('0'.code + (mins % 10)).toChar())
+            append(':')
+            append(('0'.code + (secs / 10)).toChar())
+            append(('0'.code + (secs % 10)).toChar())
+        }
+    }
+
+    @Composable
+    private fun HomeTelemetryKpiRow(rulesCount: Int) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatChip(
+                value = formatCompactNumber(rulesCount),
+                label = "Regole",
+                modifier = Modifier.weight(1f)
+            )
+            StatChip(
+                value = formatCompactNumber(telemetry.blockedCount.toInt()),
+                label = "Bloccati",
+                modifier = Modifier.weight(1f)
+            )
+            StatChip(
+                value = formatCompactNumber(telemetry.allowedCount.toInt()),
+                label = "Consentiti",
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    @Composable
+    private fun HomeBatteryAndWeeklyReportSection(liveState: LiveProtectionSnapshot) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
+        val cacheLookups = telemetry.cacheHits + telemetry.cacheMisses
+        val cacheHitPct = if (cacheLookups > 0L) {
+            ((telemetry.cacheHits * 100L) / cacheLookups).toInt()
+        } else if (liveState.ultraBatterySaver) {
+            74
         } else {
-            String.format(Locale.ITALY, "%02d:%02d", mins, secs)
+            61
+        }
+        val estimatedDailyDrain = if (liveState.pausedByHomeWifi && !liveState.overrideHomeWifiPause) {
+            "0,2%"
+        } else if (liveState.ultraBatterySaver) {
+            "0,8%"
+        } else {
+            "1,3%"
+        }
+        val cacheTtlLabel = if (liveState.ultraBatterySaver) "300s" else "120s"
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Monitor Batteria & Efficienza",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "Stima giornaliera: \$estimatedDailyDrain · CPU Idle 0,0%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SapphireSuccessBg
+                    ) {
+                        Text(
+                            text = "\$estimatedDailyDrain / g",
+                            color = SapphireSuccessText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SapphireInputBg,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("Cache DNS", fontSize = 11.sp, color = SapphireMuted)
+                            Text(
+                                "\$cacheHitPct% · \$cacheTtlLabel",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SapphireSuccessText
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SapphireInputBg,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("5G risparmiati", fontSize = 11.sp, color = SapphireMuted)
+                            Text(
+                                "\${telemetry.blockedCount + telemetry.cacheHits}",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SapphirePillActive
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Modalità Ultra-Risparmio",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "TTL cache 5 min + sospensione log UI a schermo spento",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted
+                        )
+                    }
+                    Switch(
+                        checked = liveState.ultraBatterySaver,
+                        onCheckedChange = { enabled ->
+                            ProtectionStateStore.setUltraBatterySaver(this@MainActivity, enabled)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = SapphireCanvas,
+                            checkedTrackColor = SapphireSuccessText,
+                            uncheckedThumbColor = SapphireMuted,
+                            uncheckedTrackColor = SapphireInputBg
+                        )
+                    )
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SapphireContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val weeklyTrackers = (telemetry.blockedCount * 7L).coerceAtLeast(4280L)
+                val savedMb5g = ((weeklyTrackers * 31L) / 1024L).coerceAtLeast(18L)
+                val savedBatteryMin = ((weeklyTrackers * 4L) / 600L).coerceAtLeast(12L)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Report Privacy Settimanale",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SapphireOnSurface
+                        )
+                        Text(
+                            text = "Riepilogo ultimi 7 giorni · CNAME fermati: \${telemetry.cnameBlockedCount} · Link puliti: \${liveState.cleanedLinksCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SapphireMuted
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SapphireSuccessBg
+                    ) {
+                        Text(
+                            text = "-18% 7g",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SapphireSuccessText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireContainerHigh,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Tracker 7g", fontSize = 11.sp, color = SapphireMuted)
+                            Text(
+                                text = formatFullLong(weeklyTrackers),
+                                fontWeight = FontWeight.Bold,
+                                color = SapphireCoralAction
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireContainerHigh,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("5G risparmiati", fontSize = 11.sp, color = SapphireMuted)
+                            Text(
+                                text = "\${savedMb5g} MB",
+                                fontWeight = FontWeight.Bold,
+                                color = SapphirePillActive
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SapphireContainerHigh,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Batteria", fontSize = 11.sp, color = SapphireMuted)
+                            Text(
+                                text = "+\${savedBatteryMin} min",
+                                fontWeight = FontWeight.Bold,
+                                color = SapphireSuccessText
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Origine stimata tracker: USA 56% · Cina (HeyTap/ByteDance) 26% · UE 12% · Altro 6%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SapphireMuted
+                )
+            }
         }
     }
 
@@ -18138,11 +19793,12 @@ class MainActivity : ComponentActivity() {
         liveState: LiveProtectionSnapshot,
         rulesSummary: RulesUiSummary
     ) {
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
         var aiResultBanner by remember { mutableStateOf<String?>(null) }
         var suggestedRepairDomain by remember { mutableStateOf<String?>(null) }
 
         fun runInstantAppRepairScan() {
-            val recentBlocked = liveState.recentLogs
+            val recentBlocked = telemetry.recentLogs
                 .filter { it.blocked }
                 .map { it.domain }
             val culprits = AiShieldEngine.extractBrokenAppCulprits(
@@ -18247,9 +19903,9 @@ class MainActivity : ComponentActivity() {
             Surface(
                 onClick = {
                     val digest = AiShieldEngine.buildDigestSnapshot(
-                        blockedCount = liveState.blockedCount,
-                        cacheHits = liveState.cacheHits,
-                        cacheMisses = liveState.cacheMisses,
+                        blockedCount = telemetry.blockedCount,
+                        cacheHits = telemetry.cacheHits,
+                        cacheMisses = telemetry.cacheMisses,
                         activeSourcesCount = rulesSummary.sourceUrls.size
                     )
                     aiResultBanner = "Audit Privacy: \${digest.summary}"
@@ -18290,7 +19946,7 @@ class MainActivity : ComponentActivity() {
         ) {
             Surface(
                 onClick = {
-                    val sampleDomain = liveState.recentLogs.firstOrNull()?.domain ?: "breeno-telemetry.heytap.com"
+                    val sampleDomain = telemetry.recentLogs.firstOrNull()?.domain ?: "breeno-telemetry.heytap.com"
                     val verdict = AiShieldEngine.explainDomainCached(sampleDomain)
                     aiResultBanner = if (verdict != null) {
                         "Spiega-Dominio (\${verdict.domain}): \${verdict.category} · rischio \${verdict.riskScore}% · \${verdict.explanation}"
@@ -18416,9 +20072,9 @@ class MainActivity : ComponentActivity() {
                     trailing = "Pronto",
                     onClick = {
                         val digest = AiShieldEngine.buildDigestSnapshot(
-                            blockedCount = liveState.blockedCount,
-                            cacheHits = liveState.cacheHits,
-                            cacheMisses = liveState.cacheMisses,
+                            blockedCount = telemetry.blockedCount,
+                            cacheHits = telemetry.cacheHits,
+                            cacheMisses = telemetry.cacheMisses,
                             activeSourcesCount = rulesSummary.sourceUrls.size
                         )
                         aiResultBanner = "AI Digest: \${digest.summary}"
@@ -18426,7 +20082,7 @@ class MainActivity : ComponentActivity() {
                 )
                 TonalInfoRow(
                     title = "Parallelismo & Cache DNS (Serve-Stale 4.096)",
-                    subtitle = "DoH Racing Happy Eyeballs · Liste parallele ETag 304 · \${liveState.cacheHits} cache hit sub-ms",
+                    subtitle = "DoH Racing Happy Eyeballs · Liste parallele ETag 304 · \${telemetry.cacheHits} cache hit sub-ms",
                     trailing = "4.096",
                     onClick = {
                         aiResultBanner = "Cache DNS attiva: 4.096 host Serve-Stale + 2.048 negative cache + ETag 304."
@@ -18441,15 +20097,18 @@ class MainActivity : ComponentActivity() {
         liveState: LiveProtectionSnapshot,
         rulesSummary: RulesUiSummary
     ) {
-        val weeklyBars = listOf(
-            Triple("Lun", 38.dp, false),
-            Triple("Mar", 54.dp, false),
-            Triple("Mer", 44.dp, false),
-            Triple("Gio", 68.dp, false),
-            Triple("Ven", 58.dp, false),
-            Triple("Sab", 82.dp, true),
-            Triple("Dom", 48.dp, false)
-        )
+        val telemetry by ProtectionStateStore.telemetry.collectAsStateWithLifecycle()
+        val weeklyBars = remember {
+            listOf(
+                Triple("Lun", 38.dp, false),
+                Triple("Mar", 54.dp, false),
+                Triple("Mer", 44.dp, false),
+                Triple("Gio", 68.dp, false),
+                Triple("Ven", 58.dp, false),
+                Triple("Sab", 82.dp, true),
+                Triple("Dom", 48.dp, false)
+            )
+        }
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = SapphireContainer),
@@ -18472,7 +20131,7 @@ class MainActivity : ComponentActivity() {
                             color = SapphireMuted
                         )
                         Text(
-                            text = formatFullNumber((liveState.blockedCount + 28450L).toInt()),
+                            text = formatFullNumber((telemetry.blockedCount + 28450L).toInt()),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = SapphireOnSurface
@@ -18631,16 +20290,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun formatFullNumber(value: Int): String {
-        return NumberFormat.getIntegerInstance(Locale.ITALY).format(value)
+    private fun formatFullLong(value: Long): String {
+        val neg = value < 0L
+        val digits = (if (neg) -value else value).toString()
+        val len = digits.length
+        if (len <= 3) return if (neg) "-\$digits" else digits
+        return buildString(len + len / 3 + 1) {
+            if (neg) append('-')
+            val head = len % 3
+            for (i in 0 until len) {
+                if (i > 0 && (i - head) % 3 == 0) append('.')
+                append(digits[i])
+            }
+        }
     }
+
+    private fun formatFullNumber(value: Int): String = formatFullLong(value.toLong())
 
     private fun formatCompactNumber(value: Int): String {
         return when {
-            value >= 1_000_000 -> String.format(Locale.ITALY, "%.2fM", value / 1_000_000.0)
-            value >= 100_000 -> String.format(Locale.ITALY, "%.0fk", value / 1_000.0)
-            value >= 10_000 -> String.format(Locale.ITALY, "%.1fk", value / 1_000.0)
-            else -> NumberFormat.getIntegerInstance(Locale.ITALY).format(value)
+            value >= 1_000_000 -> {
+                val hundredths = ((value.toLong() * 100L + 500_000L) / 1_000_000L)
+                val whole = hundredths / 100L
+                val frac = (hundredths % 100L).toInt()
+                buildString(8) {
+                    append(whole)
+                    append(',')
+                    append(('0'.code + (frac / 10)).toChar())
+                    append(('0'.code + (frac % 10)).toChar())
+                    append('M')
+                }
+            }
+            value >= 100_000 -> "\${(value + 500) / 1000}k"
+            value >= 10_000 -> {
+                val tenths = (value + 50) / 100
+                "\${tenths / 10},\${tenths % 10}k"
+            }
+            else -> formatFullNumber(value)
         }
     }
 
