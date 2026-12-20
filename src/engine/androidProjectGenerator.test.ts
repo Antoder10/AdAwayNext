@@ -1908,6 +1908,73 @@ test('Android 16 Wave 8 final polish & micro-optimizations (True Zero-IPC Standb
   );
 });
 
+test('Pi-hole whitelist (exact, wildcard, regex, v6/v5/Teleporter) & Home Wi-Fi bypass reliability', () => {
+  const files = generateAndroidProject(DEFAULT_CONFIG);
+  const byEnd = (suffix: string) => {
+    const f = files.find((item) => item.path.endsWith(suffix));
+    assert.ok(f, `Expected generated file ending with ${suffix}`);
+    return f.content;
+  };
+
+  const vpnKt = byEnd('AdAwayVpnService.kt');
+  const dnsKt = byEnd('DnsPacketEngine.kt');
+  const wifiKt = byEnd('WifiAutomationManager.kt');
+  const ruleKt = byEnd('HostsRuleEngine.kt');
+  const importKt = byEnd('HostsImportManager.kt');
+  const repoKt = byEnd('HostsRepository.kt');
+  const piHoleKt = byEnd('PiHoleSyncManager.kt');
+  const piHoleTestKt = byEnd('PiHoleSyncManagerTest.kt');
+
+  // 1. Home Wi-Fi detection supports UDP/53 Pi-hole DNS verification (HTTPS self-signed/redirect resilient),
+  //    2-failure hysteresis before caching non-home, and ColorOS 2.5s warmup retry
+  assert.ok(
+    wifiKt.includes('private fun verifyPiHoleDnsProbe(') &&
+      wifiKt.includes('lastFailedProbeHandle') &&
+      wifiKt.includes('if (fails >= 2)') &&
+      vpnKt.includes('private fun scheduleHomeWifiWarmupRetry(') &&
+      vpnKt.includes('homeWifiRetryJob?.cancel()'),
+    'Home Wi-Fi automation must verify Pi-hole via UDP/53 DNS fallback, apply 2-failure non-home hysteresis, and retry once after ColorOS Wi-Fi warmup',
+  );
+
+  // 2. DnsPacketEngine auto-evicts negativeBlockCache whenever HostsRuleEngine instance updates
+  //    and refreshes stale Wi-Fi DNS handles before returning null on Home Wi-Fi
+  assert.ok(
+    dnsKt.includes('if (ruleIdentity != lastRuleIdentity)') &&
+      dnsKt.includes('negativeBlockCache.clear()') &&
+      dnsKt.includes('cachedWifiDnsAtMs = 0L') &&
+      dnsKt.includes('isPrivateLanHost(host)'),
+    'DnsPacketEngine must clear negativeBlockCache on rule engine swap and refresh stale LAN DNS handles in forwardViaHomeWifiDns',
+  );
+
+  // 3. HostsRuleEngine + HostsImportManager + HostsRepository support & persist Pi-hole regex whitelists
+  //    and never wipe syncedAllowedHashes if allowlist URLs transiently fail
+  assert.ok(
+    ruleKt.includes('val allowedRegexPatterns: Set<String> = emptySet()') &&
+      ruleKt.includes('compiledAllowedRegexes.any { it.containsMatchIn(domain) }') &&
+      importKt.includes('fun extractPiHoleDomainOrRegex(') &&
+      importKt.includes('fun isJsonEnabled(') &&
+      repoKt.includes('val allowOkCounter = AtomicInteger(0)') &&
+      repoKt.includes('if (allowSources.isNotEmpty() && allowOkCounter.get() == 0)') &&
+      repoKt.includes('put("allowedRegex", JSONArray(engine.allowedRegexPatterns.toList()))'),
+    'HostsRuleEngine, HostsImportManager, and HostsRepository must parse, evaluate, persist, and protect Pi-hole regex whitelists and external allowlists',
+  );
+
+  // 4. PiHoleSyncManager uses X-FTL-SID + fallback /api/domains/allow/* on v6, queries white/regex_white on v5,
+  //    and ships native JUnit 4 regression tests for livejasmin.com wildcard/regex whitelists
+  assert.ok(
+    piHoleKt.includes('private fun fetchV6DomainsMerged(') &&
+      piHoleKt.includes('header("X-FTL-SID", it)') &&
+      piHoleKt.includes('"/api/domains/allow/exact"') &&
+      piHoleKt.includes('"/api/domains/allow/regex"') &&
+      piHoleKt.includes('"white" to 0') &&
+      piHoleKt.includes('"regex_white" to 2') &&
+      piHoleTestKt.includes('fun honorsPiHoleWildcardAndRegexWhitelistsOverBlockedDomains()') &&
+      piHoleTestKt.includes('livejasmin.com'),
+    'PiHoleSyncManager must robustly fetch v6/v5 allow exact & regex endpoints and verify livejasmin.com whitelist precedence in native JUnit tests',
+  );
+});
+
+
 
 
 

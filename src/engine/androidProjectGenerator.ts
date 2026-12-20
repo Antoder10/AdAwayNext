@@ -164,8 +164,12 @@ val releaseStoreFilePath = providers.gradleProperty("releaseStoreFile").orNull?.
 val releaseStorePasswordProp = providers.gradleProperty("releaseStorePassword").orNull
 val releaseKeyAliasProp = providers.gradleProperty("releaseKeyAlias").orNull
 val releaseKeyPasswordProp = providers.gradleProperty("releaseKeyPassword").orNull
-val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 72000
-val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "7.2.0"
+val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
+    ?: 730000
+val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
+    ?: "7.3.0"
 
 android {
     namespace = "com.nextshield.adblock"
@@ -1857,6 +1861,7 @@ class AdAwayVpnService : VpnService() {
     private var startupJob: Job? = null
     private var stateObserverJob: Job? = null
     private var screenOffEvictJob: Job? = null
+    private var homeWifiRetryJob: Job? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private lateinit var dnsEngine: DnsPacketEngine
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -2254,6 +2259,8 @@ class AdAwayVpnService : VpnService() {
 
     private fun suspendTunnelForHomeWifi() {
         synchronized(tunnelLifecycleLock) {
+            homeWifiRetryJob?.cancel()
+            homeWifiRetryJob = null
             val hadActiveTunnel = tunInterface != null
             if (!hadActiveTunnel && lastSuspendedForHomeWifi) return
             // Preserva la cache 5G/mobile isolando il namespace e rimuovendo blocchi negativi stantii
@@ -2410,7 +2417,10 @@ class AdAwayVpnService : VpnService() {
                     ?: runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
                 syncDnsEngineNetworkMeta(bestCaps)
                 serviceScope.launch {
-                    WifiAutomationManager.evaluateActiveNetwork(applicationContext, bestCaps, forceProbe = true)
+                    val detectedHome = WifiAutomationManager.evaluateActiveNetwork(applicationContext, bestCaps, forceProbe = true)
+                    if (!detectedHome && bestCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                        scheduleHomeWifiWarmupRetry(cm)
+                    }
                 }
             }
 
@@ -2437,11 +2447,14 @@ class AdAwayVpnService : VpnService() {
                     return
                 }
                 serviceScope.launch {
-                    WifiAutomationManager.evaluateActiveNetwork(
+                    val detectedHome = WifiAutomationManager.evaluateActiveNetwork(
                         applicationContext,
                         bestCaps,
                         forceProbe = transitionedToValidatedWifi && !ProtectionStateStore.state.value.pausedByHomeWifi
                     )
+                    if (!detectedHome && transitionedToValidatedWifi && !ProtectionStateStore.state.value.pausedByHomeWifi) {
+                        scheduleHomeWifiWarmupRetry(cm)
+                    }
                 }
             }
 
@@ -2467,6 +2480,19 @@ class AdAwayVpnService : VpnService() {
         runCatching { cm.registerNetworkCallback(request, networkCallback!!) }
     }
 
+    private fun scheduleHomeWifiWarmupRetry(cm: ConnectivityManager) {
+        if (!WifiAutomationManager.loadConfig(applicationContext).autoPauseOnHomeWifi) return
+        homeWifiRetryJob?.cancel()
+        homeWifiRetryJob = serviceScope.launch {
+            delay(2_500L)
+            if (ProtectionStateStore.state.value.pausedByHomeWifi) return@launch
+            val freshCaps = findPhysicalInternetCapabilities(cm) ?: return@launch
+            if (freshCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                WifiAutomationManager.evaluateActiveNetwork(applicationContext, freshCaps, forceProbe = true)
+            }
+        }
+    }
+
     private fun stopPacketLoop() {
         packetJob?.cancel()
         packetJob = null
@@ -2479,6 +2505,8 @@ class AdAwayVpnService : VpnService() {
         stateObserverJob = null
         screenOffEvictJob?.cancel()
         screenOffEvictJob = null
+        homeWifiRetryJob?.cancel()
+        homeWifiRetryJob = null
         stopPacketLoop()
         val cm = getSystemService(ConnectivityManager::class.java)
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
@@ -3006,6 +3034,8 @@ class DnsPacketEngine(
     private var cachedWifiDnsWithPiHole: Boolean = true
     @Volatile
     private var cachedWifiDnsServers: List<Pair<Network?, InetAddress>> = emptyList()
+    @Volatile
+    private var lastRuleIdentity: Int = 0
 
     // Cache DNS 100% Lock-Free con chiave strutturata DnsCacheKey (zero String concat per pacchetto)
     private val dnsCache = ConcurrentHashMap<DnsCacheKey, CachedDnsEntry>(512)
@@ -3788,6 +3818,10 @@ class DnsPacketEngine(
         val engine = ruleEngineProvider()
         val currentSnapshot = ProtectionStateStore.state.value
         val ruleIdentity = System.identityHashCode(engine)
+        if (ruleIdentity != lastRuleIdentity) {
+            lastRuleIdentity = ruleIdentity
+            negativeBlockCache.clear()
+        }
         val shieldFlags = computeShieldFlags(currentSnapshot)
         val cacheKey = DnsCacheKey(activeNetworkNamespace, question.domain, question.qType)
         val now = System.currentTimeMillis()
@@ -4062,6 +4096,10 @@ class DnsPacketEngine(
         val currentSnapshot = ProtectionStateStore.state.value
         val healedTemporarily = SelfHealingEngine.isTemporarilyHealed(question.domain)
         val ruleIdentity = System.identityHashCode(engine)
+        if (ruleIdentity != lastRuleIdentity) {
+            lastRuleIdentity = ruleIdentity
+            negativeBlockCache.clear()
+        }
         val shieldFlags = computeShieldFlags(currentSnapshot)
         val cacheKey = DnsCacheKey(activeNetworkNamespace, question.domain, question.qType)
 
@@ -5002,6 +5040,25 @@ class DnsPacketEngine(
             val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500, bindNetwork = wifiNet)
             if (reply != null) return reply
         }
+        // Se la cache dei DNS Wi-Fi era stantia (cambio handle/roaming mesh), riscopri subito una volta
+        if (cachedWifiDnsAtMs != 0L) {
+            cachedWifiDnsAtMs = 0L
+            val refreshed = discoverHomeWifiDnsServers(includeConfiguredPiHole = includeConfiguredPiHole)
+            for ((wifiNet, addr) in refreshed) {
+                val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500, bindNetwork = wifiNet)
+                if (reply != null) return reply
+            }
+            // Fallback LAN protetto senza bindSocket (evita EPERM su ColorOS 16 durante teardown tunnel)
+            if (includeConfiguredPiHole) {
+                for ((_, addr) in refreshed) {
+                    val host = addr.hostAddress ?: continue
+                    if (com.nextshield.adblock.security.SecureSecretStore.isPrivateLanHost(host)) {
+                        val reply = forwardViaProtectedUdpTo(dnsQuery, addr, timeoutMs = 1500, bindNetwork = null)
+                        if (reply != null) return reply
+                    }
+                }
+            }
+        }
         return null
     }
 
@@ -5687,7 +5744,10 @@ import kotlinx.coroutines.withContext
 import com.nextshield.adblock.hosts.PiHoleSyncManager
 import com.nextshield.adblock.state.ProtectionStateStore
 import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URI
 import java.net.URL
 
@@ -5715,7 +5775,7 @@ object WifiAutomationManager {
     private const val RETURN_SYNC_COOLDOWN_MS = 3L * 60L * 60L * 1000L
     private const val PROBE_DEBOUNCE_MS = 15_000L
     private const val RETRY_DEBOUNCE_MS = 3_000L
-    private const val NON_HOME_CACHE_TTL_MS = 5L * 60L * 1000L
+    private const val NON_HOME_CACHE_TTL_MS = 60_000L
     // SSID segnaposto del Web Studio: ignorati finché l'utente non salva esplicitamente le proprie reti Wi-Fi di casa
     private val DEMO_PLACEHOLDER_SSIDS = setOf("casa_5ghz", "casa_mesh", "casa_2.4ghz")
 
@@ -5745,6 +5805,12 @@ object WifiAutomationManager {
 
     @Volatile
     private var lastProbedNonHomeAtMs: Long = 0L
+
+    @Volatile
+    private var lastFailedProbeHandle: Long? = null
+
+    @Volatile
+    private var nonHomeProbeFailures: Int = 0
 
     fun loadConfig(context: Context): WifiAutomationConfig {
         cachedConfig?.let { return it }
@@ -5955,12 +6021,24 @@ object WifiAutomationManager {
             cfg.detectHomeByPiHoleLan && fastPiHoleUrl.isNotBlank()
         ) {
             val piCfgForProbe = PiHoleSyncManager.loadConfig(context)
-            val reachable = isPiHoleLanReachable(piCfgForProbe.baseUrl, piCfgForProbe.apiVersion, physicalWifiNet)
+            val reachable = isPiHoleLanReachable(
+                baseUrl = piCfgForProbe.baseUrl,
+                apiVersion = piCfgForProbe.apiVersion,
+                wifiNetwork = physicalWifiNet,
+                context = context
+            )
             if (!reachable && currentHandle != null && wifiValidated) {
-                lastProbedNonHomeHandle = currentHandle
-                lastProbedNonHomeAtMs = now
+                val fails = if (lastFailedProbeHandle == currentHandle) nonHomeProbeFailures + 1 else 1
+                lastFailedProbeHandle = currentHandle
+                nonHomeProbeFailures = fails
+                if (fails >= 2) {
+                    lastProbedNonHomeHandle = currentHandle
+                    lastProbedNonHomeAtMs = now
+                }
             } else if (reachable) {
                 lastProbedNonHomeHandle = null
+                lastFailedProbeHandle = null
+                nonHomeProbeFailures = 0
             }
             reachable
         } else {
@@ -6114,10 +6192,61 @@ object WifiAutomationManager {
         return statusVal == "enabled" || statusVal == "disabled"
     }
 
+    private fun verifyPiHoleDnsProbe(net: Network, host: String, context: Context? = null): Boolean {
+        val targetAddr = runCatching {
+            if (host.equals("pi.hole", ignoreCase = true) || host.endsWith(".local", ignoreCase = true) || host.endsWith(".lan", ignoreCase = true)) {
+                val cm = context?.applicationContext?.getSystemService(ConnectivityManager::class.java)
+                val dhcpDns = cm?.getLinkProperties(net)?.dnsServers?.firstOrNull { dns ->
+                    val h = dns.hostAddress ?: return@firstOrNull false
+                    isPrivateLanHost(h)
+                }
+                dhcpDns ?: net.getByName(host)
+            } else {
+                InetAddress.getByName(host)
+            }
+        }.getOrNull() ?: return false
+
+        // Query DNS UDP/53 per "pi.hole" (A record) vincolata al Wi-Fi fisico:
+        // solo un vero Pi-hole LAN risponde NOERROR con almeno 1 Answer (funziona anche con HTTPS self-signed o redirect 308!)
+        val tx0 = 0x5A.toByte()
+        val tx1 = 0xA5.toByte()
+        val query = byteArrayOf(
+            tx0, tx1,
+            0x01, 0x00, // Standard query, RD=1
+            0x00, 0x01, // QDCOUNT=1
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x02, 'p'.code.toByte(), 'i'.code.toByte(),
+            0x04, 'h'.code.toByte(), 'o'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+            0x00,
+            0x00, 0x01, // QTYPE=A
+            0x00, 0x01  // QCLASS=IN
+        )
+        return runCatching {
+            val udpSock = DatagramSocket()
+            try {
+                net.bindSocket(udpSock)
+                udpSock.soTimeout = 1200
+                udpSock.send(DatagramPacket(query, query.size, targetAddr, 53))
+                val buf = ByteArray(512)
+                val resp = DatagramPacket(buf, buf.size)
+                udpSock.receive(resp)
+                if (resp.length < 12) return@runCatching false
+                val idMatches = buf[0] == tx0 && buf[1] == tx1
+                val isResponse = (buf[2].toInt() and 0x80) != 0
+                val rcode = buf[3].toInt() and 0x0F
+                val anCount = ((buf[6].toInt() and 0xFF) shl 8) or (buf[7].toInt() and 0xFF)
+                idMatches && isResponse && rcode == 0 && anCount >= 1
+            } finally {
+                runCatching { udpSock.close() }
+            }
+        }.getOrDefault(false)
+    }
+
     private fun isPiHoleLanReachable(
         baseUrl: String,
         apiVersion: String,
-        wifiNetwork: Network? = null
+        wifiNetwork: Network? = null,
+        context: Context? = null
     ): Boolean {
         val net = wifiNetwork ?: return false
         val cleanBase = PiHoleSyncManager.normalizeBaseUrl(baseUrl)
@@ -6126,11 +6255,15 @@ object WifiAutomationManager {
         val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
         if (!isPrivateLanHost(host)) return false
 
-        return if (apiVersion.equals("v5", ignoreCase = true)) {
+        val httpVerified = if (apiVersion.equals("v5", ignoreCase = true)) {
             verifyPiHoleV5Probe(net, cleanBase) || verifyPiHoleV6Probe(net, cleanBase)
         } else {
             verifyPiHoleV6Probe(net, cleanBase) || verifyPiHoleV5Probe(net, cleanBase)
         }
+        if (httpVerified) return true
+
+        // Fallback DNS nativo UDP/53 per Pi-hole v6 su HTTPS self-signed o redirect HTTP->HTTPS
+        return verifyPiHoleDnsProbe(net, host, context)
     }
 }
 `
@@ -6542,7 +6675,9 @@ class HostsRuleEngine(
     val syncedDomainHashes: CompactDomainSet = CompactDomainSet.EMPTY,
     val allowSourceUrls: List<String> = CONFIGURED_ALLOW_SOURCES,
     val syncedAllowedHashes: CompactDomainSet = CompactDomainSet.EMPTY,
-    val temporaryAllowed: Map<String, TemporaryAllowEntry> = emptyMap()
+    val temporaryAllowed: Map<String, TemporaryAllowEntry> = emptyMap(),
+    val allowedRegexPatterns: Set<String> = emptySet(),
+    val blockedRegexPatterns: Set<String> = emptySet()
 ) {
     // Indici compatti zero-allocazione direttamente da blockedHosts/allowedHosts/temporaryAllowed
     private val localBlockedCompact: CompactDomainSet = CompactDomainSet.fromDomains(blockedHosts)
@@ -6552,25 +6687,36 @@ class HostsRuleEngine(
     } else {
         CompactDomainSet.fromDomains(temporaryAllowed.keys)
     }
+    private val compiledAllowedRegexes: List<Regex> = compileSafeRegexes(allowedRegexPatterns)
+    private val compiledBlockedRegexes: List<Regex> = compileSafeRegexes(blockedRegexPatterns)
 
     val totalRuleCount: Int
-        get() = blockedHosts.size + syncedDomainHashes.size + allowedHosts.size + syncedAllowedHashes.size + redirections.size
+        get() = blockedHosts.size +
+            syncedDomainHashes.size +
+            blockedRegexPatterns.size +
+            allowedHosts.size +
+            syncedAllowedHashes.size +
+            allowedRegexPatterns.size +
+            redirections.size
 
     val totalBlockedCount: Int
-        get() = blockedHosts.size + syncedDomainHashes.size
+        get() = blockedHosts.size + syncedDomainHashes.size + blockedRegexPatterns.size
 
     fun shouldBlock(rawDomain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         val domain = normalize(rawDomain)
         if (domain.isEmpty()) return false
         if (isExplicitlyAllowed(domain, nowEpochMs)) return false
         if (localBlockedCompact.containsOrParent(domain)) return true
-        return syncedDomainHashes.containsOrParent(domain)
+        if (syncedDomainHashes.containsOrParent(domain)) return true
+        if (compiledBlockedRegexes.isNotEmpty() && compiledBlockedRegexes.any { it.containsMatchIn(domain) }) return true
+        return false
     }
 
     fun isExplicitlyAllowed(rawDomain: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         val domain = normalize(rawDomain)
         if (domain.isEmpty()) return false
         if (localAllowedCompact.containsOrParent(domain) || syncedAllowedHashes.containsOrParent(domain)) return true
+        if (compiledAllowedRegexes.isNotEmpty() && compiledAllowedRegexes.any { it.containsMatchIn(domain) }) return true
         if (isTemporarilyAllowed(domain, nowEpochMs)) return true
         if (redirections.containsKey(domain)) return true
         return false
@@ -6625,6 +6771,21 @@ class HostsRuleEngine(
     }
 
     companion object {
+        private const val MAX_REGEX_PATTERNS = 512
+        private const val MAX_REGEX_LENGTH = 256
+
+        private fun compileSafeRegexes(patterns: Set<String>): List<Regex> {
+            if (patterns.isEmpty()) return emptyList()
+            val out = ArrayList<Regex>(minOf(patterns.size, MAX_REGEX_PATTERNS))
+            for (raw in patterns) {
+                if (out.size >= MAX_REGEX_PATTERNS) break
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty() || trimmed.length > MAX_REGEX_LENGTH) continue
+                runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.getOrNull()?.let { out.add(it) }
+            }
+            return out
+        }
+
         val CONFIGURED_SOURCES: List<String> = ${kotlinStringList(
           enabledSources.map((s) => s.url),
           '            '
@@ -6675,7 +6836,9 @@ data class ImportedRuleBundle(
     val blockedHosts: Set<String>,
     val allowedHosts: Set<String>,
     val redirections: Map<String, String>,
-    val allowSourceUrls: List<String> = emptyList()
+    val allowSourceUrls: List<String> = emptyList(),
+    val allowedRegexPatterns: Set<String> = emptySet(),
+    val blockedRegexPatterns: Set<String> = emptySet()
 )
 
 enum class ImportMergeMode { MERGE, REPLACE }
@@ -6771,14 +6934,32 @@ object HostsImportManager {
         collectDomains(root.optJSONArray("allowed"), allowed)
         collectDomains(root.optJSONArray("whitelist"), allowed)
 
-        val domainlist = root.optJSONArray("domainlist")
+        val allowedRegex = linkedSetOf<String>()
+        val blockedRegex = linkedSetOf<String>()
+
+        val domainlist = root.optJSONArray("domainlist") ?: root.optJSONArray("domains")
         if (domainlist != null) {
             for (i in 0 until domainlist.length()) {
                 val item = domainlist.optJSONObject(i) ?: continue
-                if (item.optInt("enabled", 1) == 0) continue
-                val domain = normalizeHost(item.optString("domain")) ?: continue
-                val type = item.optInt("type", 1)
-                if (type == 0 || type == 2) allowed += domain else blocked += domain
+                if (!isJsonEnabled(item, defaultValue = true)) continue
+                val rawDomain = item.optString("domain", "").trim()
+                if (rawDomain.isEmpty()) continue
+                val rawTypeVal = item.opt("type")
+                val isAllow = when (rawTypeVal) {
+                    is Number -> rawTypeVal.toInt() == 0 || rawTypeVal.toInt() == 2
+                    is String -> rawTypeVal.equals("allow", ignoreCase = true) || rawTypeVal == "0" || rawTypeVal == "2"
+                    else -> false
+                }
+                val isRegexHint = when (rawTypeVal) {
+                    is Number -> rawTypeVal.toInt() == 2 || rawTypeVal.toInt() == 3
+                    else -> item.optString("kind", "").equals("regex", ignoreCase = true)
+                }
+                val (cleanHost, regexPattern) = extractPiHoleDomainOrRegex(rawDomain, isRegexHint)
+                if (cleanHost != null) {
+                    if (isAllow) allowed += cleanHost else blocked += cleanHost
+                } else if (regexPattern != null) {
+                    if (isAllow) allowedRegex += regexPattern else blockedRegex += regexPattern
+                }
             }
         }
 
@@ -6786,7 +6967,7 @@ object HostsImportManager {
         if (rawRedirects != null) {
             for (i in 0 until rawRedirects.length()) {
                 val item = rawRedirects.optJSONObject(i) ?: continue
-                if (!item.optBoolean("enabled", true)) continue
+                if (!isJsonEnabled(item, defaultValue = true)) continue
                 val host = normalizeHost(item.optString("host").ifBlank { item.optString("domain") }) ?: continue
                 val ip = item.optString("redirection").ifBlank { item.optString("ip") }.trim()
                 if (ipv4Regex.matches(ip)) redirects[host] = ip
@@ -6799,7 +6980,9 @@ object HostsImportManager {
             blockedHosts = blocked,
             allowedHosts = allowed,
             redirections = redirects,
-            allowSourceUrls = allowSources.toList()
+            allowSourceUrls = allowSources.toList(),
+            allowedRegexPatterns = allowedRegex,
+            blockedRegexPatterns = blockedRegex
         )
     }
 
@@ -6932,6 +7115,86 @@ object HostsImportManager {
         return ImportedRuleBundle(label, sources.toList(), blocked, allowed, redirects)
     }
 
+    fun isJsonEnabled(item: JSONObject, defaultValue: Boolean = true): Boolean {
+        val raw = item.opt("enabled") ?: return defaultValue
+        return when (raw) {
+            is Boolean -> raw
+            is Number -> raw.toInt() != 0
+            is String -> {
+                val s = raw.trim().lowercase()
+                s != "false" && s != "0"
+            }
+            else -> defaultValue
+        }
+    }
+
+    /**
+     * Converte qualsiasi regola Pi-hole v6/v5/Teleporter (exact, wildcard (\\.|^)domain\\.com$,
+     * ^(.+\\.)?domain\\.com$, (.*\\.)?domain\\.com$, .*domain\\.com$, o regex libera come "livejasmin")
+     * in (hostPulitoPerCompactSet, patternRegexDaCompilare).
+     */
+    fun extractPiHoleDomainOrRegex(
+        rawPattern: String,
+        isRegexHint: Boolean = false
+    ): Pair<String?, String?> {
+        val trimmed = rawPattern.trim()
+        if (trimmed.isEmpty()) return null to null
+
+        val hasRegexMeta = trimmed.any {
+            it == '^' || it == '$' || it == '(' || it == ')' || it == '[' || it == ']' ||
+                it == '|' || it == '+' || it == '?' || it == '{' || it == '}' || it == '\\\\' || it == '*'
+        }
+        if (!isRegexHint && !hasRegexMeta) {
+            val clean = normalizeHost(trimmed)
+            return clean to null
+        }
+
+        var candidate = trimmed
+        val wildcardPrefixes = arrayOf(
+            "^(\\\\.|^)",
+            "(\\\\.|^)",
+            "^(^|\\\\.)",
+            "(^|\\\\.)",
+            "^(.+\\\\.)?",
+            "(.+\\\\.)?",
+            "^(.*\\\\.)?",
+            "(.*\\\\.)?",
+            "^([^.]+\\\\.)*",
+            "([^.]+\\\\.)*",
+            "^.*",
+            ".*",
+            "^"
+        )
+        for (prefix in wildcardPrefixes) {
+            if (candidate.startsWith(prefix)) {
+                candidate = candidate.removePrefix(prefix)
+                break
+            }
+        }
+        candidate = candidate
+            .removeSuffix("(\\\\..*)?$")
+            .removeSuffix("(\\\\..*)?")
+            .removeSuffix("$")
+            .replace("\\\\.", ".")
+            .removePrefix("*.")
+            .trimStart('.')
+            .trimEnd('.')
+            .lowercase()
+
+        val cleanHost = normalizeHost(candidate)
+        if (cleanHost != null) {
+            return cleanHost to null
+        }
+        // Pattern regex complesso o keyword Pi-hole (es. "livejasmin", "(^|\\.)(livejasmin|jasmin)\\.com$"):
+        // verifica che compili senza errori e conservalo nel motore regex nativo.
+        val validRegex = if (trimmed.length <= 256 && runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.isSuccess) {
+            trimmed
+        } else {
+            null
+        }
+        return null to validRegex
+    }
+
     fun applyImport(
         current: HostsRuleEngine,
         bundle: ImportedRuleBundle,
@@ -6947,10 +7210,20 @@ object HostsImportManager {
         } else {
             current.blockedHosts + bundle.blockedHosts
         }
-        val nextAllowed = if (mode == ImportMergeMode.REPLACE && bundle.allowedHosts.isNotEmpty()) {
+        val nextAllowed = if (mode == ImportMergeMode.REPLACE && (bundle.allowedHosts.isNotEmpty() || bundle.allowedRegexPatterns.isNotEmpty())) {
             bundle.allowedHosts
         } else {
             current.allowedHosts + bundle.allowedHosts
+        }
+        val nextAllowedRegex = if (mode == ImportMergeMode.REPLACE && (bundle.allowedHosts.isNotEmpty() || bundle.allowedRegexPatterns.isNotEmpty())) {
+            bundle.allowedRegexPatterns
+        } else {
+            current.allowedRegexPatterns + bundle.allowedRegexPatterns
+        }
+        val nextBlockedRegex = if (mode == ImportMergeMode.REPLACE && (bundle.blockedHosts.isNotEmpty() || bundle.blockedRegexPatterns.isNotEmpty())) {
+            bundle.blockedRegexPatterns
+        } else {
+            current.blockedRegexPatterns + bundle.blockedRegexPatterns
         }
         val nextRedirects = if (mode == ImportMergeMode.REPLACE && bundle.redirections.isNotEmpty()) {
             bundle.redirections
@@ -6980,7 +7253,9 @@ object HostsImportManager {
             syncedDomainHashes = nextSynced,
             allowSourceUrls = nextAllowSources,
             syncedAllowedHashes = nextSyncedAllowed,
-            temporaryAllowed = current.temporaryAllowed
+            temporaryAllowed = current.temporaryAllowed,
+            allowedRegexPatterns = nextAllowedRegex,
+            blockedRegexPatterns = nextBlockedRegex
         )
     }
 
@@ -7235,7 +7510,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = nextTemp
+            temporaryAllowed = nextTemp,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7282,7 +7559,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = nextTemp
+            temporaryAllowed = nextTemp,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7308,7 +7587,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = nextTemp
+            temporaryAllowed = nextTemp,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7331,7 +7612,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = activeOnly
+            temporaryAllowed = activeOnly,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7352,7 +7635,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = current.temporaryAllowed
+            temporaryAllowed = current.temporaryAllowed,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7378,7 +7663,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = current.temporaryAllowed
+            temporaryAllowed = current.temporaryAllowed,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7402,7 +7689,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = current.temporaryAllowed
+            temporaryAllowed = current.temporaryAllowed,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7422,7 +7711,9 @@ object HostsRepository {
             syncedDomainHashes = current.syncedDomainHashes,
             allowSourceUrls = current.allowSourceUrls,
             syncedAllowedHashes = current.syncedAllowedHashes,
-            temporaryAllowed = current.temporaryAllowed
+            temporaryAllowed = current.temporaryAllowed,
+            allowedRegexPatterns = current.allowedRegexPatterns,
+            blockedRegexPatterns = current.blockedRegexPatterns
         )
         engineRef.set(updated)
         _summary.value = buildSummary()
@@ -7603,6 +7894,8 @@ object HostsRepository {
             val statsMap = ConcurrentHashMap<String, SourceSyncStat>()
             val completedCounter = AtomicInteger(0)
             val okCounter = AtomicInteger(0)
+            val blockOkCounter = AtomicInteger(0)
+            val allowOkCounter = AtomicInteger(0)
             val semaphore = Semaphore(3)
 
             coroutineScope {
@@ -7611,7 +7904,10 @@ object HostsRepository {
                         semaphore.withPermit {
                             val stat = downloadSourceIntoBuilder(url, builder, extraAllowed, extraRedirects)
                             statsMap[url] = stat
-                            if (stat.success) okCounter.incrementAndGet()
+                            if (stat.success) {
+                                okCounter.incrementAndGet()
+                                blockOkCounter.incrementAndGet()
+                            }
                             val done = completedCounter.incrementAndGet()
                             val approx = builder.approxSize()
                             _syncState.update {
@@ -7630,7 +7926,10 @@ object HostsRepository {
                             semaphore.withPermit {
                                 val stat = downloadAllowlistIntoBuilder(url, allowBuilder)
                                 statsMap[url] = stat
-                                if (stat.success) okCounter.incrementAndGet()
+                                if (stat.success) {
+                                    okCounter.incrementAndGet()
+                                    allowOkCounter.incrementAndGet()
+                                }
                                 val done = completedCounter.incrementAndGet()
                                 _syncState.update {
                                     it.copy(
@@ -7691,8 +7990,17 @@ object HostsRepository {
                 return@withContext HostsSyncResult(okSources, totalJobs, current.totalRuleCount, unchangedMsg)
             }
 
-            val compiledSet = builder.build()
-            val compiledAllowedSet = allowBuilder?.build() ?: CompactDomainSet.EMPTY
+            val compiledSet = if (sources.isNotEmpty() && blockOkCounter.get() == 0) {
+                current.syncedDomainHashes
+            } else {
+                builder.build()
+            }
+            val compiledAllowedSet = if (allowSources.isNotEmpty() && allowOkCounter.get() == 0) {
+                // Non azzerare mai le allowlist sincronizzate da Pi-hole su errore transitorio di rete
+                current.syncedAllowedHashes
+            } else {
+                allowBuilder?.build() ?: CompactDomainSet.EMPTY
+            }
             val updated = HostsRuleEngine(
                 blockedHosts = current.blockedHosts,
                 allowedHosts = current.allowedHosts + extraAllowed,
@@ -7701,7 +8009,9 @@ object HostsRepository {
                 syncedDomainHashes = compiledSet,
                 allowSourceUrls = allowSources,
                 syncedAllowedHashes = compiledAllowedSet,
-                temporaryAllowed = current.temporaryAllowed
+                temporaryAllowed = current.temporaryAllowed,
+                allowedRegexPatterns = current.allowedRegexPatterns,
+                blockedRegexPatterns = current.blockedRegexPatterns
             )
             engineRef.set(updated)
             _summary.value = buildSummary()
@@ -7734,7 +8044,9 @@ object HostsRepository {
                                 syncedDomainHashes = remappedBlocked ?: updated.syncedDomainHashes,
                                 allowSourceUrls = updated.allowSourceUrls,
                                 syncedAllowedHashes = remappedAllowed ?: updated.syncedAllowedHashes,
-                                temporaryAllowed = updated.temporaryAllowed
+                                temporaryAllowed = updated.temporaryAllowed,
+                                allowedRegexPatterns = updated.allowedRegexPatterns,
+                                blockedRegexPatterns = updated.blockedRegexPatterns
                             )
                         )
                     }
@@ -7793,7 +8105,7 @@ object HostsRepository {
         return try {
             val reqBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "AdAwayNext/7.2 (Android 16; Mobile)")
+                .header("User-Agent", "AdAwayNext/7.3 (Android 16; Mobile)")
                 .header("Accept", "text/plain, */*;q=0.8")
             val cachedEtag = if (allowConditionalEtag) sourceEtagCache[url] else null
             if (!cachedEtag.isNullOrBlank() && hasDiskEtagHashes(url)) {
@@ -7879,7 +8191,7 @@ object HostsRepository {
         return try {
             val reqBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "AdAwayNext/7.2 (Android 16; Mobile)")
+                .header("User-Agent", "AdAwayNext/7.3 (Android 16; Mobile)")
                 .header("Accept", "text/plain, */*;q=0.8")
             val cachedEtag = if (allowConditionalEtag) sourceEtagCache[url] else null
             if (!cachedEtag.isNullOrBlank() && hasDiskEtagHashes(url)) {
@@ -7980,6 +8292,8 @@ object HostsRepository {
                 val allowSources = jsonArrayToStrings(root.optJSONArray("allowSources"))
                 val blocked = jsonArrayToStrings(root.optJSONArray("blocked")).toSet()
                 val allowed = jsonArrayToStrings(root.optJSONArray("allowed")).toSet()
+                val allowedRegex = jsonArrayToStrings(root.optJSONArray("allowedRegex")).toSet()
+                val blockedRegex = jsonArrayToStrings(root.optJSONArray("blockedRegex")).toSet()
                 val bypass = jsonArrayToStrings(root.optJSONArray("bypassed"))
                 val redirs = linkedMapOf<String, String>()
                 val redirArr = root.optJSONArray("redirected")
@@ -8016,7 +8330,9 @@ object HostsRepository {
                     syncedDomainHashes = loadedHashes,
                     allowSourceUrls = if (allowSources.isNotEmpty()) allowSources else defaults.allowSourceUrls,
                     syncedAllowedHashes = loadedAllowedHashes,
-                    temporaryAllowed = tempAllows
+                    temporaryAllowed = tempAllows,
+                    allowedRegexPatterns = allowedRegex,
+                    blockedRegexPatterns = blockedRegex
                 )
                 if (bypass.isNotEmpty()) bypassRef.set(bypass)
                 engineRef.set(merged)
@@ -8096,6 +8412,8 @@ object HostsRepository {
                     put("allowSources", JSONArray(engine.allowSourceUrls))
                     put("blocked", JSONArray(engine.blockedHosts.take(10_000)))
                     put("allowed", JSONArray(engine.allowedHosts.toList()))
+                    put("allowedRegex", JSONArray(engine.allowedRegexPatterns.toList()))
+                    put("blockedRegex", JSONArray(engine.blockedRegexPatterns.toList()))
                     put("bypassed", JSONArray(bypassRef.get()))
                     val redirs = JSONArray()
                     engine.redirections.forEach { (h, ip) ->
@@ -8582,6 +8900,8 @@ object PiHoleSyncManager {
         val allowSources = linkedSetOf<String>()
         val blocked = linkedSetOf<String>()
         val allowed = linkedSetOf<String>()
+        val allowedRegex = linkedSetOf<String>()
+        val blockedRegex = linkedSetOf<String>()
 
         runCatching {
             val listsObj = JSONObject(listsJson)
@@ -8589,7 +8909,7 @@ object PiHoleSyncManager {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
-                    if (!item.optBoolean("enabled", true)) continue
+                    if (!HostsImportManager.isJsonEnabled(item, defaultValue = true)) continue
                     val addr = item.optString("address", "").trim()
                     if (addr.startsWith("http://") || addr.startsWith("https://")) {
                         if (item.optString("type", "block").equals("allow", ignoreCase = true)) {
@@ -8608,9 +8928,13 @@ object PiHoleSyncManager {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
-                    if (!item.optBoolean("enabled", true)) continue
-                    val domain = item.optString("domain", "")
-                        .trim()
+                    if (!HostsImportManager.isJsonEnabled(item, defaultValue = true)) continue
+                    val rawDomain = item.optString("domain", "").trim()
+                    if (rawDomain.isEmpty()) continue
+                    val isRegexKind = item.optString("kind", "").equals("regex", ignoreCase = true)
+                    val isAllow = item.optString("type", "deny").equals("allow", ignoreCase = true)
+                    // Gestisce wildcard Pi-hole v6/v5 (es. (\.|^)livejasmin\.com$, ^(.+\.)?livejasmin\.com$) e regex libere
+                    val quickWildcard = rawDomain
                         .removePrefix("(\\\\.|^)")
                         .removePrefix("(^|\\\\.)")
                         .removePrefix("^")
@@ -8619,11 +8943,14 @@ object PiHoleSyncManager {
                         .removePrefix("*.")
                         .trimEnd('.')
                         .lowercase()
-                    if (domain.isBlank() || !domain.contains('.')) continue
-                    if (item.optString("type", "deny").equals("allow", ignoreCase = true)) {
-                        allowed.add(domain)
-                    } else {
-                        blocked.add(domain)
+                    val (cleanHost, regexPattern) = HostsImportManager.extractPiHoleDomainOrRegex(
+                        rawPattern = if (!isRegexKind && HostsImportManager.normalizeHost(quickWildcard) != null) quickWildcard else rawDomain,
+                        isRegexHint = isRegexKind
+                    )
+                    if (cleanHost != null) {
+                        if (isAllow) allowed.add(cleanHost) else blocked.add(cleanHost)
+                    } else if (regexPattern != null) {
+                        if (isAllow) allowedRegex.add(regexPattern) else blockedRegex.add(regexPattern)
                     }
                 }
             }
@@ -8635,14 +8962,18 @@ object PiHoleSyncManager {
             blockedHosts = blocked.toSet(),
             allowedHosts = allowed.toSet(),
             redirections = emptyMap(),
-            allowSourceUrls = allowSources.toList()
+            allowSourceUrls = allowSources.toList(),
+            allowedRegexPatterns = allowedRegex.toSet(),
+            blockedRegexPatterns = blockedRegex.toSet()
         )
     }
 
-    fun parseV5Payload(rawJson: String): ImportedRuleBundle {
+    fun parseV5Payload(rawJson: String, forcedListType: Int? = null): ImportedRuleBundle {
         val sources = linkedSetOf<String>()
         val blocked = linkedSetOf<String>()
         val allowed = linkedSetOf<String>()
+        val allowedRegex = linkedSetOf<String>()
+        val blockedRegex = linkedSetOf<String>()
 
         runCatching {
             val root = JSONObject(rawJson)
@@ -8650,7 +8981,7 @@ object PiHoleSyncManager {
             if (adlists != null) {
                 for (i in 0 until adlists.length()) {
                     val item = adlists.optJSONObject(i) ?: continue
-                    if (item.optInt("enabled", 1) == 0) continue
+                    if (!HostsImportManager.isJsonEnabled(item, defaultValue = true)) continue
                     val addr = item.optString("address", "").trim()
                     if (addr.startsWith("http://") || addr.startsWith("https://")) {
                         sources.add(addr)
@@ -8660,21 +8991,30 @@ object PiHoleSyncManager {
             val data = root.optJSONArray("data")
             if (data != null) {
                 for (i in 0 until data.length()) {
-                    val item = data.optJSONObject(i) ?: continue
-                    if (item.optInt("enabled", 1) == 0) continue
-                    val domain = item.optString("domain", "")
-                        .trim()
-                        .removePrefix("(\\\\.|^)")
-                        .removePrefix("(^|\\\\.)")
-                        .removePrefix("^")
-                        .removeSuffix("$")
-                        .replace("\\\\.", ".")
-                        .removePrefix("*.")
-                        .trimEnd('.')
-                        .lowercase()
-                    if (domain.isBlank() || !domain.contains('.')) continue
-                    val type = item.optInt("type", 1)
-                    if (type == 0 || type == 2) allowed.add(domain) else blocked.add(domain)
+                    val entry = data.opt(i) ?: continue
+                    val rawDomain: String
+                    val type: Int
+                    when (entry) {
+                        is JSONObject -> {
+                            if (!HostsImportManager.isJsonEnabled(entry, defaultValue = true)) continue
+                            rawDomain = entry.optString("domain", "").trim()
+                            type = forcedListType ?: entry.optInt("type", 1)
+                        }
+                        is String -> {
+                            rawDomain = entry.trim()
+                            type = forcedListType ?: 1
+                        }
+                        else -> continue
+                    }
+                    if (rawDomain.isEmpty()) continue
+                    val isAllow = type == 0 || type == 2
+                    val isRegexHint = type == 2 || type == 3
+                    val (cleanHost, regexPattern) = HostsImportManager.extractPiHoleDomainOrRegex(rawDomain, isRegexHint)
+                    if (cleanHost != null) {
+                        if (isAllow) allowed.add(cleanHost) else blocked.add(cleanHost)
+                    } else if (regexPattern != null) {
+                        if (isAllow) allowedRegex.add(regexPattern) else blockedRegex.add(regexPattern)
+                    }
                 }
             }
         }
@@ -8684,7 +9024,9 @@ object PiHoleSyncManager {
             sourceUrls = sources.toList(),
             blockedHosts = blocked.toSet(),
             allowedHosts = allowed.toSet(),
-            redirections = emptyMap()
+            redirections = emptyMap(),
+            allowedRegexPatterns = allowedRegex.toSet(),
+            blockedRegexPatterns = blockedRegex.toSet()
         )
     }
 
@@ -8729,21 +9071,23 @@ object PiHoleSyncManager {
                 }
 
                 HostsRepository.applyImportedBundle(bundle, cfg.mergeMode)
+                val totalAllowedRules = bundle.allowedHosts.size + bundle.allowedRegexPatterns.size
+                val totalBlockedRules = bundle.blockedHosts.size + bundle.blockedRegexPatterns.size
                 val allowInfo = if (bundle.allowSourceUrls.isNotEmpty()) {
                     ", \${bundle.allowSourceUrls.size} allowlist"
                 } else {
                     ""
                 }
                 ProtectionStateStore.setSyncMessage(
-                    "Pi-hole letto (\${bundle.sourceUrls.size} adlist\$allowInfo, \${bundle.allowedHosts.size} whitelist, \${bundle.blockedHosts.size} bloccati). Scarico regole..."
+                    "Pi-hole letto (\${bundle.sourceUrls.size} adlist\$allowInfo, \$totalAllowedRules whitelist, \$totalBlockedRules bloccati). Scarico regole..."
                 )
 
                 val totalRules = runCatching { HostsRepository.syncEnabledSources() }
                     .getOrElse { HostsRepository.currentEngine().totalRuleCount }
 
-                val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste\$allowInfo, \${bundle.allowedHosts.size} whitelist · \$totalRules regole attive"
+                val okMsg = "Sync Pi-hole completato: \${bundle.sourceUrls.size} liste\$allowInfo, \$totalAllowedRules whitelist · \$totalRules regole attive"
                 ProtectionStateStore.setSyncMessage(okMsg)
-                recordSyncHistory(context, "pull", "Scaricate \${bundle.sourceUrls.size} liste, \${bundle.allowedHosts.size} allow, \${bundle.blockedHosts.size} deny", true)
+                recordSyncHistory(context, "pull", "Scaricate \${bundle.sourceUrls.size} liste, \$totalAllowedRules allow, \$totalBlockedRules deny", true)
                 PiHoleSyncResult(true, okMsg)
             } catch (t: Throwable) {
                 val friendly = when (t) {
@@ -9070,6 +9414,52 @@ object PiHoleSyncManager {
         }
     }
 
+    private fun fetchV6DomainsMerged(httpClient: OkHttpClient, baseUrl: String, sid: String?): String {
+        fun callEndpoint(path: String): Pair<Int, String> {
+            val req = Request.Builder().url("\$baseUrl\$path").apply {
+                sid?.let {
+                    header("sid", it)
+                    header("X-FTL-SID", it)
+                }
+            }.build()
+            return httpClient.newCall(req).execute().use { resp ->
+                resp.code to (if (resp.isSuccessful) resp.body?.string().orEmpty() else "")
+            }
+        }
+
+        val (primaryCode, primaryBody) = callEndpoint("/api/domains")
+        if (primaryCode == 401 || primaryCode == 403) {
+            error("Autenticazione richiesta da Pi-hole v6 su /api/domains (HTTP \$primaryCode)")
+        }
+        val primaryArr = runCatching { JSONObject(primaryBody).optJSONArray("domains") }.getOrNull()
+        if (primaryCode in 200..299 && primaryArr != null && primaryArr.length() > 0) {
+            return primaryBody
+        }
+
+        // Fallback agli endpoint dedicati allow/deny (exact + regex) per non perdere mai le whitelist Pi-hole v6
+        val merged = JSONArray()
+        val fallbackEndpoints = listOf(
+            "/api/domains/allow/exact" to ("allow" to "exact"),
+            "/api/domains/allow/regex" to ("allow" to "regex"),
+            "/api/domains/deny/exact" to ("deny" to "exact"),
+            "/api/domains/deny/regex" to ("deny" to "regex")
+        )
+        for ((path, meta) in fallbackEndpoints) {
+            val (code, body) = runCatching { callEndpoint(path) }.getOrDefault(0 to "")
+            if (code !in 200..299 || body.isBlank()) continue
+            runCatching {
+                val arr = JSONObject(body).optJSONArray("domains") ?: return@runCatching
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    if (!obj.has("type")) obj.put("type", meta.first)
+                    if (!obj.has("kind")) obj.put("kind", meta.second)
+                    merged.put(obj)
+                }
+            }
+        }
+        return JSONObject().put("domains", merged).toString()
+    }
+
     private fun fetchFromPiHoleV6(httpClient: OkHttpClient, baseUrl: String, password: String): ImportedRuleBundle {
         var sid: String? = null
         if (password.isNotBlank()) {
@@ -9089,7 +9479,10 @@ object PiHoleSyncManager {
 
         return try {
             val listsReq = Request.Builder().url("\$baseUrl/api/lists").apply {
-                sid?.let { header("sid", it) }
+                sid?.let {
+                    header("sid", it)
+                    header("X-FTL-SID", it)
+                }
             }.build()
             val listsJson = httpClient.newCall(listsReq).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) {
@@ -9099,13 +9492,7 @@ object PiHoleSyncManager {
                 resp.body?.string().orEmpty()
             }
 
-            val domainsReq = Request.Builder().url("\$baseUrl/api/domains").apply {
-                sid?.let { header("sid", it) }
-            }.build()
-            val domainsJson = httpClient.newCall(domainsReq).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else "{}"
-            }
-
+            val domainsJson = fetchV6DomainsMerged(httpClient, baseUrl, sid)
             parseV6ListsAndDomains(listsJson, domainsJson)
         } finally {
             sid?.let { activeSid ->
@@ -9114,6 +9501,7 @@ object PiHoleSyncManager {
                         .url("\$baseUrl/api/auth")
                         .delete()
                         .header("sid", activeSid)
+                        .header("X-FTL-SID", activeSid)
                         .build()
                     httpClient.newCall(logoutReq).execute().close()
                 }
@@ -9398,15 +9786,70 @@ object PiHoleSyncManager {
 
     private fun fetchFromPiHoleV5(httpClient: OkHttpClient, baseUrl: String, token: String): ImportedRuleBundle {
         val suffix = if (token.isNotBlank()) "&auth=\${URLEncoder.encode(token.trim(), "UTF-8")}" else ""
-        val req = Request.Builder().url("\$baseUrl/admin/api.php?list=all\$suffix").build()
-        val body = httpClient.newCall(req).execute().use { resp ->
-            if (resp.code == 401 || resp.code == 403) {
-                error("Token Pi-hole v5 non valido (HTTP \${resp.code})")
-            }
-            if (!resp.isSuccessful) error("Pi-hole v5 HTTP \${resp.code}")
-            resp.body?.string().orEmpty()
+        val sources = linkedSetOf<String>()
+        val blocked = linkedSetOf<String>()
+        val allowed = linkedSetOf<String>()
+        val allowedRegex = linkedSetOf<String>()
+        val blockedRegex = linkedSetOf<String>()
+
+        fun absorb(bundle: ImportedRuleBundle) {
+            sources.addAll(bundle.sourceUrls)
+            blocked.addAll(bundle.blockedHosts)
+            allowed.addAll(bundle.allowedHosts)
+            allowedRegex.addAll(bundle.allowedRegexPatterns)
+            blockedRegex.addAll(bundle.blockedRegexPatterns)
         }
-        return parseV5Payload(body)
+
+        // Pi-hole v5 espone white / regex_white / black / regex_black su endpoint dedicati (list=all spesso restituisce [])
+        val v5Lists = listOf(
+            "white" to 0,
+            "regex_white" to 2,
+            "black" to 1,
+            "regex_black" to 3
+        )
+        var anySucceeded = false
+        for ((listName, listType) in v5Lists) {
+            val req = Request.Builder().url("\$baseUrl/admin/api.php?list=\$listName\$suffix").build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    error("Token Pi-hole v5 non valido (HTTP \${resp.code})")
+                }
+                if (resp.isSuccessful) {
+                    anySucceeded = true
+                    val body = resp.body?.string().orEmpty()
+                    if (body.trim().startsWith("{")) {
+                        absorb(parseV5Payload(body, forcedListType = listType))
+                    }
+                }
+            }
+        }
+
+        // Fallback opzionale ?list=all per adlists e istanze v5 personalizzate
+        val allReq = Request.Builder().url("\$baseUrl/admin/api.php?list=all\$suffix").build()
+        runCatching {
+            httpClient.newCall(allReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    anySucceeded = true
+                    val body = resp.body?.string().orEmpty()
+                    if (body.trim().startsWith("{")) {
+                        absorb(parseV5Payload(body))
+                    }
+                }
+            }
+        }
+        if (!anySucceeded) {
+            error("Pi-hole v5 non raggiungibile su /admin/api.php")
+        }
+
+        return ImportedRuleBundle(
+            formatLabel = "Pi-hole v5 API",
+            sourceUrls = sources.toList(),
+            blockedHosts = blocked.toSet(),
+            allowedHosts = allowed.toSet(),
+            redirections = emptyMap(),
+            allowedRegexPatterns = allowedRegex.toSet(),
+            blockedRegexPatterns = blockedRegex.toSet()
+        )
     }
 }
 `
@@ -12328,6 +12771,46 @@ class PiHoleSyncManagerTest {
         assertEquals(1, parsed.sourceUrls.size)
         assertTrue(parsed.allowedHosts.contains("ok.local"))
         assertTrue(parsed.blockedHosts.contains("ads.v5.test"))
+    }
+
+    @Test
+    fun honorsPiHoleWildcardAndRegexWhitelistsOverBlockedDomains() {
+        val domainsJson = """
+            {
+              "domains": [
+                {"domain": "(\\\\.|^)livejasmin\\\\.com$", "type": "allow", "kind": "regex", "enabled": true},
+                {"domain": "^(.+\\\\.)?cdn-media\\\\.example$", "type": "allow", "kind": "regex", "enabled": 1},
+                {"domain": "(^|\\\\.)(livejasmin|jasmin)\\\\.(com|net)$", "type": "allow", "kind": "regex", "enabled": true},
+                {"domain": "disabled-allow.example", "type": "allow", "kind": "exact", "enabled": 0}
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = PiHoleSyncManager.parseV6ListsAndDomains("{}", domainsJson)
+        assertTrue(parsed.allowedHosts.contains("livejasmin.com"))
+        assertTrue(parsed.allowedHosts.contains("cdn-media.example"))
+        assertFalse(parsed.allowedHosts.contains("disabled-allow.example"))
+        assertTrue(parsed.allowedRegexPatterns.any { it.contains("jasmin") })
+
+        val engine = com.nextshield.adblock.hosts.HostsRuleEngine(
+            blockedHosts = setOf("livejasmin.com", "www.livejasmin.com", "cdn.jasmin.net", "ads.blocked.test"),
+            allowedHosts = parsed.allowedHosts,
+            redirections = emptyMap(),
+            allowedRegexPatterns = parsed.allowedRegexPatterns,
+            blockedRegexPatterns = parsed.blockedRegexPatterns
+        )
+        assertFalse(engine.shouldBlock("livejasmin.com"))
+        assertFalse(engine.shouldBlock("www.livejasmin.com"))
+        assertFalse(engine.shouldBlock("static.livejasmin.com"))
+        assertFalse(engine.shouldBlock("cdn.jasmin.net"))
+        assertTrue(engine.isExplicitlyAllowed("www.livejasmin.com"))
+        assertTrue(engine.isExplicitlyAllowed("cdn.jasmin.net"))
+        assertTrue(engine.shouldBlock("ads.blocked.test"))
+
+        val v5RegexList = """{"data":["(\\\\.|^)livejasmin\\\\.com$","livejasmin"]}"""
+        val parsedV5 = PiHoleSyncManager.parseV5Payload(v5RegexList, forcedListType = 2)
+        assertTrue(parsedV5.allowedHosts.contains("livejasmin.com"))
+        assertTrue(parsedV5.allowedRegexPatterns.contains("livejasmin"))
     }
 
     @Test
@@ -20384,7 +20867,7 @@ class MainActivity : ComponentActivity() {
       language: 'markdown',
       category: 'Build, Risorse e CI',
       description: 'Guida completa di compilazione GitHub Actions (APK firmato), importazione AdAway/Pi-hole e setup OnePlus 15.',
-      content: `# AdAway Next (v7.1.0) — Android 16 (API 36) & ColorOS 16
+      content: `# AdAway Next (v7.3.0) — Android 16 (API 36) & ColorOS 16
 
 Progetto Android nativo **senza permessi di root** con UI **Nordic Sapphire · Material 3 Expressive**, pronto per il push diretto su **GitHub Actions** e l'installazione immediata su **OnePlus 15 (ColorOS 16)**.
 

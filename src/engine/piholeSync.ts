@@ -95,6 +95,28 @@ function inferLabelFromUrl(url: string, fallbackComment?: string): string {
   }
 }
 
+function isPiHoleEntryEnabled(enabled: boolean | number | string | undefined): boolean {
+  if (enabled === undefined || enabled === null) return true;
+  if (typeof enabled === 'boolean') return enabled;
+  if (typeof enabled === 'number') return enabled !== 0;
+  const s = String(enabled).trim().toLowerCase();
+  return s !== 'false' && s !== '0';
+}
+
+function cleanPiHoleDomainToken(rawDomain: string, isRegex: boolean): string {
+  let token = rawDomain.trim();
+  if (!token) return '';
+  if (isRegex || /[\\^$()*+?[\]|]/.test(token)) {
+    token = token
+      .replace(/^\^?(\(\\\.\|\^\)|\(\^\|\.\)|\(\^\|\\\.\)|\(\.\+\?\)|\(\.\+\\\.\)\?|\(\.\*\\\.\)\?|\(\[\^\.\]\+\\\.\)\*|\.\*|\.\+)/g, '')
+      .replace(/^\^+/g, '')
+      .replace(/\(\\\.\.\*\)\?\$?$/g, '')
+      .replace(/\$+$/g, '')
+      .replace(/\\\./g, '.');
+  }
+  return normalizeDomain(token.replace(/^\*\./, '').replace(/^\.+|\.+$/g, ''));
+}
+
 /**
  * Parses real Pi-hole v6 REST API JSON payloads from:
  * - GET /api/lists -> { lists: [{ address, enabled, type, comment }] }
@@ -118,14 +140,14 @@ export function parsePiHoleV6Responses(
       const parsed = JSON.parse(listsJsonText) as {
         lists?: Array<{
           address?: string;
-          enabled?: boolean;
+          enabled?: boolean | number | string;
           type?: string;
           comment?: string;
           number?: number;
         }>;
       };
       for (const item of parsed.lists ?? []) {
-        if (item.enabled === false) continue;
+        if (!isPiHoleEntryEnabled(item.enabled)) continue;
         const isAllowlist = Boolean(item.type && item.type.toLowerCase() === 'allow');
         const url = (item.address ?? '').trim();
         if (!url || !isValidSourceUrl(url)) continue;
@@ -158,20 +180,16 @@ export function parsePiHoleV6Responses(
           domain?: string;
           type?: string;
           kind?: string;
-          enabled?: boolean;
+          enabled?: boolean | number | string;
         }>;
       };
       for (const item of parsed.domains ?? []) {
-        if (item.enabled === false) continue;
+        if (!isPiHoleEntryEnabled(item.enabled)) continue;
         const rawDomain = (item.domain ?? '').trim();
         if (!rawDomain) continue;
-        // Convert simple Pi-hole wildcard/regex like (^|\.)ads\.example\.com$ if exact isn't used
-        const cleaned =
-          item.kind === 'regex'
-            ? normalizeDomain(rawDomain.replace(/^\(\^\|\\\.\)|^\^|\$$/g, '').replace(/\\\./g, '.'))
-            : normalizeDomain(rawDomain);
+        const cleaned = cleanPiHoleDomainToken(rawDomain, item.kind === 'regex');
         if (!cleaned || !isValidDomainPattern(cleaned)) continue;
-        if (item.type === 'allow') {
+        if (item.type?.toLowerCase() === 'allow') {
           allowed.add(cleaned);
         } else {
           blocked.add(cleaned);
@@ -194,7 +212,7 @@ export function parsePiHoleV6Responses(
 }
 
 /**
- * Parses Pi-hole v5 API payload from GET /admin/api.php?list=all&auth=TOKEN
+ * Parses Pi-hole v5 API payload from GET /admin/api.php?list=...&auth=TOKEN
  * Supports { data: [{ type: 0|1|2|3, domain, enabled }] } or { adlists: [...], data: [...] }.
  */
 export function parsePiHoleV5Response(
@@ -217,7 +235,7 @@ export function parsePiHoleV5Response(
 
     if (syncAdlists) {
       for (const item of parsed.adlists ?? []) {
-        if (item.enabled === false || item.enabled === 0) continue;
+        if (!isPiHoleEntryEnabled(item.enabled)) continue;
         const url = (item.address ?? '').trim();
         if (!url || !isValidSourceUrl(url)) continue;
         const key = url.toLowerCase();
@@ -235,8 +253,9 @@ export function parsePiHoleV5Response(
 
     if (syncCustomDomains) {
       for (const row of parsed.data ?? []) {
-        if (row.enabled === 0 || row.enabled === false) continue;
-        const host = normalizeDomain((row.domain ?? '').replace(/\\\./g, '.'));
+        if (!isPiHoleEntryEnabled(row.enabled)) continue;
+        const isRegex = row.type === 2 || row.type === 3;
+        const host = cleanPiHoleDomainToken(row.domain ?? '', isRegex);
         if (!host || !isValidDomainPattern(host)) continue;
         // Pi-hole v5 types: 0 = exact allow, 1 = exact deny, 2 = regex allow, 3 = regex deny
         if (row.type === 0 || row.type === 2) {

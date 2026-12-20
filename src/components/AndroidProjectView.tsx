@@ -252,7 +252,7 @@ export const AndroidProjectView: React.FC<AndroidProjectViewProps> = ({
               4. Genera e aggiorna l&apos;APK su OnePlus 15
             </p>
             <p className="text-[#4B6384] dark:text-[#A3BBE0] leading-relaxed">
-              Dopo il push su GitHub, apri la tab <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Actions → Android 16 CI &amp; Signed Release APK → Run workflow</span> (oppure crea un tag <span className="font-mono">v7.1.1</span>). Troverai l&apos;APK firmato pronto nella pagina <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Releases</span> da installare sopra la versione precedente senza perdere dati.
+              Dopo il push su GitHub, apri la tab <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Actions → Android 16 CI &amp; Signed Release APK → Run workflow</span> (oppure crea un tag <span className="font-mono">v7.3.0</span>). Troverai l&apos;APK firmato pronto nella pagina <span className="font-semibold text-[#0F1C2E] dark:text-[#F1F5F9]">Releases</span> da installare sopra la versione precedente senza perdere dati.
             </p>
           </div>
         </div>

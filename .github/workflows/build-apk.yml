@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Nome versione (es. 1.0.42 — lascia vuoto per v1.0.<run_number>)'
+        description: 'Nome versione (es. 7.3.42 — lascia vuoto per auto-incremento v7.3.<patch>)'
         required: false
         default: ''
       publish_release:
@@ -66,28 +66,103 @@ jobs:
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL_NAME: ${{ github.repository }}
         run: |
-          VERSION_CODE=$((72000 + RUN_NUMBER))
-          if [ -n "$INPUT_VERSION_NAME" ]; then
-            if ! printf '%s' "$INPUT_VERSION_NAME" | grep -Eq '^[vV]?[0-9A-Za-z._-]{1,32}$'; then
-              echo "::error::Nome versione non valido: ammessi solo caratteri alfanumerici, punti, trattini e underscore."
-              exit 1
-            fi
-            VERSION_NAME="${INPUT_VERSION_NAME#v}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
-          else
-            VERSION_NAME="1.0.${RUN_NUMBER}"
-          fi
-          RELEASE_TAG="v1.0.${RUN_NUMBER}"
-          APK_TITLE="NextShield-${RELEASE_TAG}.apk"
-          echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
-          echo "APK_TITLE=${APK_TITLE}" >> "$GITHUB_ENV"
-          echo "EFFECTIVE_BRANCH=${REF_NAME}" >> "$GITHUB_ENV"
-          echo "FAILED_LOG_PATH=${RUNNER_TEMP}/gradle-build.log" >> "$GITHUB_ENV"
+          EXISTING_TAGS="$(git tag -l 'v*' 2>/dev/null || true)"
+          RELEASE_TAGS="$(gh release list --repo "$REPO_FULL_NAME" --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)"
+          ALL_TAGS="$(printf '%s\n%s\n' "$EXISTING_TAGS" "$RELEASE_TAGS")"
+          export ALL_TAGS
+
+          node -e '
+            const fs = require("node:fs");
+            const rawInput = (process.env.INPUT_VERSION_NAME || "").trim();
+            const runNumber = Math.max(1, parseInt(process.env.RUN_NUMBER || "1", 10) || 1);
+            const runAttempt = Math.max(1, parseInt(process.env.RUN_ATTEMPT || "1", 10) || 1);
+            const fullRef = (process.env.GITHUB_REF_FULL || "").trim();
+            const refName = (process.env.REF_NAME || "").trim();
+            const runnerTemp = process.env.RUNNER_TEMP || "/tmp";
+            const githubEnv = process.env.GITHUB_ENV;
+            const allTags = (process.env.ALL_TAGS || "")
+              .split(/\r?\n/)
+              .map((t) => t.trim())
+              .filter(Boolean);
+
+            const parseSemver = (raw) => {
+              const clean = raw.replace(/^[vV]/, "");
+              const m = clean.match(/^(\d+)\.(\d+)\.(\d+)$/);
+              if (!m) return null;
+              const major = Number(m[1]);
+              const minor = Number(m[2]);
+              const patch = Number(m[3]);
+              if (major >= 100 || minor >= 100 || patch >= 10000) return null;
+              return { major, minor, patch };
+            };
+            const toCode = (v) => v.major * 100000 + v.minor * 10000 + v.patch;
+            const cmpSemver = (a, b) =>
+              a.major !== b.major ? a.major - b.major : a.minor !== b.minor ? a.minor - b.minor : a.patch - b.patch;
+
+            const tagSet = new Set(allTags.map((t) => t.toLowerCase()));
+            let highest = { major: 7, minor: 3, patch: 0 };
+            let maxExistingCode = 730000;
+            for (const tag of allTags) {
+              const sv = parseSemver(tag);
+              if (!sv) continue;
+              if (cmpSemver(sv, highest) > 0) highest = sv;
+              const code = toCode(sv);
+              if (code > maxExistingCode) maxExistingCode = code;
+            }
+
+            let versionName = "";
+            let versionCode = 0;
+
+            if (rawInput) {
+              if (!/^[vV]?[0-9A-Za-z._-]{1,32}$/.test(rawInput)) {
+                console.error("::error::Nome versione non valido: ammessi solo caratteri alfanumerici, punti, trattini e underscore.");
+                process.exit(1);
+              }
+              versionName = rawInput.replace(/^[vV]/, "");
+              const parsed = parseSemver(versionName);
+              const candidate = parsed ? toCode(parsed) : 730000 + runNumber * 10 + (runAttempt - 1);
+              versionCode = Math.max(candidate, maxExistingCode + 1, 730000 + runNumber);
+            } else if (fullRef.startsWith("refs/tags/v") || fullRef.startsWith("refs/tags/V")) {
+              versionName = fullRef.replace(/^refs\/tags\/[vV]/, "");
+              if (!/^[0-9A-Za-z._-]{1,32}$/.test(versionName)) {
+                console.error("::error::Tag versione non valido.");
+                process.exit(1);
+              }
+              const parsed = parseSemver(versionName);
+              const candidate = parsed ? toCode(parsed) : 730000 + runNumber * 10 + (runAttempt - 1);
+              versionCode = Math.max(candidate, 730000 + runNumber);
+            } else {
+              const major = highest.major;
+              const minor = highest.minor;
+              let patch = Math.max(runNumber, highest.patch + 1);
+              while (tagSet.has("v" + major + "." + minor + "." + patch)) {
+                patch += 1;
+              }
+              versionName = major + "." + minor + "." + patch;
+              versionCode = Math.max(toCode({ major, minor, patch }), maxExistingCode + 1, 730000 + runNumber);
+            }
+
+            const releaseTag = "v" + versionName;
+            const apkTitle = "NextShield-" + releaseTag + ".apk";
+            console.log("Resolved release version -> versionName=" + versionName + " | versionCode=" + versionCode + " | tag=" + releaseTag);
+            const lines = [
+              "APP_VERSION_CODE=" + versionCode,
+              "APP_VERSION_NAME=" + versionName,
+              "RELEASE_TAG=" + releaseTag,
+              "APK_TITLE=" + apkTitle,
+              "EFFECTIVE_BRANCH=" + refName,
+              "FAILED_LOG_PATH=" + runnerTemp + "/gradle-build.log"
+            ];
+            if (githubEnv) {
+              fs.appendFileSync(githubEnv, lines.join("\n") + "\n", "utf8");
+            }
+          '
 
       - name: Restore Stable Fallback Signing Cache
         uses: actions/cache@v4
@@ -298,6 +373,14 @@ jobs:
             echo "::error::Package ID errato! Deve essere com.nextshield.adblock (mai org.adaway o .debug)."
             exit 1
           }
+          echo "$BADGING" | grep -q "versionCode='${APP_VERSION_CODE}'" || {
+            echo "::error::versionCode APK non allineato! Atteso versionCode='${APP_VERSION_CODE}'."
+            exit 1
+          }
+          echo "$BADGING" | grep -q "versionName='${APP_VERSION_NAME}'" || {
+            echo "::error::versionName APK non allineato! Atteso versionName='${APP_VERSION_NAME}'."
+            exit 1
+          }
           if echo "$BADGING" | grep -q "application-debuggable"; then
             echo "::error::APK marcato debuggable! Deve essere una build Release ufficiale."
             exit 1
@@ -315,7 +398,7 @@ jobs:
             echo "| --- | --- |"
             echo "| Package ID | \`com.nextshield.adblock\` (indipendente da \`org.adaway\`) |"
             echo "| Tipo Build | **Release Ufficiale** (R8, \`debuggable=false\`, V2/V3) |"
-            echo "| Release Tag | \`${RELEASE_TAG}\` (\`versionCode: ${APP_VERSION_CODE}\`) |"
+            echo "| Release Tag | \`${RELEASE_TAG}\` (\`versionName: ${APP_VERSION_NAME}\`, \`versionCode: ${APP_VERSION_CODE}\`) |"
             echo "| File APK | \`${APK_TITLE}\` |"
             echo "| Firma | \`${SIGNING_MODE}\` |"
             echo "| Certificato SHA-256 | \`${SHA256}\` |"
@@ -334,7 +417,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           REPO_FULL_NAME: ${{ github.repository }}
         run: |
-          TAG="v1.0.${RUN_NUMBER}"
+          TAG="${RELEASE_TAG}"
           COMMIT_SHA="$(git rev-parse HEAD)"
           shopt -s nullglob
           ASSETS=(release-assets/*.apk)
@@ -345,6 +428,9 @@ jobs:
 
           if gh release view "$TAG" --repo "$REPO_FULL_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO_FULL_NAME" --clobber
+            if [[ "$EFFECTIVE_BRANCH" != autofix/* ]]; then
+              gh release edit "$TAG" --repo "$REPO_FULL_NAME" --latest --title "NextShield ${TAG}" || true
+            fi
             echo "✅ GitHub Release \`${TAG}\` aggiornata con \`${APK_TITLE}\` (--clobber)." >> "$GITHUB_STEP_SUMMARY"
           else
             RELEASE_FLAGS=(--latest)

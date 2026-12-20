@@ -125,7 +125,18 @@ test('unified Self-Healing build-apk.yml and manual-only autofix.yml (root and A
     assert.ok(buildYaml.includes('.github/workflows/ .github/scripts/'), `${label} must protect workflow & script dirs`);
     assert.ok(buildYaml.includes('google-services.json'), `${label} must protect temporary google-services.json`);
     assert.ok(buildYaml.includes('COMMIT_SHA="$(git rev-parse HEAD)"'), `${label} must target current HEAD commit SHA`);
-    assert.ok(buildYaml.includes('TAG="v1.0.${RUN_NUMBER}"'), `${label} must use v1.0.RUN_NUMBER tag`);
+    assert.ok(buildYaml.includes('TAG="${RELEASE_TAG}"'), `${label} must publish using synchronized RELEASE_TAG`);
+    assert.ok(!buildYaml.includes('TAG="v1.0.${RUN_NUMBER}"'), `${label} must NOT hardcode legacy v1.0.RUN_NUMBER tag`);
+    assert.ok(
+      buildYaml.includes("versionCode='${APP_VERSION_CODE}'"),
+      `${label} must verify APK versionCode via aapt2 dump badging`
+    );
+    assert.ok(
+      buildYaml.includes("versionName='${APP_VERSION_NAME}'"),
+      `${label} must verify APK versionName via aapt2 dump badging`
+    );
+    assert.ok(buildYaml.includes('RUN_ATTEMPT: ${{ github.run_attempt }}'), `${label} must track github.run_attempt for re-runs`);
+    assert.ok(buildYaml.includes('gh release list --repo "$REPO_FULL_NAME"'), `${label} must inspect existing GitHub Releases for monotonic versioning`);
     assert.ok(buildYaml.includes('gh release upload "$TAG"'), `${label} must support --clobber re-run upload`);
     assert.ok(buildYaml.includes('--clobber'), `${label} must pass --clobber on existing releases`);
     assert.ok(buildYaml.includes('gh release create "$TAG"'), `${label} must create GitHub Release via gh release`);

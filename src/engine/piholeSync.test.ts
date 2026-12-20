@@ -105,3 +105,26 @@ test('parsePiHoleV5Response handles legacy API adlists and domainlist types', ()
   assert.deepEqual(bundle.allowed, ['ok.home.lan']);
   assert.deepEqual(bundle.blocked, ['ads.legacy.test']);
 });
+
+test('parsePiHoleV6Responses and parsePiHoleV5Response extract wildcard/regex whitelists and respect integer enabled flags', () => {
+  const v6Domains = JSON.stringify({
+    domains: [
+      { domain: '(\\.|^)livejasmin\\.com$', type: 'allow', kind: 'regex', enabled: true },
+      { domain: '^(.+\\.)?cdn-media\\.example$', type: 'allow', kind: 'regex', enabled: 1 },
+      { domain: '.*video-stream\\.example$', type: 'allow', kind: 'regex', enabled: '1' },
+      { domain: 'disabled.example', type: 'allow', kind: 'exact', enabled: 0 }
+    ]
+  });
+  const v6Bundle = parsePiHoleV6Responses('{}', v6Domains);
+  assert.deepEqual(v6Bundle.allowed, ['livejasmin.com', 'cdn-media.example', 'video-stream.example']);
+
+  const v5Regex = JSON.stringify({
+    data: [
+      { type: 2, domain: '(\\.|^)livejasmin\\.com$', enabled: 1 },
+      { type: 2, domain: 'disabled-v5.example', enabled: 0 }
+    ]
+  });
+  const v5Bundle = parsePiHoleV5Response(v5Regex);
+  assert.deepEqual(v5Bundle.allowed, ['livejasmin.com']);
+});
+
